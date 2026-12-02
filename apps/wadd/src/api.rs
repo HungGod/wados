@@ -13,7 +13,7 @@
 //! | `POST /v1/ops` | one edit ([`OpRequest`]) → [`OpResult`] |
 //! | `POST /v1/undo/{id}` | an edit's Undo → [`OpResult`] |
 //! | `POST /v1/wadspaces/{id}/build` | its image built here (a job) → [`BuildAnswer`] |
-//! | `POST /v1/wadspaces/{id}/open` | opened on the screen, in a window or in the background, with a file for this run if it says (Open with: [`OpenRequest`]) → [`WadspaceRun`] |
+//! | `POST /v1/wadspaces/{id}/open` | opened on the screen, in a window or in the background, with a file for this run if it says (Open with), or drawing that many windows in a window (Add a display: [`OpenRequest`]) → [`WadspaceRun`] |
 //! | `POST /v1/wadspaces/{id}/stop` | stopped → [`WadspaceRun`] |
 //! | `GET /v1/builds` | each wadspace's image here ([`WadspaceBuild`]) |
 //! | `GET /v1/runs` | each wadspace's run here ([`WadspaceRun`]) |
@@ -274,6 +274,14 @@ async fn open(
     app.focus.check_open(&id, req.display)?;
     app.server.check_open(req.display)?;
     steam_free(&app, &id)?;
+    // Add a display (or remove one): in a window or the background only; full
+    // screen it draws one per display.
+    if let Some(n) = req
+        .windows
+        .filter(|_| matches!(req.display, wad_model::SessionDisplay::Window | wad_model::SessionDisplay::Background))
+    {
+        app.runs.set_windows(&id, n).await?;
+    }
     if let Some(file) = &req.file {
         return Ok(Json(app.runs.open_with(&id, req.display, file, req.machine.as_deref()).await?));
     }

@@ -74,6 +74,59 @@ async fn opening_writes_its_unit_and_extras_serves_its_socket_and_waits_for_its_
 }
 
 #[tokio::test]
+async fn a_window_draws_one_window_full_screen_one_per_display_and_more_when_asked() {
+    let rig = rig();
+    rig.builds.refresh_base().await;
+    let me = nix::unistd::getuid().as_raw();
+    rig.screen.register(&rig.compositor.to_string_lossy(), me, me, 2).unwrap();
+    let id = rig.wadspace("Plain", &[AppId::Terminal], &[]);
+    let screens = || read(&rig.state_dir().join("extra").join(&id).join("screens"));
+    let unit = || rig.fake.state.lock().unwrap().units[&format!("wad-{id}.container")].clone();
+    let starts = || rig.fake.calls().iter().filter(|c| c.starts_with("start ")).count();
+
+    // In a window, on a machine with two displays: one window.
+    rig.runs.open(&id, SessionDisplay::Window).unwrap();
+    rig.runs.settled(&id).await;
+    assert_eq!((screens().as_str(), rig.runs.state(&id).windows), ("1\n", Some(1)));
+    assert!(!unit().contains("WLR_WL_OUTPUTS"), "{}", unit());
+
+    // Add a display: it starts again, drawing two.
+    rig.runs.set_windows(&id, 2).await.unwrap();
+    assert_eq!(rig.runs.state(&id).state.phase, Phase::Idle, "stopped to start again");
+    rig.runs.open(&id, SessionDisplay::Window).unwrap();
+    rig.runs.settled(&id).await;
+    assert_eq!((screens().as_str(), rig.runs.state(&id).windows), ("2\n", Some(2)));
+    assert!(unit().contains("WLR_WL_OUTPUTS=2"), "{}", unit());
+    assert_eq!(starts(), 2);
+    // The same number again changes nothing.
+    rig.runs.set_windows(&id, 2).await.unwrap();
+    assert_eq!(rig.runs.state(&id).state.phase, Phase::Ready);
+
+    // Opened again later, plainly: one window once more.
+    rig.runs.stop(&id).await.unwrap();
+    rig.runs.open(&id, SessionDisplay::Window).unwrap();
+    rig.runs.settled(&id).await;
+    assert_eq!(rig.runs.state(&id).windows, Some(1));
+
+    // Full screen: one per display.
+    rig.runs.stop(&id).await.unwrap();
+    rig.runs.open(&id, SessionDisplay::Screen).unwrap();
+    rig.runs.settled(&id).await;
+    assert_eq!((screens().as_str(), rig.runs.state(&id).windows), ("2\n", Some(2)));
+}
+
+#[test]
+fn how_many_windows_each_way_of_showing_draws() {
+    use wadd::runs::{MAX_WINDOWS, windows_for};
+    assert_eq!(windows_for(SessionDisplay::Screen, 3, Some(1)), 3, "full screen: one per display");
+    assert_eq!(windows_for(SessionDisplay::Window, 3, None), 1);
+    assert_eq!(windows_for(SessionDisplay::Background, 1, Some(2)), 2);
+    assert_eq!(windows_for(SessionDisplay::Window, 1, Some(99)), MAX_WINDOWS);
+    assert_eq!(windows_for(SessionDisplay::Window, 1, Some(0)), 1);
+    assert_eq!(windows_for(SessionDisplay::Stream, 2, Some(3)), 1);
+}
+
+#[tokio::test]
 async fn what_isnt_built_or_has_no_screen_doesnt_open() {
     let mut rig = rig();
     rig.builds.refresh_base().await;

@@ -1,8 +1,10 @@
 //! The desktop's top bar after its left half (`RunningSpaces.svelte`): the
-//! running wadspaces, and only them, however each shows (full screen, in a
-//! window, in the background). Click one to bring it up; right-click for
-//! full screen, a window, hiding it, or stopping it. Nothing running, it
-//! says so. Sideways when there's more than fits.
+//! running wadspaces full screen or in the background. One in a window is
+//! with the machine's windows instead (apps.rs), ringed in acid green as its
+//! windows are. Click one to bring it up; right-click for full screen, a
+//! window, adding a display to its desktop, hiding it, or stopping it
+//! ([`wadspace_menu`], both strips'). Nothing running, it says so.
+//! Sideways when there's more than fits.
 //!
 //! Each is a drop target for what's held (`builder::drops`, the spike's
 //! `spaces/targets.ts`): another's piece is copied in. It's lit while it
@@ -107,6 +109,8 @@ impl Running {
         s.store
             .running()
             .into_iter()
+            // In a window: with the machine's windows (apps.rs).
+            .filter(|ws| s.store.display(&ws.id) != Some(SessionDisplay::Window))
             .map(|ws| {
                 let mine: Vec<_> = windows.iter().filter(|t| t.wadspace() == Some(ws.id.as_str())).collect();
                 let opening =
@@ -186,33 +190,11 @@ impl Running {
         ui::middle_of(&item.button)
     }
 
-    /// Its menu: full screen, a window, hide it, stop it.
+    /// Its menu ([`wadspace_menu`]).
     pub fn menu(&self, id: &str) -> bool {
         let items = self.items.borrow();
         let Some((_, item)) = items.iter().find(|(x, _)| x == id) else { return false };
-        let Some(ws) = self.shell.store.wadspace(id) else { return false };
-        let shown = self.shell.store.display(id);
-        let s = &self.shell;
-        let how = |label: &str, icon: &'static str, d: SessionDisplay| -> Entry {
-            let (s, id) = (s.clone(), id.to_string());
-            entry(label, icon, move || s.open(&id, d)).checked(shown == Some(d))
-        };
-        let stop = {
-            let (s, id) = (s.clone(), id.to_string());
-            entry(&format!("Stop {}", ws.name), "square", move || s.stop(&id)).danger()
-        };
-        let mut rows = vec![how("Full screen", "monitor-play", SessionDisplay::Screen)];
-        for d in s.displays().into_iter().skip(1) {
-            let (sh, id) = (s.clone(), id.to_string());
-            let label = format!("Full screen on {}: {}", d.n, d.name);
-            rows.push(entry(&label, "monitor-up", move || sh.open_on(&id, &d.connector)));
-        }
-        rows.extend([
-            how("In a window", "app-window", SessionDisplay::Window),
-            how("Hide it (it keeps running)", "eye-off", SessionDisplay::Background),
-            Entry::Sep,
-            stop,
-        ]);
+        let Some(rows) = wadspace_menu(&self.shell, id) else { return false };
         ui::menu(&self.root, &item.button, rows, true);
         true
     }
@@ -236,6 +218,53 @@ impl Running {
             .collect();
         format!("spaces=[{}]", shown.join(","))
     }
+}
+
+/// A running wadspace's menu, in either strip: full screen (on each display),
+/// in a window, adding a display to its desktop or taking one away (in a
+/// window or hidden: full screen it has one per display already; it starts
+/// again with them), hiding it, stopping it.
+pub fn wadspace_menu(s: &Rc<Shell>, id: &str) -> Option<Vec<Entry>> {
+    let ws = s.store.wadspace(id)?;
+    let shown = s.store.display(id);
+    let how = |label: &str, icon: &'static str, d: SessionDisplay| -> Entry {
+        let (s, id) = (s.clone(), id.to_string());
+        entry(label, icon, move || s.open(&id, d)).checked(shown == Some(d))
+    };
+    let stop = {
+        let (s, id) = (s.clone(), id.to_string());
+        entry(&format!("Stop {}", ws.name), "square", move || s.stop(&id)).danger()
+    };
+    let mut rows = vec![how("Full screen", "monitor-play", SessionDisplay::Screen)];
+    for d in s.displays().into_iter().skip(1) {
+        let (sh, id) = (s.clone(), id.to_string());
+        let label = format!("Full screen on {}: {}", d.n, d.name);
+        rows.push(entry(&label, "monitor-up", move || sh.open_on(&id, &d.connector)));
+    }
+    rows.push(how("In a window", "app-window", SessionDisplay::Window));
+    if shown != Some(SessionDisplay::Screen) {
+        let n = s.windows_drawn(id).unwrap_or(1);
+        if n < wadd_max_windows() {
+            let (sh, id) = (s.clone(), id.to_string());
+            rows.push(entry(&display_label("Add a display", n + 1), "plus", move || sh.set_windows(&id, n + 1)));
+        }
+        if n > 1 {
+            let (sh, id) = (s.clone(), id.to_string());
+            rows.push(entry(&display_label("Remove a display", n - 1), "minus", move || sh.set_windows(&id, n - 1)));
+        }
+    }
+    rows.extend([how("Hide it (it keeps running)", "eye-off", SessionDisplay::Background), Entry::Sep, stop]);
+    Some(rows)
+}
+
+/// The most windows a wadspace in a window draws (wadd's `MAX_WINDOWS`).
+fn wadd_max_windows() -> u32 {
+    4
+}
+
+/// "Add a display (2 windows, it restarts)".
+fn display_label(what: &str, windows: u32) -> String {
+    format!("{what} ({windows} window{}, it restarts)", if windows == 1 { "" } else { "s" })
 }
 
 /// The displays' connectors, the primary first (display 1, 2…).

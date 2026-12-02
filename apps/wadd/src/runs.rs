@@ -274,7 +274,24 @@ pub struct Runs {
     /// When each was seen starting and stopping by itself (three inside a
     /// minute: its desktop can't stay up, so it stops rather than loop).
     crashes: Mutex<HashMap<String, Vec<std::time::Instant>>>,
+    /// How many windows each draws in a window or the background from its
+    /// next start (Add a display): taken as it starts, one when there's none.
+    pending_windows: Mutex<HashMap<String, u32>>,
     me: Weak<Self>,
+}
+
+/// The most windows a wadspace in a window draws (Add a display).
+pub const MAX_WINDOWS: u32 = 4;
+
+/// How many windows a run shown as `display` draws: one per display full
+/// screen (`monitors`, as the shell counts them); in a window or the
+/// background one, or as many as were asked for; on a stream one.
+pub fn windows_for(display: SessionDisplay, monitors: u32, asked: Option<u32>) -> u32 {
+    match display {
+        SessionDisplay::Screen => monitors.max(1),
+        SessionDisplay::Window | SessionDisplay::Background => asked.unwrap_or(1).clamp(1, MAX_WINDOWS),
+        SessionDisplay::Stream => 1,
+    }
 }
 
 fn busy(p: Phase) -> bool {
@@ -332,6 +349,7 @@ impl Runs {
             opened: Mutex::default(),
             stubs: Mutex::default(),
             crashes: Mutex::default(),
+            pending_windows: Mutex::default(),
             me: me.clone(),
         })
     }
@@ -356,6 +374,7 @@ impl Runs {
             id: id.into(),
             state: RunState { since: now_ms(), ..Default::default() },
             display: None,
+            windows: None,
         })
     }
 
@@ -377,6 +396,7 @@ impl Runs {
                 id: id.into(),
                 state: RunState { since: now_ms(), ..Default::default() },
                 display: None,
+                windows: None,
             });
             let before = st.clone();
             f(st);
@@ -482,6 +502,33 @@ impl Runs {
         // Opened again by the person (or Try again): the last run's stops are no more.
         self.crashes.lock().unwrap().remove(&container_name(id));
         self.start_up(id, display, image, None)
+    }
+
+    /// How many windows its desktop draws this run (as it started; one per
+    /// display, as the shell counts them, for one wadd took on running).
+    fn windows_of(&self, id: &str) -> u32 {
+        self.state(id).windows.unwrap_or_else(|| self.screen.monitors())
+    }
+
+    /// Its desktop draws `windows` windows in a window or the background
+    /// from its next start (Add a display, Remove a display), its open
+    /// next. Running with another number, it stops now, so that open starts
+    /// it again with them: its apps close as they would at a stop. Running
+    /// with as many already, nothing changes.
+    pub async fn set_windows(&self, id: &str, windows: u32) -> Result<(), ApiError> {
+        let windows = windows.clamp(1, MAX_WINDOWS);
+        let st = self.state(id);
+        let up = matches!(st.state.phase, Phase::Starting | Phase::Waiting | Phase::Ready);
+        if up {
+            // As many as it has already, or streamed: nothing changes.
+            if st.display == Some(SessionDisplay::Stream) || st.windows.is_none_or(|w| w == windows) {
+                return Ok(());
+            }
+            tracing::info!("{id}: starting again with {windows} window(s)");
+            self.stop(id).await?;
+        }
+        self.pending_windows.lock().unwrap().insert(id.to_string(), windows);
+        Ok(())
     }
 
     /// Opens a wadspace with a file or folder in it, for this run only (Open
@@ -682,6 +729,8 @@ impl Runs {
         // Starting, and its bring-up known, as one step: the Starting event
         // wakes reconcile (on another thread), which must find the task, not
         // a wadspace starting with no container yet that it'd take for stopped.
+        let asked = self.pending_windows.lock().unwrap().remove(id);
+        let windows = windows_for(display, self.screen.monitors(), asked);
         let mut tasks = self.tasks.lock().unwrap();
         self.update(id, |s| {
             s.state.phase = Phase::Starting;
@@ -689,6 +738,7 @@ impl Runs {
             s.state.error = None;
             s.state.job = None;
             s.display = Some(display);
+            s.windows = Some(windows);
         });
         let (i, img) = (id.to_string(), image);
         let task = tokio::spawn(async move { me.bring_up(i, img, stream).await });
@@ -753,6 +803,7 @@ impl Runs {
             s.state.phase = Phase::Error;
             s.state.error = Some(why.clone());
             s.display = None;
+            s.windows = None;
         });
         self.try_again(id, &title, &why);
         true
@@ -829,8 +880,9 @@ impl Runs {
             let wallpaper = self.write_extras(&ws, &mounts, stream.is_some())?;
             self.make_key_folders(&ws)?;
             let mut machine = self.settings.machine.clone();
-            // One window per display, as the shell counts them (a stream is one).
-            machine.screens = if stream.is_some() { 1 } else { self.screen.monitors() };
+            // Its windows: one per display full screen, as the shell counts
+            // them; one in a window, unless displays were added; a stream one.
+            machine.screens = if stream.is_some() { 1 } else { self.windows_of(id) };
             // On the screen: its screen folder (its socket, sound). Streamed, its sidecar's display.
             if stream.is_none() {
                 let screen = self.screen.clone();
@@ -1101,7 +1153,7 @@ impl Runs {
         // The shell says how many there are; until it does, one.
         let (display, screens) = match streamed {
             true => ("stream", 1),
-            false => ("screen", self.screen.monitors()),
+            false => ("screen", self.windows_of(&ws.id)),
         };
         // Its agents' way to the desktop: the folder its socket's bound in.
         if ws.agents {
@@ -1280,8 +1332,10 @@ impl Runs {
             return Err(e);
         }
         tracing::info!("{id}: moved to {}", if streamed { "its stream" } else { "the screen" });
+        let windows = windows_for(to, self.screen.monitors(), None);
         self.update(id, |s| {
             s.display = Some(to);
+            s.windows = Some(windows);
             s.state.phase = Phase::Waiting;
             s.state.message = Some("waiting for its desktop".into());
         });
@@ -1371,6 +1425,7 @@ impl Runs {
             self.update(id, |s| {
                 s.state.phase = Phase::Idle;
                 s.display = None;
+                s.windows = None;
             });
             return Ok(self.state(id));
         }
@@ -1391,6 +1446,7 @@ impl Runs {
                 self.update(id, |s| {
                     s.state.phase = Phase::Idle;
                     s.display = None;
+                    s.windows = None;
                 });
                 Ok(self.state(id))
             }
@@ -1507,6 +1563,7 @@ impl Runs {
                 self.update(&id, |s| {
                     s.state.phase = Phase::Idle;
                     s.display = None;
+                    s.windows = None;
                 });
                 self.stopped(&id).await;
                 // A window closed is one that stopped: three in a minute isn't.

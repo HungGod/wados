@@ -113,6 +113,25 @@ impl Link {
         );
     }
 
+    /// Shown as `display` (a window or the background) drawing `windows`
+    /// windows: one running with another number starts again.
+    pub fn open_windows(
+        self: &Rc<Self>,
+        id: &str,
+        display: SessionDisplay,
+        windows: u32,
+        done: impl FnOnce(WadspaceRun) + 'static,
+    ) {
+        let (me, id) = (self.clone(), id.to_string());
+        self.call(
+            move |w| async move { w.open_windows(&id, display, windows).await },
+            move |r| match r {
+                Ok(run) => done(run),
+                Err(e) => me.say_failure(&e),
+            },
+        );
+    }
+
     pub fn stop(self: &Rc<Self>, id: &str) {
         let (me, id) = (self.clone(), id.to_string());
         self.call(
