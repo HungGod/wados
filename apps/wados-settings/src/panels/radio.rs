@@ -27,7 +27,7 @@ button.set-gear:hover, button.set-gear.open { color: var(--fg); border-color: va
 .set-battery { font-size: 12.5px; color: var(--muted); margin-right: 4px; }
 .set-searching { font-size: 12.5px; color: var(--muted); }
 .set-note { font-size: 13px; color: var(--danger); margin: 0 4px; }
-.set-code { font-family: monospace; font-size: 28px; font-weight: 600; letter-spacing: 6px; }
+.set-pair { font-family: monospace; font-size: 28px; font-weight: 600; letter-spacing: 6px; }
 .set-muted-ic { color: var(--muted); }
 "#;
 

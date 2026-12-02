@@ -273,7 +273,7 @@ impl BluetoothPage {
         let (title, text, code) = prompt_words(&p);
         let mut d = form::Dialog::new(&title).icon("bluetooth", Tone::Accent).text(&text).named("bt-prompt");
         if let Some(c) = &code {
-            let l = kit::label(c, &["set-code"]);
+            let l = kit::label(c, &["set-pair"]);
             l.set_xalign(0.5);
             l.set_selectable(true);
             d = d.child(&l);

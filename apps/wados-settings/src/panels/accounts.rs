@@ -585,6 +585,9 @@ impl Accounts {
                         let code = gtk::Label::builder()
                             .label(DRIVE_POLICY)
                             .xalign(0.0)
+                            .wrap(true)
+                            .wrap_mode(gtk::pango::WrapMode::WordChar)
+                            .max_width_chars(60)
                             .selectable(true)
                             .css_classes(["mono", "set-code"])
                             .build();
