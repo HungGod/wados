@@ -28,6 +28,7 @@ use std::rc::{Rc, Weak};
 
 use gtk::{gio, glib, prelude::*};
 use indexmap::IndexMap;
+use wad_gtk::form;
 use wad_gtk::kit::{self, Group, Row, Tone, Variant};
 use wad_model::{JobKind, JobStatus};
 use wad_proto::{
@@ -228,28 +229,64 @@ pub fn device_subtitle(d: &TailnetDevice) -> String {
     s
 }
 
-/// Taildrive, when it doesn't share: what's wrong, and what to do.
-pub fn drive_problem(t: &Tailnet) -> Option<(String, String)> {
+/// Taildrive, when it doesn't share: what's wrong (a line, in the page), and
+/// what to do (in a popup the row's button opens).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriveProblem {
+    pub title: String,
+    /// One line under the title.
+    pub summary: String,
+    /// The popup's button.
+    pub button: &'static str,
+    /// The popup's first paragraph.
+    pub intro: String,
+    /// What to do, in order (the popup numbers them).
+    pub steps: Vec<String>,
+    /// Something to copy, shown in the popup (never in the page).
+    pub snippet: Option<&'static str>,
+    /// What tailscaled said, when it was something else.
+    pub error: Option<String>,
+}
+
+const ADMIN_ACLS: &str = "https://login.tailscale.com/admin/acls/file";
+
+pub fn drive_problem(t: &Tailnet) -> Option<DriveProblem> {
     if t.state != TailnetState::Running {
         return None;
     }
     match t.drive {
-        DriveState::NotAllowed => Some((
-            "Taildrive isn't allowed on your tailnet".into(),
-            "Your machines browse each other's homes, and wadspaces' folders come over, with Taildrive. \
-             The tailnet's access controls have to let this machine share (the drive:share node attribute) \
-             and reach other machines' shares (drive:access, with a grant of tailscale.com/cap/drive). \
-             Until they do, other machines' files can't be browsed from here, nor this one's from them. \
-             Add this in the Tailscale admin console's Access controls:"
+        DriveState::NotAllowed => Some(DriveProblem {
+            title: "Taildrive isn't allowed on your tailnet".into(),
+            summary: "Your machines can't browse each other's homes until the tailnet's access controls allow it".into(),
+            button: "How to fix",
+            intro: "Your machines browse each other's homes, and wadspaces' folders come over, with Taildrive. \
+                    The tailnet's access controls have to let this machine share (the drive:share node attribute) \
+                    and reach other machines' shares (drive:access, with a grant of tailscale.com/cap/drive). \
+                    Until they do, other machines' files can't be browsed from here, nor this one's from them."
                 .into(),
-        )),
-        DriveState::Failed => Some((
-            "This machine's home isn't shared".into(),
-            format!(
-                "Taildrive couldn't share it{}. Your other machines can't browse it, or use its folders, until it does.",
-                t.drive_error.as_deref().map(|e| format!(": {e}")).unwrap_or_default()
-            ),
-        )),
+            steps: vec![
+                format!("Open the Tailscale admin console's Access controls, as an admin of the tailnet: {ADMIN_ACLS}"),
+                "Add the two blocks below inside the policy's top-level { }. If it has a \"nodeAttrs\" or \"grants\" \
+                 list already, add the entries to that list instead of making a second one."
+                    .into(),
+                "Change \"autogroup:member\" if only some of your devices should share: it's every member's devices. \
+                 \"autogroup:self\" lets each person reach their own machines' shares only."
+                    .into(),
+                "Save. Tailscale checks the policy first and says what's wrong with it, if anything.".into(),
+                "Come back here: this machine tries to share again every 5 minutes, and this warning goes away when it does.".into(),
+            ],
+            snippet: Some(DRIVE_POLICY),
+            error: None,
+        }),
+        DriveState::Failed => Some(DriveProblem {
+            title: "This machine's home isn't shared".into(),
+            summary: "Your other machines can't browse it, or use its folders, until it is".into(),
+            button: "Details",
+            intro: "Taildrive couldn't share this machine's home.".into(),
+            steps: vec![],
+            snippet: None,
+            error: t.drive_error.clone().filter(|e| !e.is_empty()),
+        }),
         DriveState::Off | DriveState::Shared => None,
     }
 }
@@ -262,6 +299,39 @@ pub const DRIVE_POLICY: &str = r#""nodeAttrs": [
   {"src": ["autogroup:member"], "dst": ["autogroup:self"],
    "app": {"tailscale.com/cap/drive": [{"shares": ["*"], "access": "rw"}]}}
 ]"#;
+
+/// A code block that scrolls sideways rather than widening what it's in.
+fn code_block(text: &str) -> gtk::ScrolledWindow {
+    let code = gtk::Label::builder().label(text).xalign(0.0).selectable(true).css_classes(["mono", "set-code"]).build();
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .child(&code)
+        .build()
+}
+
+/// The popup for `p`: what's wrong, the steps, and what to copy.
+fn drive_dialog(p: &DriveProblem) -> form::Dialog {
+    let mut d = form::Dialog::new(&p.title)
+        .icon("triangle-alert", Tone::Warn)
+        .width(580)
+        .text(&p.intro)
+        .named("taildrive-dialog");
+    for (i, step) in p.steps.iter().enumerate() {
+        d = d.child(&kit::label(&format!("{}. {step}", i + 1), &[]));
+    }
+    if let Some(code) = p.snippet {
+        d = d.child(&code_block(code));
+    }
+    if let Some(e) = &p.error {
+        d = d.child(&code_block(e));
+    }
+    if p.snippet.is_some() {
+        d = d.button("copy", "Copy the policy", Variant::Ghost).hold("copy");
+    }
+    d.button("close", "Close", Variant::Primary).cancel("close")
+}
 
 /// The browser to drive (as the shell's sign-in driver).
 pub fn wadbrowser() -> String {
@@ -572,28 +642,22 @@ impl Accounts {
             );
             g.add(&Row::new(None, Tone::Plain, "Tailnet", "").value(&t.tailnet, true).root);
             match drive_problem(&t) {
-                Some((title, body)) => {
-                    let row = Row::new(Some("triangle-alert"), Tone::Warn, &title, "").named("taildrive");
+                Some(p) => {
+                    let row = Row::new(Some("triangle-alert"), Tone::Warn, &p.title, &p.summary).named("taildrive");
+                    let b = kit::button(p.button, Variant::Ghost, None, true);
+                    b.set_widget_name("taildrive-help");
+                    b.connect_clicked(move |b| {
+                        let Some(window) = b.root().and_downcast::<gtk::Window>() else { return };
+                        drive_dialog(&p).open(&window, |_, id| {
+                            if id == "copy"
+                                && let Some(d) = gtk::gdk::Display::default()
+                            {
+                                d.clipboard().set_text(DRIVE_POLICY);
+                            }
+                        });
+                    });
+                    row.ctl.append(&b);
                     g.add(&row.root);
-                    let inset = gtk::Box::builder()
-                        .orientation(gtk::Orientation::Vertical)
-                        .spacing(8)
-                        .css_classes(["kit-inset"])
-                        .build();
-                    inset.append(&kit::label(&body, &["kit-row-sub"]));
-                    if t.drive == DriveState::NotAllowed {
-                        let code = gtk::Label::builder()
-                            .label(DRIVE_POLICY)
-                            .xalign(0.0)
-                            .wrap(true)
-                            .wrap_mode(gtk::pango::WrapMode::WordChar)
-                            .max_width_chars(60)
-                            .selectable(true)
-                            .css_classes(["mono", "set-code"])
-                            .build();
-                        inset.append(&code);
-                    }
-                    g.add(&inset);
                 }
                 None => {
                     let (sub, value) = match t.drive {
@@ -889,13 +953,19 @@ mod tests {
         let mut t = Tailnet { state: TailnetState::Running, drive: DriveState::Shared, ..Tailnet::default() };
         assert_eq!(drive_problem(&t), None);
         t.drive = DriveState::NotAllowed;
-        let (title, body) = drive_problem(&t).unwrap();
-        assert_eq!(title, "Taildrive isn't allowed on your tailnet");
-        assert!(body.contains("drive:share") && body.contains("drive:access"));
-        assert!(DRIVE_POLICY.contains("drive:share") && DRIVE_POLICY.contains("tailscale.com/cap/drive"));
+        let p = drive_problem(&t).unwrap();
+        assert_eq!(p.title, "Taildrive isn't allowed on your tailnet");
+        assert!(p.intro.contains("drive:share") && p.intro.contains("drive:access"));
+        // The page says a line; the policy and the steps are the popup's.
+        assert!(!p.summary.contains("drive:share") && p.summary.len() < 120);
+        assert!(p.steps.len() >= 4 && p.steps[0].contains("login.tailscale.com/admin/acls"));
+        let policy = p.snippet.unwrap();
+        assert!(policy.contains("drive:share") && policy.contains("tailscale.com/cap/drive"));
         t.drive = DriveState::Failed;
         t.drive_error = Some("permission denied".into());
-        assert!(drive_problem(&t).unwrap().1.contains(": permission denied"));
+        let p = drive_problem(&t).unwrap();
+        assert_eq!(p.error.as_deref(), Some("permission denied"));
+        assert!(p.steps.is_empty() && p.snippet.is_none() && !p.summary.contains("permission"));
         // Off the tailnet, nothing's said of it.
         t.state = TailnetState::Stopped;
         assert_eq!(drive_problem(&t), None);
