@@ -242,8 +242,9 @@ pub struct DriveProblem {
     pub intro: String,
     /// What to do, in order (the popup numbers them).
     pub steps: Vec<String>,
-    /// Something to copy, shown in the popup (never in the page).
-    pub snippet: Option<&'static str>,
+    /// Something to copy, shown in the popup (never in the page), after
+    /// this many of the steps.
+    pub snippet: Option<(usize, &'static str)>,
     /// What tailscaled said, when it was something else.
     pub error: Option<String>,
 }
@@ -266,7 +267,7 @@ pub fn drive_problem(t: &Tailnet) -> Option<DriveProblem> {
                 .into(),
             steps: vec![
                 format!("Open the Tailscale admin console's Access controls, as an admin of the tailnet: {ADMIN_ACLS}"),
-                "Add the two blocks shown under these steps inside the policy's top-level { }. If it has a \"nodeAttrs\" or \"grants\" \
+                "Add the two blocks below inside the policy's top-level { }. If it has a \"nodeAttrs\" or \"grants\" \
                  list already, add the entries to that list instead of making a second one."
                     .into(),
                 "Change \"autogroup:member\" if only some of your devices should share: it's every member's devices. \
@@ -275,7 +276,7 @@ pub fn drive_problem(t: &Tailnet) -> Option<DriveProblem> {
                 "Save. Tailscale checks the policy first and says what's wrong with it, if anything.".into(),
                 "Come back here: this machine tries to share again every 5 minutes, and this warning goes away when it does.".into(),
             ],
-            snippet: Some(DRIVE_POLICY),
+            snippet: Some((2, DRIVE_POLICY)),
             error: None,
         }),
         DriveState::Failed => Some(DriveProblem {
@@ -300,15 +301,42 @@ pub const DRIVE_POLICY: &str = r#""nodeAttrs": [
    "app": {"tailscale.com/cap/drive": [{"shares": ["*"], "access": "rw"}]}}
 ]"#;
 
-/// A code block that scrolls sideways rather than widening what it's in.
-fn code_block(text: &str) -> gtk::ScrolledWindow {
+/// A code block that scrolls sideways rather than widening what it's in,
+/// with a copy icon at its top right.
+fn code_block(text: &str) -> gtk::Overlay {
+    let copied = text.to_string();
     let code = gtk::Label::builder().label(text).xalign(0.0).selectable(true).css_classes(["mono", "set-code"]).build();
-    gtk::ScrolledWindow::builder()
+    let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Automatic)
         .vscrollbar_policy(gtk::PolicyType::Never)
         .propagate_natural_height(true)
         .child(&code)
-        .build()
+        .build();
+    let icon = wad_gtk::icon::Icon::new("copy", 14);
+    let copy = gtk::Button::builder()
+        .css_classes(["kit-btn", "quiet", "sm", "icon-only"])
+        .tooltip_text("Copy")
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Start)
+        .margin_top(6)
+        .margin_end(6)
+        .child(&icon)
+        .build();
+    copy.set_widget_name("taildrive-copy");
+    copy.connect_clicked(move |b| {
+        b.clipboard().set_text(&copied);
+        icon.set("check");
+        b.set_tooltip_text(Some("Copied"));
+        let (icon, b) = (icon.clone(), b.clone());
+        glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+            icon.set("copy");
+            b.set_tooltip_text(Some("Copy"));
+        });
+    });
+    let o = gtk::Overlay::new();
+    o.set_child(Some(&scroll));
+    o.add_overlay(&copy);
+    o
 }
 
 /// The popup for `p`: what's wrong, the steps, and what to copy.
@@ -320,15 +348,14 @@ fn drive_dialog(p: &DriveProblem) -> form::Dialog {
         .named("taildrive-dialog");
     for (i, step) in p.steps.iter().enumerate() {
         d = d.child(&kit::label(&format!("{}. {step}", i + 1), &[]));
-    }
-    if let Some(code) = p.snippet {
-        d = d.child(&code_block(code));
+        if let Some((after, code)) = p.snippet
+            && after == i + 1
+        {
+            d = d.child(&code_block(code));
+        }
     }
     if let Some(e) = &p.error {
         d = d.child(&code_block(e));
-    }
-    if p.snippet.is_some() {
-        d = d.button("copy", "Copy the policy", Variant::Ghost).hold("copy");
     }
     d.button("close", "Close", Variant::Primary).cancel("close")
 }
@@ -648,13 +675,7 @@ impl Accounts {
                     b.set_widget_name("taildrive-help");
                     b.connect_clicked(move |b| {
                         let Some(window) = b.root().and_downcast::<gtk::Window>() else { return };
-                        drive_dialog(&p).open(&window, |_, id| {
-                            if id == "copy"
-                                && let Some(d) = gtk::gdk::Display::default()
-                            {
-                                d.clipboard().set_text(DRIVE_POLICY);
-                            }
-                        });
+                        drive_dialog(&p).open(&window, |_, _| {});
                     });
                     row.ctl.append(&b);
                     g.add(&row.root);
@@ -959,7 +980,8 @@ mod tests {
         // The page says a line; the policy and the steps are the popup's.
         assert!(!p.summary.contains("drive:share") && p.summary.len() < 120);
         assert!(p.steps.len() >= 4 && p.steps[0].contains("login.tailscale.com/admin/acls"));
-        let policy = p.snippet.unwrap();
+        let (after, policy) = p.snippet.unwrap();
+        assert_eq!(after, 2);
         assert!(policy.contains("drive:share") && policy.contains("tailscale.com/cap/drive"));
         t.drive = DriveState::Failed;
         t.drive_error = Some("permission denied".into());
