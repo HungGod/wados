@@ -266,7 +266,7 @@ pub fn drive_problem(t: &Tailnet) -> Option<DriveProblem> {
                 .into(),
             steps: vec![
                 format!("Open the Tailscale admin console's Access controls, as an admin of the tailnet: {ADMIN_ACLS}"),
-                "Add the two blocks below inside the policy's top-level { }. If it has a \"nodeAttrs\" or \"grants\" \
+                "Add the two blocks shown under these steps inside the policy's top-level { }. If it has a \"nodeAttrs\" or \"grants\" \
                  list already, add the entries to that list instead of making a second one."
                     .into(),
                 "Change \"autogroup:member\" if only some of your devices should share: it's every member's devices. \
