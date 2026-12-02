@@ -255,19 +255,6 @@ pub fn blocker_toggle(x: &Wadspace) -> Op {
     browser_op(x, |p| p.ad_blocker = !p.ad_blocker)
 }
 
-/// `text` (a site) added to the blocker group `id`: its op, or why it can't be.
-pub fn group_site_add(lib: &Library, id: &str, text: &str) -> Result<Op, String> {
-    let mut g = lib.block_groups.iter().find(|g| g.id == id).cloned().ok_or("That group is gone")?;
-    g.add(text)?;
-    Ok(Op::SaveBlockGroup { group: g })
-}
-
-/// `site` taken out of the blocker group `id` (none if it isn't in it).
-pub fn group_site_remove(lib: &Library, id: &str, site: &str) -> Option<Op> {
-    let mut g = lib.block_groups.iter().find(|g| g.id == id).cloned()?;
-    g.remove(site).then_some(Op::SaveBlockGroup { group: g })
-}
-
 /// The machine's blocker groups, each with whether it's on in `x`.
 pub fn group_pills(lib: &Library, x: &Wadspace) -> Vec<(BlockGroup, bool)> {
     lib.block_groups.iter().map(|g| (g.clone(), x.browser.groups.contains(&g.id))).collect()
@@ -310,28 +297,6 @@ pub fn group_menu(lib: &Library, g: &BlockGroup) -> Vec<Choice> {
         act: Act::Ops(vec![Op::RemoveBlockGroup { id: g.id.clone() }]),
     }));
     out
-}
-
-/// A group as its form says (`sites`: typed, a space, comma or line
-/// between): its op, or why it can't be. `id` empty: a new one.
-pub fn group_from(id: &str, name: &str, sites: &str) -> Result<Op, String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("Give the group a name".into());
-    }
-    let mut out: Vec<String> = vec![];
-    for t in sites.split([' ', ',', '\n', '\t']).filter(|t| !t.trim().is_empty()) {
-        let Some(site) = wad_model::browser::site(t) else {
-            return Err(format!("{} isn’t a website: type them like example.com", t.trim()));
-        };
-        if !out.contains(&site) {
-            out.push(site);
-        }
-    }
-    if out.is_empty() {
-        return Err("Type the sites it blocks: example.com news.com".into());
-    }
-    Ok(Op::SaveBlockGroup { group: BlockGroup { id: id.into(), name: name.into(), sites: out } })
 }
 
 fn piece(item: String) -> Option<Held> {
@@ -742,32 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn a_groups_sites_are_added_and_taken_out() {
-        let lib = sample();
-        let id = wad_model::browser::SOCIAL_MEDIA;
-        let Ok(Op::SaveBlockGroup { group }) = group_site_add(&lib, id, "https://www.Mastodon.social/@x") else {
-            panic!("an op")
-        };
-        assert_eq!(group.sites.last().map(String::as_str), Some("mastodon.social"));
-        assert_eq!(group_site_add(&lib, id, "x.com"), Err("x.com is in it already".into()));
-        assert!(group_site_add(&lib, id, "nope").is_err());
-        assert!(group_site_add(&lib, "gone", "a.com").is_err());
-        let Some(Op::SaveBlockGroup { group }) = group_site_remove(&lib, id, "x.com") else { panic!("an op") };
-        assert!(!group.sites.contains(&"x.com".to_string()));
-        assert_eq!(group_site_remove(&lib, id, "not-in-it.com"), None);
-    }
-
-    #[test]
-    fn a_group_is_made_from_its_form() {
-        let Ok(Op::SaveBlockGroup { group }) = group_from("", " News ", "bbc.co.uk, https://www.cnn.com/x\nbbc.co.uk")
-        else {
-            panic!("an op")
-        };
-        assert_eq!((group.id.as_str(), group.name.as_str()), ("", "News"));
-        assert_eq!(group.sites, vec!["bbc.co.uk", "cnn.com"]);
-        assert!(group_from("", "", "x.com").is_err());
-        assert!(group_from("", "N", "  ").is_err());
-        assert_eq!(group_from("", "N", "x.com nope"), Err("nope isn’t a website: type them like example.com".into()));
+    fn a_groups_menu_edits_or_removes_it() {
         let lib = sample();
         let g = lib.block_groups[0].clone();
         let menu = group_menu(&lib, &g);

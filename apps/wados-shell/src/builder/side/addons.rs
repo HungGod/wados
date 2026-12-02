@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
+use wad_gtk::block_editor::BlockEditor;
 use wad_gtk::keyed::Keyed;
 use wad_model::browser::BlockGroup;
 use wad_model::catalog::{app_name, url_host};
@@ -52,16 +53,9 @@ struct BrowserPart {
     /// The machine's blocker groups: lit when on in it; each with its pencil.
     groups: Wrap,
     group_new: gtk::Button,
-    /// The group open (its pencil), in a popup by it: its sites (a tap takes
-    /// one out), one typed goes in, and Remove group.
-    popover: gtk::Popover,
-    editor_title: gtk::Label,
-    sites: Wrap,
-    remove: gtk::Button,
-    done: gtk::Button,
-    entry: gtk::Entry,
-    add: gtk::Button,
-    err: gtk::Label,
+    /// New group and a group's pencil (or its menu's Edit): one popup, its
+    /// name and sites, Delete and Save (wad_gtk's, as Settings has it).
+    editor: Rc<BlockEditor>,
 }
 
 /// The command line's own commands, typed exactly.
@@ -89,7 +83,7 @@ pub struct Panel {
     none: gtk::Label,
     /// The wadspace shown, and whether it can be changed here.
     now: RefCell<Option<Wadspace>>,
-    /// The blocker group whose sites are in the popup (its pencil).
+    /// The blocker group in the popup ("": a new one).
     open_group: RefCell<Option<String>>,
     editable: Cell<bool>,
     /// Its groups' items, by group and key (what a click or a drag reads).
@@ -422,16 +416,11 @@ impl Panel {
             |(g, on, shown)| group_pill(&me, g, *on, *shown),
             |w, (g, on, shown)| paint_group(w, g, *on, *shown),
         );
-        // The open group's sites (it's gone, or can't be changed here: the popup's away).
-        let group = open.and_then(|id| lib.block_groups.iter().find(|g| g.id == id).cloned());
-        if (group.is_none() || !editable) && b.popover.is_visible() {
-            b.popover.popdown();
-        }
-        if let Some(g) = &group {
-            b.editor_title.set_label(&g.name);
-            let sites: Vec<(String, (String, String))> =
-                g.sites.iter().map(|s| (s.clone(), (g.id.clone(), s.clone()))).collect();
-            b.sites.set(&sites, |(id, s)| site_pill(&me, id, s), |_, _| {});
+        // The group in the popup gone (removed elsewhere), or nothing can be
+        // changed here now: the popup's away.
+        let gone = open.as_deref().is_some_and(|id| !id.is_empty() && !lib.block_groups.iter().any(|g| g.id == id));
+        if (gone || !editable) && b.editor.is_open() {
+            b.editor.close();
         }
         for w in [b.address.upcast_ref::<gtk::Widget>(), b.blocker.upcast_ref(), b.group_new.upcast_ref()]
             .into_iter()
@@ -439,52 +428,65 @@ impl Panel {
         {
             w.set_sensitive(editable);
         }
-        b.add.set_sensitive(!b.entry.text().trim().is_empty());
     }
 
-    /// A group's pencil: its sites in a popup by it.
-    fn open_group_editor(&self, anchor: &gtk::Widget, id: &str) {
+    /// The group popup by `anchor`: group `id`'s (its pencil, its menu's
+    /// Edit), or a new one's (none: New group).
+    fn open_group_editor(&self, anchor: &gtk::Widget, id: Option<&str>) {
+        let Some(builder) = self.builder.upgrade() else { return };
         if !self.editable.get() {
             return;
         }
-        *self.open_group.borrow_mut() = Some(id.to_string());
-        let b = &self.browser;
-        b.entry.set_text("");
-        b.err.set_visible(false);
-        if b.popover.parent().is_some() {
-            b.popover.unparent();
-        }
-        b.popover.set_parent(anchor);
-        b.popover.set_autohide(!kit::from_ctl());
+        let lib = builder.shell.store.library();
+        let g = match id {
+            Some(id) => match lib.block_groups.iter().find(|g| g.id == id) {
+                Some(g) => Some(g.clone()),
+                None => return,
+            },
+            None => None,
+        };
+        *self.open_group.borrow_mut() = Some(id.unwrap_or_default().to_string());
+        let e = &self.browser.editor;
+        e.popover.set_autohide(!kit::from_ctl());
+        e.open(anchor, g.as_ref());
         if let Some(x) = self.now.borrow().clone() {
             self.show_browser(&x, self.editable.get());
         }
-        b.popover.popup();
-        b.entry.grab_focus();
     }
 
-    /// The popup put away: no group open, and it's let go of its pencil
-    /// (which may go: its group removed, another wadspace shown).
+    /// The popup put away (saved or not): no group open.
     fn group_editor_closed(&self) {
         self.open_group.borrow_mut().take();
-        let pw = self.browser.popover.downgrade();
-        gtk::glib::idle_add_local_once(move || {
-            if let Some(p) = pw.upgrade()
-                && !p.is_visible()
-                && p.parent().is_some()
-            {
-                p.unparent();
-            }
-        });
         if let Some(x) = self.now.borrow().clone() {
             self.show_browser(&x, self.editable.get());
         }
     }
 
-    /// The open group removed (from the machine, and every wadspace with it on).
-    fn remove_open_group(&self) {
-        let Some(id) = self.open_group.borrow().clone() else { return };
-        self.browser.popover.popdown();
+    /// The popup's group saved (a new one is on in this wadspace at once),
+    /// then the popup put away.
+    fn save_group(&self, group: BlockGroup) {
+        let Some(b) = self.builder.upgrade() else { return };
+        if !self.editable.get() {
+            return;
+        }
+        let shell = b.shell.clone();
+        let new = group.id.is_empty();
+        let x = if new { self.now.borrow().as_ref().map(|x| x.id.clone()) } else { None };
+        let editor = Rc::downgrade(&self.browser.editor);
+        shell.clone().op(Op::SaveBlockGroup { group }, move |r| {
+            let now = x.as_deref().and_then(|id| shell.store.library().wadspace(id).cloned());
+            if let (Some(made), Some(x)) = (r.created.as_ref(), now) {
+                shell.op(addon_list::group_toggle(&x, made), |_| {});
+            }
+            if let Some(e) = editor.upgrade() {
+                e.close();
+            }
+        });
+    }
+
+    /// The popup's group deleted (from the machine, and every wadspace with it on).
+    fn remove_group(&self, id: String) {
+        self.browser.editor.close();
         self.act(Some(Op::RemoveBlockGroup { id }));
     }
 
@@ -507,7 +509,7 @@ impl Panel {
                 let (Some(b), Some(a)) = (wb.upgrade(), wa.upgrade()) else { return };
                 if p.id.starts_with("group-edit:") {
                     if let Some(me) = me.upgrade() {
-                        me.ask_group(&a, Some(&g));
+                        me.open_group_editor(&a, Some(&g.id));
                     }
                     return;
                 }
@@ -516,73 +518,10 @@ impl Panel {
         );
     }
 
-    /// New group (`g` None), or `g` changed: its name and sites, in a small dialog.
-    fn ask_group(&self, anchor: &gtk::Widget, g: Option<&BlockGroup>) {
-        let Some(b) = self.builder.upgrade() else { return };
-        if !self.editable.get() {
-            return;
-        }
-        let shell = b.shell.clone();
-        let id = g.map(|g| g.id.clone()).unwrap_or_default();
-        let (name, sites) = g.map(|g| (g.name.clone(), g.sites.join(" "))).unwrap_or_default();
-        // A new group is on in this wadspace at once (as it is then).
-        let x = if g.is_none() { self.now.borrow().as_ref().map(|x| x.id.clone()) } else { None };
-        kit::ask(
-            anchor,
-            if g.is_some() { "Edit blocker group" } else { "New blocker group" },
-            &[
-                Field { key: "group-name", label: "Name", placeholder: "Distractions", text: name },
-                Field {
-                    key: "group-sites",
-                    label: "Sites it blocks",
-                    placeholder: "news.com, example.com",
-                    text: sites,
-                },
-            ],
-            if g.is_some() { "Save" } else { "Make" },
-            move |v| {
-                let op = addon_list::group_from(&id, &v[0], &v[1])?;
-                let (shell2, x) = (shell.clone(), x.clone());
-                shell.op(op, move |r| {
-                    let now = x.as_deref().and_then(|id| shell2.store.library().wadspace(id).cloned());
-                    if let (Some(new), Some(x)) = (r.created.as_ref(), now) {
-                        shell2.op(addon_list::group_toggle(&x, new), |_| {});
-                    }
-                });
-                Ok(())
-            },
-        );
-    }
-
     fn browser_click(&self, f: impl FnOnce(&Wadspace) -> Op) {
         let x = self.now.borrow().clone();
         if let Some(x) = x {
             self.act(Some(f(&x)));
-        }
-    }
-
-    /// The site typed, put in the open group (or why it can't be, under it).
-    fn block_typed(&self) {
-        let (Some(builder), Some(id)) = (self.builder.upgrade(), self.open_group.borrow().clone()) else { return };
-        let b = &self.browser;
-        match addon_list::group_site_add(&builder.shell.store.library(), &id, &b.entry.text()) {
-            Ok(op) => {
-                b.entry.set_text("");
-                b.err.set_visible(false);
-                self.act(Some(op));
-            }
-            Err(why) => {
-                b.err.set_label(&why);
-                b.err.set_visible(true);
-            }
-        }
-    }
-
-    /// `site` taken out of the group `id`.
-    fn unblock(&self, id: &str, site: &str) {
-        let Some(builder) = self.builder.upgrade() else { return };
-        if self.editable.get() {
-            self.act(addon_list::group_site_remove(&builder.shell.store.library(), id, site));
         }
     }
 
@@ -719,19 +658,24 @@ impl ctl::Rows for Panel {
             if b.group_new.is_sensitive() {
                 out.push(Row::new("browser:group-new", &b.group_new, "New group"));
             }
-            if b.popover.is_visible() {
-                for (k, w) in b.sites.keyed() {
-                    out.push(Row::new(format!("browser:site:{k}"), &w, k.clone()));
+            let e = &b.editor;
+            if e.is_open() {
+                out.push(Row::new("browser:group-name", &e.name, e.name.text()));
+                let mut site = e.sites.first_child();
+                while let Some(w) = site {
+                    let k = w.widget_name().trim_start_matches("block-group-site:").to_string();
+                    out.push(Row::new(format!("browser:site:{k}"), &w, k));
+                    site = w.next_sibling();
                 }
-                out.push(Row::new("browser:group-remove", &b.remove, "Remove group"));
-                out.push(Row::new("browser:group-save", &b.done, "Save"));
+                out.push(Row::new("browser:block-input", &e.entry, e.entry.text()));
+                out.push(Row::new("browser:block-add", &e.add, "Add the site to the group"));
+                if e.delete.is_visible() {
+                    out.push(Row::new("browser:group-remove", &e.delete, "Delete"));
+                }
+                out.push(Row::new("browser:group-save", &e.save, "Save"));
             }
-            if b.popover.is_visible() {
-                out.push(Row::new("browser:block-input", &b.entry, b.entry.text()));
-                out.push(Row::new("browser:block-add", &b.add, "Add the site to the group"));
-            }
-            if b.err.is_visible() {
-                out.push(Row::new("browser:block-error", &b.err, b.err.label()));
+            if e.err.is_visible() {
+                out.push(Row::new("browser:block-error", &e.err, e.err.label()));
             }
         }
         if card_of(GroupId::Tools) {
@@ -936,132 +880,32 @@ fn browser_part(me: &Weak<Panel>) -> BrowserPart {
     let w = me.clone();
     group_new.connect_clicked(move |b| {
         if let Some(p) = w.upgrade() {
-            p.ask_group(b.upcast_ref(), None);
+            p.open_group_editor(b.upcast_ref(), None);
         }
     });
     root.append(&group_new);
 
-    // The open group's sites, in a popup by its pencil.
-    let editor = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-    editor.set_size_request(320, -1);
-    let editor_title = gtk::Label::builder().xalign(0.0).css_classes(["side-ask-title"]).build();
-    editor.append(&editor_title);
-    editor.append(
-        &gtk::Label::builder()
-            .label("Sites it blocks: tap one to take it out")
-            .xalign(0.0)
-            .css_classes(["side-ask-label"])
-            .build(),
-    );
-    let sites = Wrap::new(6, 6);
-    // As wide as the popup, the sites wrapping under each other (and a long
-    // group's scrolling).
-    sites.set_max_width(320);
-    let fit = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .max_content_height(260)
-        .propagate_natural_width(true)
-        .propagate_natural_height(true)
-        .child(&sites)
-        .build();
-    editor.append(&fit);
-    let form = gtk::Box::builder().spacing(6).css_classes(["side-type"]).build();
-    let entry = gtk::Entry::builder()
-        .placeholder_text("Add a site to it: example.com")
-        .hexpand(true)
-        .valign(gtk::Align::Center)
-        .css_classes(["side-entry"])
-        .tooltip_text("A website the group blocks too")
-        .input_purpose(gtk::InputPurpose::Url)
-        .build();
-    entry.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
-    let add = gtk::Button::builder()
-        .css_classes(["side-add"])
-        .valign(gtk::Align::Center)
-        .tooltip_text("Add the site to the group")
-        .sensitive(false)
-        .build();
-    add.set_child(Some(&wad_gtk::Icon::new("plus", 14)));
-    form.append(&entry);
-    form.append(&add);
-    editor.append(&form);
-    let err = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).css_classes(["side-err"]).build();
-    editor.append(&err);
-    // Delete (red: the group goes from the machine) at the left, Save at the right
-    // (each change is kept as it's made: Save puts the popup away).
-    let buttons = gtk::Box::builder().spacing(8).build();
-    let remove = gtk::Button::builder()
-        .label("Delete")
-        .css_classes(["side-remove"])
-        .hexpand(true)
-        .halign(gtk::Align::Start)
-        .tooltip_text("Delete the group: from this machine and every wadspace with it on")
-        .build();
-    let done = gtk::Button::builder().label("Save").css_classes(["side-ask-ok"]).build();
-    buttons.append(&remove);
-    buttons.append(&done);
-    editor.append(&buttons);
-    let popover = gtk::Popover::builder()
-        .has_arrow(false)
-        .position(gtk::PositionType::Bottom)
-        .halign(gtk::Align::Start)
-        .css_classes(["side-ask"])
-        .child(&editor)
-        .build();
+    // New group and a group's pencil: one popup (wad_gtk's, as Settings has it).
+    let editor = BlockEditor::new();
     let w = me.clone();
-    popover.connect_closed(move |_| {
+    editor.on_save(move |g| {
+        if let Some(p) = w.upgrade() {
+            p.save_group(g);
+        }
+    });
+    let w = me.clone();
+    editor.on_delete(move |id| {
+        if let Some(p) = w.upgrade() {
+            p.remove_group(id);
+        }
+    });
+    let w = me.clone();
+    editor.on_closed(move || {
         if let Some(p) = w.upgrade() {
             p.group_editor_closed();
         }
     });
-    let pw = popover.downgrade();
-    done.connect_clicked(move |_| {
-        if let Some(p) = pw.upgrade() {
-            p.popdown();
-        }
-    });
-    let w = me.clone();
-    remove.connect_clicked(move |_| {
-        if let Some(p) = w.upgrade() {
-            p.remove_open_group();
-        }
-    });
-    let w = me.clone();
-    entry.connect_activate(move |_| {
-        if let Some(p) = w.upgrade() {
-            p.block_typed();
-        }
-    });
-    let (a, e) = (add.downgrade(), err.downgrade());
-    entry.connect_changed(move |en| {
-        if let Some(a) = a.upgrade() {
-            a.set_sensitive(!en.text().trim().is_empty());
-        }
-        if let Some(e) = e.upgrade() {
-            e.set_visible(false);
-        }
-    });
-    let w = me.clone();
-    add.connect_clicked(move |_| {
-        if let Some(p) = w.upgrade() {
-            p.block_typed();
-        }
-    });
-    BrowserPart {
-        root,
-        address,
-        blocker,
-        groups,
-        group_new,
-        popover,
-        editor_title,
-        sites,
-        remove,
-        done,
-        entry,
-        add,
-        err,
-    }
+    BrowserPart { root, address, blocker, groups, group_new, editor }
 }
 
 /// A blocker group's pill, one container: its name (a tap turns it on in
@@ -1095,7 +939,7 @@ fn group_pill(me: &Weak<Panel>, g: &BlockGroup, on: bool, shown: bool) -> gtk::W
     let (w, id) = (me.clone(), g.id.clone());
     pencil.connect_clicked(move |p2| {
         if let Some(p) = w.upgrade() {
-            p.open_group_editor(p2.upcast_ref(), &id);
+            p.open_group_editor(p2.upcast_ref(), Some(&id));
         }
     });
     row.append(&b);
@@ -1121,24 +965,7 @@ fn paint_group(w: &gtk::Widget, g: &BlockGroup, on: bool, shown: bool) {
         if on { "On: it blocks" } else { "Off: tap to block its" },
         if n == 1 { "" } else { "s" }
     )));
-    pencil.set_tooltip_text(Some(&format!("{}’s sites: add or take out", g.name)));
-}
-
-/// A site in the open group: a tap takes it out of the group.
-fn site_pill(me: &Weak<Panel>, id: &str, site: &str) -> gtk::Widget {
-    let b = gtk::Button::builder().css_classes(["side-pill", "in"]).build();
-    let h = gtk::Box::builder().spacing(6).build();
-    h.append(&gtk::Label::new(Some(site)));
-    h.append(&wad_gtk::Icon::new("x", 12));
-    b.set_child(Some(&h));
-    b.set_tooltip_text(Some(&format!("{site} and its subdomains: tap to take it out of the group")));
-    let (w, id, site) = (me.clone(), id.to_string(), site.to_string());
-    b.connect_clicked(move |_| {
-        if let Some(p) = w.upgrade() {
-            p.unblock(&id, &site);
-        }
-    });
-    b.upcast()
+    pencil.set_tooltip_text(Some(&format!("Edit {}: its name and sites", g.name)));
 }
 
 fn commands(me: &Weak<Panel>) -> Commands {

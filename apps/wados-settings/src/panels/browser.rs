@@ -17,7 +17,8 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
-use wad_gtk::form::{TextField, Toggle};
+use wad_gtk::block_editor::BlockEditor;
+use wad_gtk::form::Toggle;
 use wad_gtk::kit::{self, Group, Row, Tone, Variant};
 use wad_model::BrowserApp;
 use wad_model::browser::{self, BlockGroup, BrowserPrefs, ConfText};
@@ -26,34 +27,6 @@ use wad_proto::Event;
 use crate::panel::{Ctx, Panel};
 use crate::parts;
 use wad_wadd_client::Incoming;
-
-const CSS: &str = r#"
-.br-h4 { margin: 4px 2px 0; font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; color: var(--faint); }
-button.br-site {
-  min-height: 28px;
-  padding: 0 12px;
-  border-radius: 99px;
-  border: 1px solid var(--line-strong);
-  background: transparent;
-  background-image: none;
-  box-shadow: none;
-  color: var(--fg);
-  font-size: 12.5px;
-  font-weight: 500;
-}
-button.br-site:hover { background-color: rgb(255 255 255 / 0.06); }
-button.br-site.on {
-  border-color: color-mix(in srgb, var(--danger) 70%, transparent);
-  background-color: color-mix(in srgb, var(--danger) 14%, transparent);
-}
-.br-add { margin-top: 4px; }
-.br-edit {
-  margin-top: 6px;
-  padding: 14px;
-  border-radius: 12px;
-  border: 1px solid var(--line-strong);
-}
-"#;
 
 /// The settings as the browser reads them here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -121,22 +94,11 @@ struct Ui {
     blocker: Toggle,
     groups: gtk::Box,
     groups_note: gtk::Label,
-    /// The group being made or changed (its form), under the list.
-    edit: GroupForm,
+    /// New group and Edit: one popup by its button, as the Builder has it.
+    editor: Rc<BlockEditor>,
     apps: gtk::Box,
     apps_note: gtk::Label,
     note: gtk::Label,
-}
-
-/// New group, or a group changed: its name and sites.
-struct GroupForm {
-    root: gtk::Box,
-    title: gtk::Label,
-    name: TextField,
-    sites: TextField,
-    remove: gtk::Button,
-    /// The group's id ("": a new one).
-    id: RefCell<String>,
 }
 
 pub struct BrowserPanel {
@@ -213,9 +175,9 @@ impl BrowserPanel {
             let edit = kit::button("Edit", Variant::Secondary, None, true);
             edit.set_widget_name(&format!("edit-group-{}", g.id));
             let (w, gc) = (self.me.clone(), g.clone());
-            edit.connect_clicked(move |_| {
+            edit.connect_clicked(move |b| {
                 if let Some(me) = w.upgrade() {
-                    me.open_form(Some(&gc));
+                    me.open_editor(b.upcast_ref(), Some(&gc));
                 }
             });
             row.ctl.append(&edit);
@@ -238,56 +200,30 @@ impl BrowserPanel {
         ui.groups.set_visible(!groups.is_empty());
     }
 
-    /// The group form, for `g` (None: a new group).
-    fn open_form(&self, g: Option<&BlockGroup>) {
-        let Some(ui) = &*self.ui.borrow() else { return };
-        let f = &ui.edit;
-        *f.id.borrow_mut() = g.map(|g| g.id.clone()).unwrap_or_default();
-        f.title.set_label(if g.is_some() { "EDIT GROUP" } else { "NEW GROUP" });
-        f.name.text.set_text(g.map(|g| g.name.as_str()).unwrap_or(""));
-        f.sites.text.set_text(&g.map(|g| g.sites.join(" ")).unwrap_or_default());
-        f.name.set_error(None);
-        f.sites.set_error(None);
-        f.remove.set_visible(g.is_some());
-        f.root.set_visible(true);
-        f.name.text.grab_focus();
-    }
-
-    fn close_form(&self) {
+    /// The group popup by `anchor`, for `g` (None: a new group).
+    fn open_editor(&self, anchor: &gtk::Widget, g: Option<&BlockGroup>) {
         if let Some(ui) = &*self.ui.borrow() {
-            ui.edit.root.set_visible(false);
+            ui.editor.open(anchor, g);
         }
     }
 
-    /// The form's group saved (a new one is on here at once).
-    fn save_group(&self) {
+    fn editor(&self) -> Option<Rc<BlockEditor>> {
+        self.ui.borrow().as_ref().map(|ui| ui.editor.clone())
+    }
+
+    /// The popup's group saved (a new one is on here at once), then the popup put away.
+    fn save_group(&self, group: BlockGroup) {
         let Some(ctx) = CTX.with_borrow(|c| c.clone()) else { return };
-        let (id, name, sites) = {
-            let Some(ui) = &*self.ui.borrow() else { return };
-            let f = &ui.edit;
-            (f.id.borrow().clone(), f.name.text.text().to_string(), f.sites.text.text().to_string())
-        };
-        let group = match group_from(&id, &name, &sites) {
-            Ok(g) => g,
-            Err((on_name, why)) => {
-                if let Some(ui) = &*self.ui.borrow() {
-                    let (bad, ok) =
-                        if on_name { (&ui.edit.name, &ui.edit.sites) } else { (&ui.edit.sites, &ui.edit.name) };
-                    bad.set_error(Some(&why));
-                    ok.set_error(None);
-                }
-                return;
-            }
-        };
         let w = self.me.clone();
-        let new = id.is_empty();
+        let new = group.id.is_empty();
         ctx.link.call(
             move |wadd| async move { wadd.op(wad_model::Op::SaveBlockGroup { group }).await },
             move |r| {
                 let Some(me) = w.upgrade() else { return };
+                let Some(editor) = me.editor() else { return };
                 match r {
                     Ok(out) => {
-                        me.close_form();
+                        editor.close();
                         if new && let Some(id) = out.created {
                             me.change(move |c| {
                                 if !c.prefs.groups.contains(&id) {
@@ -296,43 +232,31 @@ impl BrowserPanel {
                             });
                         }
                     }
-                    Err(e) => me.say(&format!("The group wasn’t saved: {}", e.message)),
+                    Err(e) => editor.say(&format!("It wasn’t saved: {}", e.message)),
                 }
             },
         );
     }
 
-    fn remove_group(&self) {
+    /// The popup's group deleted (from the machine, and every wadspace with it on).
+    fn remove_group(&self, id: String) {
         let Some(ctx) = CTX.with_borrow(|c| c.clone()) else { return };
-        let id = match &*self.ui.borrow() {
-            Some(ui) => ui.edit.id.borrow().clone(),
-            None => return,
-        };
-        if id.is_empty() {
-            return;
-        }
         let w = self.me.clone();
         let gone = id.clone();
         ctx.link.call(
             move |wadd| async move { wadd.op(wad_model::Op::RemoveBlockGroup { id }).await },
             move |r| {
                 let Some(me) = w.upgrade() else { return };
+                let Some(editor) = me.editor() else { return };
                 match r {
                     Ok(_) => {
-                        me.close_form();
+                        editor.close();
                         me.change(move |c| c.prefs.groups.retain(|g| g != &gone));
                     }
-                    Err(e) => me.say(&format!("The group wasn’t removed: {}", e.message)),
+                    Err(e) => editor.say(&format!("It wasn’t deleted: {}", e.message)),
                 }
             },
         );
-    }
-
-    fn say(&self, text: &str) {
-        if let Some(ui) = &*self.ui.borrow() {
-            ui.note.set_label(text);
-            ui.note.set_visible(true);
-        }
     }
 
     /// The machine's web apps, as wadd last said.
@@ -385,9 +309,6 @@ thread_local! {
 impl Panel for BrowserPanel {
     fn build(&self, ctx: &Ctx) -> gtk::Widget {
         parts::install();
-        if let Some(d) = gtk::gdk::Display::default() {
-            wad_gtk::theme::add_css(&d, CSS);
-        }
         CTX.with_borrow_mut(|c| *c = Some(ctx.clone()));
         let c = load();
         self.upgrade();
@@ -430,15 +351,26 @@ impl Panel for BrowserPanel {
         groups.root.append(&group_list);
         let groups_note = parts::note("None yet: make one below.", "set-note");
         groups.root.append(&groups_note);
-        let edit = group_form(&self.me);
-        groups.root.append(&edit.root);
+        let editor = BlockEditor::new();
+        let w = self.me.clone();
+        editor.on_save(move |g| {
+            if let Some(me) = w.upgrade() {
+                me.save_group(g);
+            }
+        });
+        let w = self.me.clone();
+        editor.on_delete(move |id| {
+            if let Some(me) = w.upgrade() {
+                me.remove_group(id);
+            }
+        });
         let new = kit::button("New group", Variant::Secondary, Some("plus"), true);
         new.set_widget_name("browser-new-group");
         new.set_halign(gtk::Align::Start);
         let w = self.me.clone();
-        new.connect_clicked(move |_| {
+        new.connect_clicked(move |b| {
             if let Some(me) = w.upgrade() {
-                me.open_form(None);
+                me.open_editor(b.upcast_ref(), None);
             }
         });
         groups.root.append(&new);
@@ -454,7 +386,7 @@ impl Panel for BrowserPanel {
         page.add(&web.root);
 
         *self.ui.borrow_mut() =
-            Some(Ui { address, blocker, groups: group_list, groups_note, edit, apps, apps_note, note });
+            Some(Ui { address, blocker, groups: group_list, groups_note, editor, apps, apps_note, note });
         self.paint(&c);
         self.paint_apps();
         page.root.upcast()
@@ -491,78 +423,6 @@ fn group_summary(g: &BlockGroup) -> String {
     }
 }
 
-/// The group a form says, or what's wrong (true: with its name).
-fn group_from(id: &str, name: &str, sites: &str) -> Result<BlockGroup, (bool, String)> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err((true, "Give the group a name".into()));
-    }
-    let mut out: Vec<String> = vec![];
-    for t in sites.split([' ', ',', '\n', '\t']).filter(|t| !t.trim().is_empty()) {
-        let Some(site) = browser::site(t) else {
-            return Err((false, format!("{} isn’t a website: type them like example.com", t.trim())));
-        };
-        if !out.contains(&site) {
-            out.push(site);
-        }
-    }
-    if out.is_empty() {
-        return Err((false, "Type the sites it blocks: example.com news.com".into()));
-    }
-    Ok(BlockGroup { id: id.into(), name: name.into(), sites: out })
-}
-
-/// The group form (hidden till New group or Edit).
-fn group_form(me: &Weak<BrowserPanel>) -> GroupForm {
-    let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).css_classes(["br-edit"]).build();
-    root.set_visible(false);
-    let title = kit::label("NEW GROUP", &["br-h4"]);
-    root.append(&title);
-    let name = TextField::new("Name", "Distractions").named("browser-group-name");
-    root.append(&name.root);
-    let sites = TextField::new("Sites it blocks", "news.com, example.com").named("browser-group-sites");
-    root.append(&sites.root);
-    let row = gtk::Box::builder().spacing(8).build();
-    let remove = kit::button("Remove group", Variant::Secondary, Some("trash"), true);
-    remove.set_widget_name("browser-group-remove");
-    remove.set_hexpand(true);
-    remove.set_halign(gtk::Align::Start);
-    let cancel = kit::button("Cancel", Variant::Secondary, None, true);
-    let save = kit::button("Save", Variant::Primary, None, true);
-    save.set_widget_name("browser-group-save");
-    row.append(&remove);
-    row.append(&cancel);
-    row.append(&save);
-    root.append(&row);
-    let w = me.clone();
-    save.connect_clicked(move |_| {
-        if let Some(me) = w.upgrade() {
-            me.save_group();
-        }
-    });
-    for t in [&name.text, &sites.text] {
-        let w = me.clone();
-        t.connect_activate(move |_| {
-            if let Some(me) = w.upgrade() {
-                me.save_group();
-            }
-        });
-    }
-    let w = me.clone();
-    cancel.connect_clicked(move |_| {
-        if let Some(me) = w.upgrade() {
-            me.close_form();
-        }
-    });
-    let w = me.clone();
-    remove.connect_clicked(move |_| {
-        if let Some(me) = w.upgrade() {
-            me.remove_group();
-        }
-    });
-    GroupForm { root, title, name, sites, remove, id: RefCell::default() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,11 +446,8 @@ mod tests {
     }
 
     #[test]
-    fn a_group_is_read_from_its_form() {
-        let g = group_from("", " News ", "bbc.co.uk, https://www.cnn.com/x bbc.co.uk").unwrap();
-        assert_eq!((g.name.as_str(), g.sites.clone()), ("News", vec!["bbc.co.uk".to_string(), "cnn.com".into()]));
-        assert!(group_from("", "", "x.com").unwrap_err().0, "the name is what's wrong");
-        assert!(!group_from("", "N", "x.com nope").unwrap_err().0, "a site is");
+    fn a_groups_line_says_its_sites() {
+        let g = BlockGroup { id: "n".into(), name: "News".into(), sites: vec!["bbc.co.uk".into(), "cnn.com".into()] };
         assert_eq!(group_summary(&g), "2 sites: bbc.co.uk, cnn.com");
     }
 

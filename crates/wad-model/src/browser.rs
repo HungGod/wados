@@ -48,7 +48,7 @@ pub const SUGGESTED_BLOCKS: [&str; 12] = [
 ];
 
 /// A blocker group: sites blocked together, a tap for them all.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockGroup {
     pub id: String,
     pub name: String,
