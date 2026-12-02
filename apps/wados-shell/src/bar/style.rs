@@ -65,6 +65,9 @@ button.wb-item.wb-hot {
 }
 button.wb-item.wb-compact { min-width: 40px; min-height: 38px; padding: 0; border-radius: 10px; }
 .wb-item-name { font-size: 11px; font-weight: 500; }
+/* A wadspace in a window (apps.rs): its tile ringed in acid green, as labwc
+   rings its windows (host/labwc's 0004). */
+.wb-ring { border-radius: 8px; box-shadow: 0 0 0 2px var(--accent); }
 .wb-glyph { min-width: 32px; min-height: 32px; border-radius: 9px; background-color: var(--surface-3); color: var(--fg); }
 .wb-glyph.wb-small { min-width: 26px; min-height: 26px; border-radius: 8px; }
 .wb-glyph.wb-own { background: none; }

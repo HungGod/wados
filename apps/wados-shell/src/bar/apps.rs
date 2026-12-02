@@ -5,9 +5,12 @@
 //! under it (a dot per window when there's more than one), lit in front.
 //! Click: open it; bring its window up; in front already, put it down; with
 //! more than one, go round them. Hover for its windows, to pick one or
-//! close it. Then the machine's other windows (the terminal, a picture…),
-//! sideways when there's more than fits. Short of room, the apps are their
-//! icons alone.
+//! close it. Then the wadspaces open in a window, each one item however
+//! many windows its desktop draws, ringed in acid green as labwc rings
+//! their windows (host/labwc's 0004): click to bring them up or put them
+//! down, right-click for its menu (running.rs's, with Add a display). Then
+//! the machine's other windows (the terminal, a picture…), sideways when
+//! there's more than fits. Short of room, the apps are their icons alone.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,7 +19,7 @@ use std::time::Duration;
 use gtk::{glib, prelude::*};
 use wad_gtk::{Icon, Svg};
 
-use super::running::display_connectors;
+use super::running::{display_connectors, wadspace_menu};
 use super::shared::{Shared, Topic};
 use super::tasks::{self, Click, MachineApp, in_front};
 use super::ui::{self, Entry, Item, entry};
@@ -37,6 +40,9 @@ pub struct Apps {
     shell: Rc<Shell>,
     shared: Rc<Shared>,
     apps: Vec<AppItem>,
+    /// The wadspaces in a window.
+    spaces: gtk::Box,
+    space_items: RefCell<Vec<(String, Item)>>,
     others: gtk::Box,
     other_items: RefCell<Vec<(u32, Item)>>,
     sig: RefCell<String>,
@@ -74,6 +80,8 @@ impl Apps {
                 AppItem { app, item, lines }
             })
             .collect();
+        let spaces = gtk::Box::builder().spacing(2).valign(gtk::Align::Center).build();
+        root.append(&spaces);
         let others = gtk::Box::builder().spacing(2).valign(gtk::Align::Center).build();
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::External)
@@ -89,6 +97,8 @@ impl Apps {
             shell: shell.clone(),
             shared: shared.clone(),
             apps,
+            spaces,
+            space_items: RefCell::default(),
             others,
             other_items: RefCell::default(),
             sig: RefCell::default(),
@@ -125,8 +135,30 @@ impl Apps {
                 m.fill();
             }
         });
+        // A wadspace put in a window (or out of one) comes here (or goes).
+        let w = Rc::downgrade(&me);
+        shell.store.watch(move |_| {
+            if let Some(m) = w.upgrade() {
+                m.fill();
+            }
+        });
         me.fill();
         me
+    }
+
+    /// The running wadspaces in a window, each with its windows.
+    fn windowed(&self) -> Vec<(wad_model::Wadspace, Vec<Top>)> {
+        let s = &self.shell;
+        let windows = s.placer.windows();
+        s.store
+            .running()
+            .into_iter()
+            .filter(|ws| s.store.display(&ws.id) == Some(wad_model::SessionDisplay::Window))
+            .map(|ws| {
+                let mine = windows.iter().filter(|t| t.wadspace() == Some(ws.id.as_str())).cloned().collect();
+                (ws, mine)
+            })
+            .collect()
     }
 
     fn grouped(&self) -> tasks::Tasks {
@@ -147,15 +179,26 @@ impl Apps {
             for (_, i) in self.other_items.borrow().iter() {
                 i.set_compact(compact);
             }
+            for (_, i) in self.space_items.borrow().iter() {
+                i.set_compact(compact);
+            }
         }
     }
 
     fn fill(self: &Rc<Self>) {
         let t = self.grouped();
         let outputs = display_connectors(&self.shell);
+        let spaces = self.windowed();
         let sig = format!(
             "{:?}",
             (
+                spaces
+                    .iter()
+                    .map(|(ws, w)| {
+                        let tile = self.shell.store.tile_state(&ws.id);
+                        (ws.id.clone(), ws.updated_at, format!("{tile:?}"), w.iter().map(in_front).collect::<Vec<_>>())
+                    })
+                    .collect::<Vec<_>>(),
                 t.apps
                     .iter()
                     .map(|(a, w)| (*a, w.iter().map(|x| (x.id, in_front(x))).collect::<Vec<_>>()))
@@ -200,6 +243,8 @@ impl Apps {
             }
         }
 
+        self.fill_spaces(&spaces);
+
         while let Some(c) = self.others.first_child() {
             self.others.remove(&c);
         }
@@ -234,6 +279,71 @@ impl Apps {
         }
         *self.other_items.borrow_mut() = items;
         self.fit();
+    }
+
+    /// The wadspaces in a window: their tiles, ringed, a line under each
+    /// while its windows are up.
+    fn fill_spaces(self: &Rc<Self>, spaces: &[(wad_model::Wadspace, Vec<Top>)]) {
+        while let Some(c) = self.spaces.first_child() {
+            self.spaces.remove(&c);
+        }
+        let mut items = vec![];
+        for (ws, mine) in spaces {
+            let tile = wad_gtk::WadspaceTile::new(0.6, false);
+            tile.set(ws, &self.shell.store.tile_state(&ws.id));
+            tile.root.add_css_class("wb-ring");
+            let item = Item::new(&ws.name, &tile.root);
+            item.button.add_css_class("wb-windowed");
+            let front = mine.iter().any(in_front);
+            item.set_active(front);
+            item.set_dim(!mine.is_empty() && mine.iter().all(|t| t.minimized));
+            item.set_compact(self.compact.get());
+            let n = mine.len();
+            let tip = match n {
+                0 | 1 => format!("{}, in a window", ws.name),
+                n => format!("{}, in {n} windows", ws.name),
+            };
+            item.button.set_tooltip_text(Some(&tip));
+            let (me, id) = (Rc::downgrade(self), ws.id.clone());
+            item.button.connect_clicked(move |_| {
+                if let Some(m) = me.upgrade() {
+                    m.click_space(&id);
+                }
+            });
+            let (me, id) = (Rc::downgrade(self), ws.id.clone());
+            ui::on_right_click(&item.button, move |_, _| {
+                if let Some(m) = me.upgrade() {
+                    m.space_menu(&id);
+                }
+            });
+            self.spaces.append(&item.button);
+            items.push((ws.id.clone(), item));
+        }
+        self.spaces.set_visible(!items.is_empty());
+        *self.space_items.borrow_mut() = items;
+    }
+
+    /// A windowed wadspace's item clicked: its windows up (all of them), or,
+    /// in front already, down.
+    fn click_space(&self, id: &str) {
+        let mine = self.shell.placer.windows_of(id);
+        if mine.is_empty() {
+            self.shell.show(id);
+            return;
+        }
+        let down = mine.iter().any(in_front) && mine.iter().all(|t| !t.minimized);
+        for t in &mine {
+            let which = Which(format!("#{}", t.id));
+            wm(&self.shell, if down { Cmd::Minimize(which) } else { Cmd::Activate(which) });
+        }
+    }
+
+    fn space_menu(&self, id: &str) -> bool {
+        let items = self.space_items.borrow();
+        let Some((_, item)) = items.iter().find(|(x, _)| x == id) else { return false };
+        let Some(rows) = wadspace_menu(&self.shell, id) else { return false };
+        ui::menu(&self.root, &item.button, rows, true);
+        true
     }
 
     fn click_app(&self, app: MachineApp) {
@@ -416,6 +526,9 @@ impl Apps {
     // ------------------------------------------------------------ wadsctl
 
     pub fn menu(&self, what: &str) -> bool {
+        if self.space_items.borrow().iter().any(|(x, _)| x == what) {
+            return self.space_menu(what);
+        }
         let id = what.trim_start_matches('#').parse::<u32>().ok();
         id.is_some_and(|id| self.window_menu(id))
     }
@@ -459,7 +572,12 @@ impl Apps {
             .iter()
             .map(|w| format!("#{}{}{}", w.id, if in_front(w) { "*" } else { "" }, if w.minimized { "_" } else { "" }))
             .collect();
-        format!("apps=[{}] windows=[{}]", apps.join(","), others.join(","))
+        let spaces: Vec<String> = self
+            .windowed()
+            .iter()
+            .map(|(ws, w)| format!("{}:{}{}", ws.id, w.len(), if w.iter().any(in_front) { "*" } else { "" }))
+            .collect();
+        format!("apps=[{}] spaces=[{}] windows=[{}]", apps.join(","), spaces.join(","), others.join(","))
     }
 }
 

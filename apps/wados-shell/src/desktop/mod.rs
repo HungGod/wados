@@ -1866,6 +1866,16 @@ impl Desktop {
             })
             .entry(),
         );
+        // Its desktop in two windows (a running one adds one from the bar's menu).
+        if !running {
+            let (s, i) = (self.shell.clone(), i.clone());
+            out.push(
+                MenuItem::new("open-window-2", "Open in window with 2 displays", "app-window", move || {
+                    s.open_in_windows(&i, 2)
+                })
+                .entry(),
+            );
+        }
         for d in self.shell.displays().into_iter().skip(1) {
             let label = format!("{} on {}: {}", if running { "Show" } else { "Open" }, d.n, d.name);
             let (s, i) = (self.shell.clone(), i.clone());

@@ -1,0 +1,122 @@
+From: WadOS <wados@wadspaces.com>
+Subject: [PATCH] ssd: a ring of acid green around a wadspace's window
+
+A wadspace open in a window is a whole desktop in one of the machine's
+windows, and looks like any other window. Draw a ring of WadSpaces'
+accent (#c6ff1f, 3px) outside the border of every window whose
+foreign-toplevel app_id is io.wadspaces.<id> (0001's: the security
+context's, which wadd sets and the container can't change), so a
+wadspace's windows stand out from the machine's own. It's part of the
+border's tree, so it goes with it when the window is maximized or full
+screen, and follows the window's size as the border does.
+---
+  include/ssd-internal.h |  3 +++
+  src/ssd/ssd-border.c   | 60 ++++++++++++++++++++++++++++++++++++++++++++++++++
+  2 files changed, 63 insertions(+)
+
+diff --git a/include/ssd-internal.h b/include/ssd-internal.h
+index 600b907..258fe21 100644
+--- a/include/ssd-internal.h
++++ b/include/ssd-internal.h
+@@ -116,6 +116,9 @@ struct ssd {
+ 			struct wlr_scene_tree *tree;
+ 			struct wlr_scene_rect *top, *bottom, *left, *right;
+ 		} subtrees[2]; /* indexed by enum ssd_active_state */
++		/* A wadspace's ring, outside its border (NULL for others) */
++		struct wlr_scene_tree *ring;
++		struct wlr_scene_rect *ring_top, *ring_bottom, *ring_left, *ring_right;
+ 	} border;
+ 
+ 	struct ssd_shadow_scene {
+diff --git a/src/ssd/ssd-border.c b/src/ssd/ssd-border.c
+index f0db4ff..f327687 100644
+--- a/src/ssd/ssd-border.c
++++ b/src/ssd/ssd-border.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ 
+ #include <assert.h>
++#include <string.h>
+ #include <wlr/types/wlr_scene.h>
+ #include "common/macros.h"
+ #include "labwc.h"
+@@ -9,6 +10,63 @@
+ #include "theme.h"
+ #include "view.h"
+ 
++/*
++ * A WadSpaces wadspace's window (its security context's app_id is
++ * io.wadspaces.<id>, which its container can't change) gets a ring of
++ * WadSpaces' acid green outside its border, so it's told apart from the
++ * machine's own windows. Hidden with the border (maximized, full screen).
++ */
++#define WADSPACE_RING_WIDTH 3
++static const float wadspace_ring_color[4] = {
++	0xc6 / 255.0f, 0xff / 255.0f, 0x1f / 255.0f, 1.0f };
++
++static bool
++is_wadspace(struct view *view)
++{
++	const char *app_id = view_get_foreign_app_id(view);
++	return app_id && !strncmp(app_id, "io.wadspaces.", strlen("io.wadspaces."));
++}
++
++/* The ring around the border's outer edge (the border tree's coordinates) */
++static void
++ring_place(struct ssd *ssd, int width, int height)
++{
++	if (!ssd->border.ring) {
++		return;
++	}
++	struct theme *theme = ssd->view->server->theme;
++	int r = WADSPACE_RING_WIDTH;
++	int full_width = width + 2 * theme->border_width;
++	int top = -(ssd->titlebar.height + theme->border_width);
++	int tall = height + theme->border_width - top;
++
++	wlr_scene_rect_set_size(ssd->border.ring_top, full_width + 2 * r, r);
++	wlr_scene_node_set_position(&ssd->border.ring_top->node, -r, top - r);
++	wlr_scene_rect_set_size(ssd->border.ring_bottom, full_width + 2 * r, r);
++	wlr_scene_node_set_position(&ssd->border.ring_bottom->node,
++		-r, height + theme->border_width);
++	wlr_scene_rect_set_size(ssd->border.ring_left, r, tall);
++	wlr_scene_node_set_position(&ssd->border.ring_left->node, -r, top);
++	wlr_scene_rect_set_size(ssd->border.ring_right, r, tall);
++	wlr_scene_node_set_position(&ssd->border.ring_right->node, full_width, top);
++}
++
++static void
++ring_create(struct ssd *ssd)
++{
++	if (!is_wadspace(ssd->view)) {
++		return;
++	}
++	struct wlr_scene_tree *ring = wlr_scene_tree_create(ssd->border.tree);
++	ssd->border.ring = ring;
++	ssd->border.ring_top = wlr_scene_rect_create(ring, 0, 0, wadspace_ring_color);
++	ssd->border.ring_bottom = wlr_scene_rect_create(ring, 0, 0, wadspace_ring_color);
++	ssd->border.ring_left = wlr_scene_rect_create(ring, 0, 0, wadspace_ring_color);
++	ssd->border.ring_right = wlr_scene_rect_create(ring, 0, 0, wadspace_ring_color);
++	ring_place(ssd, ssd->view->current.width,
++		view_effective_height(ssd->view, /* use_pending */ false));
++}
++
+ void
+ ssd_border_create(struct ssd *ssd)
+ {
+@@ -53,6 +111,7 @@ ssd_border_create(struct ssd *ssd)
+ 			theme->border_width + corner_width,
+ 			-(ssd->titlebar.height + theme->border_width));
+ 	}
++	ring_create(ssd);
+ 
+ 	if (view->maximized == VIEW_AXIS_BOTH) {
+ 		wlr_scene_node_set_enabled(&ssd->border.tree->node, false);
+@@ -152,6 +211,7 @@ ssd_border_update(struct ssd *ssd)
+ 		wlr_scene_node_set_position(&subtree->top->node,
+ 			top_x, -(ssd->titlebar.height + theme->border_width));
+ 	}
++	ring_place(ssd, width, height);
+ }
+ 
+ void

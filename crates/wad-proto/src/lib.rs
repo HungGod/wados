@@ -449,11 +449,17 @@ pub struct OpenRequest {
     /// Whose `file` it is (a machine's id); none: this machine's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// How many windows its desktop draws in a window or the background
+    /// (Add a display): none, as many as it has (one when it opens). One
+    /// that's running with another number starts again with this one. Full
+    /// screen it always draws one per display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<u32>,
 }
 
 impl OpenRequest {
     pub fn new(display: SessionDisplay) -> Self {
-        Self { display, file: None, machine: None }
+        Self { display, file: None, machine: None, windows: None }
     }
 }
 
@@ -470,6 +476,10 @@ pub struct WadspaceRun {
     pub state: RunState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<SessionDisplay>,
+    /// How many windows its desktop draws (one per display full screen;
+    /// one in a window, unless displays were added); none until it's started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<u32>,
 }
 
 // ------------------------------------------------------------ the screen
@@ -533,6 +543,7 @@ mod tests {
             id: "studio".into(),
             state: RunState { phase: Phase::Ready, since: 5, ..Default::default() },
             display: Some(SessionDisplay::Window),
+            windows: Some(1),
         };
         let e = Event::Run(Box::new(run.clone()));
         let json = serde_json::to_value(&e).unwrap();
@@ -564,6 +575,8 @@ mod tests {
         assert_eq!(open, OpenRequest::new(SessionDisplay::Background));
         let with: OpenRequest = serde_json::from_str(r#"{"display": "screen", "file": "~/notes.txt"}"#).unwrap();
         assert_eq!(with.file.as_deref(), Some("~/notes.txt"));
+        let more: OpenRequest = serde_json::from_str(r#"{"display": "window", "windows": 2}"#).unwrap();
+        assert_eq!(more.windows, Some(2));
         assert_eq!(
             serde_json::to_value(OpenRequest::new(SessionDisplay::Screen)).unwrap(),
             serde_json::json!({"display": "screen"})

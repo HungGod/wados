@@ -29,7 +29,10 @@ sign-in, kept there at the same path:
   - if both have it, this wadspace's goes aside to <path>.wadspaces-local;
   - an app that replaced the link with a file of its own (a write by
     rename) had it move into the sign-in when it's the newer;
-  - a link no longer wanted goes, and what was set aside comes back.
+  - a link no longer wanted goes, and what was set aside comes back;
+  - what moves into a sign-in is abc's there (a move into its mount is a
+    copy, made by root), and what an older version of this left root's
+    there is abc's again.
 The links it made are listed in <state-dir>/signin-links.json.
 """
 import json
@@ -107,6 +110,40 @@ def remove(p):
         os.unlink(p)
 
 
+def own(p, uid, gid):
+    """p and everything under it abc's, links never followed."""
+    os.lchown(p, uid, gid)
+    if os.path.isdir(p) and not os.path.islink(p):
+        for root, dirs, files in os.walk(p):
+            for n in dirs + files:
+                os.lchown(os.path.join(root, n), uid, gid)
+
+
+def move(src, dst, uid, gid):
+    """Moves src to dst, abc's there. The sign-in is a mount of its own, so
+    this is a copy, made by root (this script): left so, abc couldn't write
+    its own sign-in (Claude Code's mkdir in ~/.claude: EACCES)."""
+    shutil.move(src, dst)
+    own(dst, uid, gid)
+
+
+def repair(p, uid, gid):
+    """What an earlier move left root's under p (before move() made it
+    abc's) is abc's again; anything else is left as it is."""
+    def fix(q):
+        st = os.lstat(q)
+        if st.st_uid == 0 or st.st_gid == 0:
+            os.lchown(q, uid if st.st_uid == 0 else -1, gid if st.st_gid == 0 else -1)
+
+    if not os.path.lexists(p):
+        return
+    fix(p)
+    if os.path.isdir(p) and not os.path.islink(p):
+        for root, dirs, files in os.walk(p):
+            for n in dirs + files:
+                fix(os.path.join(root, n))
+
+
 def put_aside(local):
     aside = local.rstrip("/") + ASIDE
     if os.path.lexists(aside):
@@ -141,18 +178,19 @@ def link(home, sid, mount, rel, before, uid, gid):
             # The app wrote over the link (a write by rename): the newer wins.
             if not os.path.lexists(target) or newest(local) >= newest(target):
                 remove(target)
-                shutil.move(local, target)
+                move(local, target, uid, gid)
                 log(f"{local}: the newer copy, into the sign-in")
             else:
                 remove(local)
         elif empty(target):
             remove(target)
-            shutil.move(local, target)
+            move(local, target, uid, gid)
             log(f"{local}: into sign-in {sid}")
         else:
             put_aside(local)
     if not os.path.lexists(target) and folder:
         owned_dirs(target, mount, uid, gid)
+    repair(target, uid, gid)
     if not os.path.lexists(local):
         os.symlink(target, local)
         os.lchown(local, uid, gid)

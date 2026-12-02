@@ -234,6 +234,16 @@ impl Shell {
     /// Opens it (full screen, in a window, or in the background), building
     /// it first if it has to be; one that's running is shown that way.
     pub fn open(self: &Rc<Self>, id: &str, display: SessionDisplay) {
+        self.open_drawing(id, display, None);
+    }
+
+    /// Opens it in a window drawing `windows` windows (Open in window with 2
+    /// displays), building it first if it has to be.
+    pub fn open_in_windows(self: &Rc<Self>, id: &str, windows: u32) {
+        self.open_drawing(id, SessionDisplay::Window, Some(windows));
+    }
+
+    fn open_drawing(self: &Rc<Self>, id: &str, display: SessionDisplay, windows: Option<u32>) {
         let needs_build = self.store.build(id).is_some_and(|b| b.state.needs_build() && b.image.is_none());
         let me = self.clone();
         let id = id.to_string();
@@ -241,15 +251,19 @@ impl Shell {
             self.toast(Level::Info, "Building it first: it opens when it's built", None);
             self.link.build(&id.clone(), move |_| {
                 // It opens when its build is done: watch for it.
-                me.open_when_built(&id, display);
+                me.open_when_built(&id, display, windows);
             });
             return;
         }
         let again = id.clone();
-        self.link.open(&id, display, move |_| me.placer.run_changed(&again));
+        let placed = move |_| me.placer.run_changed(&again);
+        match windows {
+            Some(n) => self.link.open_windows(&id, display, n, placed),
+            None => self.link.open(&id, display, placed),
+        }
     }
 
-    fn open_when_built(self: &Rc<Self>, id: &str, display: SessionDisplay) {
+    fn open_when_built(self: &Rc<Self>, id: &str, display: SessionDisplay, windows: Option<u32>) {
         let me = Rc::downgrade(self);
         let id = id.to_string();
         let done = Rc::new(std::cell::Cell::new(false));
@@ -260,7 +274,7 @@ impl Shell {
             let (Some(me), crate::store::Change::Build(b)) = (me.upgrade(), c) else { return };
             if *b == id && me.store.build(&id).is_some_and(|b| b.image.is_some() && b.job.is_none()) {
                 done.set(true);
-                me.open(&id, display);
+                me.open_drawing(&id, display, windows);
             }
         });
     }
@@ -321,6 +335,23 @@ impl Shell {
 
     pub fn stop(&self, id: &str) {
         self.link.stop(id);
+    }
+
+    /// How many windows its desktop draws now (none: it isn't running).
+    pub fn windows_drawn(&self, id: &str) -> Option<u32> {
+        self.store.display(id)?;
+        self.store.run(id).and_then(|r| r.windows)
+    }
+
+    /// Add a display (or take one away): its desktop draws `windows` windows,
+    /// in a window (or hidden, if it is). One running starts again with them.
+    pub fn set_windows(self: &Rc<Self>, id: &str, windows: u32) {
+        let display = match self.store.display(id) {
+            Some(SessionDisplay::Background) => SessionDisplay::Background,
+            _ => SessionDisplay::Window,
+        };
+        let (me, again) = (self.clone(), id.to_string());
+        self.link.open_windows(id, display, windows, move |_| me.placer.run_changed(&again));
     }
 
     pub fn build(&self, id: &str) {

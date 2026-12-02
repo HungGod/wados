@@ -104,6 +104,11 @@ fn activate(app: &gtk::Application, with_builder: bool) {
     };
     let connector = primary.connector().map(|c| c.to_string()).unwrap_or_default();
     let placer = placer::Placer::new(wm.as_ref().map(|(w, _)| w.clone()), store.clone(), &connector);
+    // The displays from the start, not only once they change: wadd has
+    // been told how many there are, so a wadspace on the screen draws a
+    // window for each, and each must go to a display of its own (else
+    // they're all full screen on the primary, one hiding the rest).
+    placer.set_displays(monitors::numbered(&primary, &others).into_iter().map(|d| d.connector).collect());
     if let Some((_, updates)) = wm {
         let p = placer.clone();
         glib::spawn_future_local(async move {

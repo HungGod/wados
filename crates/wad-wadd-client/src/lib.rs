@@ -284,6 +284,19 @@ impl Wadd {
         self.post(&format!("/v1/wadspaces/{id}/open"), &wad_proto::OpenRequest::new(display)).await
     }
 
+    /// Opens a wadspace in a window (or the background) drawing `windows`
+    /// windows: one that's running with another number starts again (Add a
+    /// display, Remove a display).
+    pub async fn open_windows(
+        &self,
+        id: &str,
+        display: wad_proto::wad_model_run::SessionDisplay,
+        windows: u32,
+    ) -> Result<wad_proto::WadspaceRun, Failure> {
+        let req = wad_proto::OpenRequest { windows: Some(windows), ..wad_proto::OpenRequest::new(display) };
+        self.post(&format!("/v1/wadspaces/{id}/open"), &req).await
+    }
+
     /// Opens a wadspace with a file or folder in it, for this run only (Open
     /// with): `file` on this machine, or on `machine` ([`wad_proto::OpenRequest`]).
     pub async fn open_with(
@@ -293,7 +306,11 @@ impl Wadd {
         file: &str,
         machine: Option<&str>,
     ) -> Result<wad_proto::WadspaceRun, Failure> {
-        let req = wad_proto::OpenRequest { display, file: Some(file.to_string()), machine: machine.map(String::from) };
+        let req = wad_proto::OpenRequest {
+            file: Some(file.to_string()),
+            machine: machine.map(String::from),
+            ..wad_proto::OpenRequest::new(display)
+        };
         self.post(&format!("/v1/wadspaces/{id}/open"), &req).await
     }
 

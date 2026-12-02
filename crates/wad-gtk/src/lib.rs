@@ -5,6 +5,7 @@
 
 pub mod app_icon;
 pub mod assets;
+pub mod block_editor;
 pub mod fonts;
 pub mod form;
 pub mod icon;

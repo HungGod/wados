@@ -914,6 +914,13 @@ impl Launcher {
             Item::Row(Row::new("monitor-play", if running { "Show" } else { "Open" }, open)),
             Item::Row(Row::new("app-window", "Open in window", window)),
         ];
+        // Its desktop in two windows (a running one adds one from the bar's menu).
+        if !running {
+            let (s, i) = (shell.clone(), id.to_string());
+            items.push(Item::Row(Row::new("app-window", "Open in window with 2 displays", move || {
+                s.open_in_windows(&i, 2)
+            })));
+        }
         for d in shell.displays().into_iter().skip(1) {
             let (s, i) = (shell.clone(), id.to_string());
             let what = if running { "Show" } else { "Open" };
