@@ -283,6 +283,10 @@ pub struct Look {
     /// What opens with it ('app:vscode', 'web:github').
     #[serde(default)]
     pub autostart: Vec<String>,
+    /// What it does as it starts, in order (the Customize tab's Start
+    /// actions; `start::actions_of` adds what `autostart` and `launch` say).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<StartAction>,
     /// What it starts straight into, full screen and nothing else (a gamespace's game: 'variant:stardew-valley').
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<String>,
@@ -293,6 +297,52 @@ pub struct Look {
     pub icon: Option<IconLook>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_bars: Option<bool>,
+}
+
+/// Something a wadspace does as it starts: an app opened (with a file, a
+/// folder or one of its games), the way it says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartAction {
+    pub id: String,
+    /// What opens: an app ('app:krita'), a web app ('web:gmail') or a game ('variant:hades').
+    pub what: String,
+    /// What it opens with (none: nothing, the app as it is): its Projects
+    /// folder ('projects'), a project ('project:<id>'), a file or folder in
+    /// one ('project:<id>/art/cat.kra'), or one of the app's games
+    /// ('variant:<id>': Steam's, Dolphin's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
+    #[serde(default)]
+    pub how: StartHow,
+}
+
+/// How a start action's window shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartHow {
+    /// On its desktop, as every window is (filling it).
+    #[default]
+    Desktop,
+    /// Full screen, over its desktop.
+    Fullscreen,
+    /// Full screen on its second screen, when the machine has two (else its first).
+    SecondScreen,
+    /// Full screen with no desktop at all: it's all the wadspace is, and closing it closes the wadspace.
+    Alone,
+}
+
+impl StartHow {
+    pub const ALL: [StartHow; 4] = [StartHow::Desktop, StartHow::Fullscreen, StartHow::SecondScreen, StartHow::Alone];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StartHow::Desktop => "desktop",
+            StartHow::Fullscreen => "fullscreen",
+            StartHow::SecondScreen => "second-screen",
+            StartHow::Alone => "alone",
+        }
+    }
 }
 
 // ------------------------------------------------------------ keys

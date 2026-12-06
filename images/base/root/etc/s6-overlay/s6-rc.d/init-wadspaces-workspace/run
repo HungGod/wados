@@ -6,7 +6,7 @@
 #
 #   1. configures git to authenticate with the GitHub token secret (for
 #      cloning, fetching and pushing projects from inside)
-#   2. makes each project's folder under ~/Desktop and a launcher for it
+#   2. makes each project's folder under ~/Desktop/Projects and its launcher
 #      (wadspaces-projects --init; svc-wadspaces-projects clones and copies
 #      them in afterwards, in the background)
 #   3. links apps' sign-in files to the saved sign-ins wadd mounted
@@ -20,7 +20,7 @@
 #   7. rebuilds the labwc right-click menu from those launchers
 #   8. nudges selkies-desktop's panel to rescan
 #
-# Projects (listed in /run/wadspaces-extra/projects.json) live in ~/Desktop/
+# Projects (listed in /run/wadspaces-extra/projects.json) live in ~/Desktop/Projects/
 # <name>, abc's already: this init never chowns into them (a recursive chown
 # would walk every node_modules on every start) or writes over them.
 #

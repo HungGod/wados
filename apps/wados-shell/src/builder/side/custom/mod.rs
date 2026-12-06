@@ -4,7 +4,10 @@
 //! suggested, dashed, until they're made, a click making one with it in; New
 //! tag for a name of your own); its projects (each with its name and what
 //! it is, a repository's name, mounted or copied in, and an x to take it
-//! out; "A folder, file or repository" opens [`files`]' menu); its background ([`photos`]:
+//! out; "A folder, file or repository" opens [`files`]' menu; they're all in
+//! one Projects folder on its desktop); its **start actions** ([`start`]:
+//! what opens as it starts, with which file, folder or game, and how it
+//! shows); its background ([`photos`]:
 //! Empty, your photos from ~/Pictures, WadSpaces' pictures, or Upload your
 //! own photo); and its **icon** ([`icon`]), always a picture. There's no
 //! password to open a wadspace, and no description.
@@ -19,6 +22,7 @@
 pub mod files;
 pub mod icon;
 pub mod photos;
+pub mod start;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -88,6 +92,9 @@ pub struct Panel {
     projects: gtk::Box,
     project_rows: RefCell<Vec<(Project, gtk::Box)>>,
     add_files: gtk::Button,
+    projects_note: gtk::Label,
+
+    start: Rc<start::Start>,
 
     background: Rc<photos::Picker>,
     icon: Rc<icon::Editor>,
@@ -150,6 +157,18 @@ impl Panel {
         add_wrap.append(&add_files);
         projects.append(&add_wrap);
         root.append(&projects);
+        let projects_note = gtk::Label::builder()
+            .label("All in one Projects folder on its desktop: its icon opens them together")
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["cz-note"])
+            .build();
+        root.append(&projects_note);
+
+        // Start actions.
+        root.append(&heading("Start actions", false));
+        let start = start::Start::new(b);
+        root.append(&start.widget());
 
         // Background.
         root.append(&heading("Background", false));
@@ -186,6 +205,8 @@ impl Panel {
                 projects,
                 project_rows: RefCell::default(),
                 add_files,
+                projects_note,
+                start,
                 background,
                 icon: icon::Editor::new(b, &photos),
                 pointer: Rc::default(),
@@ -294,6 +315,7 @@ impl Panel {
 
         self.show_tags(&b, x, editable);
         self.show_projects(x, editable);
+        self.start.show(x, editable);
         self.background.set(Some(&x.look.wallpaper), editable);
         self.icon.show(x, editable);
     }
@@ -400,6 +422,7 @@ impl Panel {
             }
         }
         self.add_files.set_sensitive(editable);
+        self.projects_note.set_visible(want.iter().any(wad_model::look::in_projects_folder));
     }
 
     /// The projects button's menu ([`files`]): this machine's folders now,
@@ -584,6 +607,8 @@ impl Panel {
     /// - `where <id>`: a thing's middle on the screen (scrolled into view):
     ///   `title`, `tag:<id>`, `suggest:<Name>`, `new-tag`, `ask-entry`,
     ///   `ask-make`, `project:<id>`, `project-remove:<id>`, `add-files`,
+    ///   `start-new`, `start:<id>`, `start-with:<id>`, `start-how:<id>`,
+    ///   `start-pick:<key>` (in the Create action popup),
     ///   `upload`, `bg:<key>` (`empty`, `retro`, `photo:<file>`),
     ///   `icon-source:background|own`, `icon-upload`, `icon-bg:<key>`,
     ///   `crop`, `frame` (the icon's square), `zoom` (its knob), `reset`;
@@ -592,6 +617,10 @@ impl Panel {
     ///   name, typed in and made); `icon-source background|own`;
     ///   `zoom <1-3>`; `reset`; `remove-project <id>`; `add-files` (the
     ///   projects button's menu, then `wadsctl side open` / `side choose <id>`);
+    ///   `start new` (the Create action popup), `start pick <key>`
+    ///   ('app:krita', 'variant:hades'), `start with <id>` / `start how <id>`
+    ///   (its dropdowns, then `side choose start-with:…|start-how:…`),
+    ///   `start remove <id>`;
     /// - `origin`: where the window's top left is taken to be;
     ///   `calibrate <x> <y>`: the pointer's at (x, y) over the panel: where
     ///   the window is, for `where` (otherwise it's where labwc's window
@@ -666,6 +695,7 @@ impl Panel {
                 self.files_menu(true);
                 "ok".into()
             }
+            ["start", rest @ ..] => ok(self.start.answer(rest)),
             ["remove-project", id] => {
                 let row = self.project_rows.borrow().iter().find(|(p, _)| p.id == *id).map(|(_, r)| r.clone());
                 match row.and_then(|r| r.last_child()).and_downcast::<gtk::Button>() {
@@ -703,7 +733,7 @@ impl Panel {
                 }
                 "ok".into()
             }
-            _ => "error custom [where <id>|pick <key>|icon-pick <key>|tag <id>|new-tag [name]|icon-source background|own|zoom <z>|reset|add-files|remove-project <id>|upload <path> [icon]]".into(),
+            _ => "error custom [where <id>|pick <key>|icon-pick <key>|tag <id>|new-tag [name]|icon-source background|own|zoom <z>|reset|add-files|remove-project <id>|start new|pick <key>|with <id>|how <id>|remove <id>|upload <path> [icon]]".into(),
         }
     }
 
@@ -722,7 +752,7 @@ impl Panel {
             chips.iter().filter_map(|(c, _)| if let Chip::Suggest(n) = c { Some(*n) } else { None }).collect();
         let (start, end) = self.title.selection_bounds().unwrap_or((0, 0));
         format!(
-            "ok ws={} title={:?} typing={} selected={} editable={} tag={} tags={} suggested={} asking={} projects={} background={:?} backgrounds={:?} {}",
+            "ok ws={} title={:?} typing={} selected={} editable={} tag={} tags={} suggested={} asking={} projects={} start={} background={:?} backgrounds={:?} {}",
             x.id,
             self.title.text().as_str(),
             self.title.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN),
@@ -733,6 +763,7 @@ impl Panel {
             suggested.join(","),
             self.ask.is_visible(),
             self.project_rows.borrow().iter().map(|(p, _)| p.id.clone()).collect::<Vec<_>>().join(","),
+            self.start.describe(),
             self.background.lit().unwrap_or_else(|| "-".into()),
             self.background.keys().join(","),
             self.icon.describe(),
@@ -767,6 +798,9 @@ impl Panel {
                     let r = rows.iter().find(|(p, _)| p.id == pid).map(|(_, r)| r.clone())?;
                     return mid(&r.last_child()?);
                 }
+                if let Some(w) = self.start.spot(id) {
+                    return mid(&w);
+                }
                 if let Some(pid) = id.strip_prefix("project:") {
                     let rows = self.project_rows.borrow();
                     let r = rows.iter().find(|(p, _)| p.id == pid).map(|(_, r)| r.clone())?;
@@ -795,15 +829,19 @@ impl Panel {
         let pt = graphene::Point::new(x as f32, y as f32);
         let size = self.builder.upgrade()?.shell.size();
         let (ox, oy) = self.origin.get().unwrap_or_else(|| window_origin(&window, size));
-        if w.is_ancestor(&self.ask) || *w == *self.ask.upcast_ref::<gtk::Widget>() {
-            if !self.ask.is_visible() {
+        // In a dialog (New tag's, Create action's): a surface of its own,
+        // where the compositor put it against the window's (each past its own shadow).
+        let dialog = [&self.ask, self.start.popup()]
+            .into_iter()
+            .find(|d| w.is_ancestor(*d) || *w == *d.upcast_ref::<gtk::Widget>())
+            .cloned();
+        if let Some(d) = dialog {
+            if !d.is_visible() {
                 return None;
             }
-            // In the dialog: a surface of its own, where the compositor put it
-            // against the window's (each past its own shadow).
-            let p = w.compute_point(&self.ask, &pt)?;
-            let popup = self.ask.surface()?.downcast::<gdk::Popup>().ok()?;
-            let (ax, ay) = self.ask.surface_transform();
+            let p = w.compute_point(&d, &pt)?;
+            let popup = d.surface()?.downcast::<gdk::Popup>().ok()?;
+            let (ax, ay) = d.surface_transform();
             let (wx, wy) = window.surface_transform();
             let x = ox - wx + f64::from(popup.position_x()) + ax + f64::from(p.x());
             let y = oy - wy + f64::from(popup.position_y()) + ay + f64::from(p.y());

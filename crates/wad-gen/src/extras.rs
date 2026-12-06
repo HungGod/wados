@@ -21,7 +21,7 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use wad_model::browser::{BlockGroup, BrowserPrefs};
-use wad_model::{AppId, DiscImage, KeyRef, ProjectKind, Secret, SecretKind, Wadspace, Wallpaper, catalog, look};
+use wad_model::{AppId, DiscImage, KeyRef, ProjectKind, Secret, SecretKind, Wadspace, Wallpaper, catalog, look, start};
 
 use crate::recipes::{self, Recipe};
 use crate::{Mounts, mountable};
@@ -118,10 +118,28 @@ struct Icon {
     autostart: bool,
 }
 
+/// One of its start actions, as `wadspaces-start` runs it.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct Start {
+    /// The app (what the helper does with a folder or file: 'vscode', 'obsidian'; a game's: 'steam', 'dolphin').
+    app: String,
+    /// Its launcher in /usr/share/applications.
+    desktop: String,
+    /// What it opens, inside the wadspace (none: nothing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    /// 'desktop', 'fullscreen', 'second-screen', 'alone'.
+    how: &'static str,
+    /// Its window's app id has one of these in it ('|' between them): the window to show the way it says.
+    window: &'static str,
+}
+
 #[derive(Serialize)]
 struct Layout {
     version: u32,
     icons: Vec<Icon>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    start: Vec<Start>,
 }
 
 /// The launcher an app's recipe installs (none: it isn't in the image).
@@ -135,15 +153,15 @@ pub fn launcher(app: AppId) -> Option<&'static str> {
 }
 
 /// Dolphin opens at start in a wadspace that has it, when nothing else does
-/// (no game it starts straight into, nothing set to open): its game list,
-/// not an empty desktop. A game streamed to a phone is what it's for.
+/// (no start actions): its game list, not an empty desktop. A game
+/// streamed to a phone is what it's for.
 fn dolphin_opens(ws: &Wadspace) -> bool {
-    ws.has_app(AppId::Dolphin) && ws.look.launch.is_none() && ws.look.autostart.is_empty()
+    ws.has_app(AppId::Dolphin) && start::actions_of(ws).is_empty()
 }
 
 fn icon(ws: &Wadspace, key: &str) -> Option<Icon> {
     let (kind, id) = key.split_once(':')?;
-    let autostart = ws.look.autostart.iter().any(|a| a == key) || (key == "app:dolphin" && dolphin_opens(ws));
+    let autostart = key == "app:dolphin" && dolphin_opens(ws);
     let app = |app: String, desktop: String, label: String| Icon {
         app: Some(app),
         project: None,
@@ -168,20 +186,71 @@ fn icon(ws: &Wadspace, key: &str) -> Option<Icon> {
         "variant" => {
             let e = ws.ext(AppId::Dolphin, id).or_else(|| ws.ext(AppId::Steam, id))?;
             let label = e.name.clone().unwrap_or_else(|| id.to_string());
-            let opens = ws.look.launch.as_deref() == Some(key);
-            Some(Icon {
-                autostart: autostart || opens,
-                ..app(format!("game-{id}"), format!("wadspaces-game-{id}.desktop"), label)
-            })
+            Some(app(format!("game-{id}"), format!("wadspaces-game-{id}.desktop"), label))
         }
         _ => None,
     }
 }
 
+/// What an app's window's app id has in it (Steam's games run in gamescope).
+fn window_of(app: AppId, game: bool) -> &'static str {
+    match app {
+        AppId::Wadbrowser => "io.wados.browser|wadbrowser",
+        AppId::Vscode => "code",
+        AppId::Steam if game => "gamescope|steam_app",
+        AppId::Terminal => "foot",
+        AppId::Dolphin => "dolphin",
+        a => a.as_str(),
+    }
+}
+
+/// Its start actions, as `wadspaces-start` runs them: each with its
+/// launcher and what it opens (a project's file or folder, inside the
+/// wadspace). One whose app isn't in its image yet is left out.
+fn starts(ws: &Wadspace) -> Vec<Start> {
+    let game = |e: &wad_model::Ext| (format!("wadspaces-game-{}.desktop", e.id), e.app);
+    start::actions_of(ws)
+        .into_iter()
+        .filter_map(|a| {
+            let (desktop, app, is_game, path) = match a.what.split_once(':')? {
+                ("app", id) => {
+                    let app = AppId::parse(id).filter(|x| ws.has_app(*x))?;
+                    match a.with.as_deref() {
+                        Some(w) if w.starts_with("variant:") => {
+                            let e = ws.exts.iter().find(|e| Some(e.id.as_str()) == w.strip_prefix("variant:"))?;
+                            let (d, app) = game(e);
+                            (d, app, true, None)
+                        }
+                        w => (launcher(app)?.to_string(), app, false, w.and_then(|w| inside(ws, w))),
+                    }
+                }
+                ("web", id) => (format!("wadspaces-webapp-{id}.desktop"), AppId::Wadbrowser, false, None),
+                ("variant", id) => {
+                    let (d, app) = game(ws.exts.iter().find(|e| e.id == id)?);
+                    (d, app, true, None)
+                }
+                _ => return None,
+            };
+            Some(Start { app: app.to_string(), desktop, path, how: a.how.as_str(), window: window_of(app, is_game) })
+        })
+        .collect()
+}
+
+/// Where what an action opens is, inside the wadspace: its Projects
+/// folder, a project, or a file or folder in one.
+fn inside(ws: &Wadspace, with: &str) -> Option<String> {
+    if with == "projects" {
+        return Some(format!("/config/Desktop/{}", look::PROJECTS_FOLDER));
+    }
+    let (p, path) = start::project_of(ws, with)?;
+    let at = format!("/config/{}", look::project_path(p));
+    Some(if path.is_empty() { at } else { format!("{at}/{path}") })
+}
+
 /// layout.json: its desktop's icons in its look's order (then anything it
 /// has that the order doesn't name, as a new wadspace's are), each app's
-/// with the launcher its recipe installs, and which open at start. An app
-/// not in its image (not packaged yet) has no icon.
+/// with the launcher its recipe installs; and its start actions. An app
+/// not in its image (not packaged yet) has no icon, and no action.
 pub fn layout_json(ws: &Wadspace) -> String {
     let mut keys: Vec<String> = ws.look.layout.icons.clone();
     for k in look::default_icons(&ws.apps, &ws.exts, &ws.look.projects) {
@@ -190,7 +259,7 @@ pub fn layout_json(ws: &Wadspace) -> String {
         }
     }
     let icons = keys.iter().filter_map(|k| icon(ws, k)).collect();
-    pretty(&Layout { version: 1, icons })
+    pretty(&Layout { version: 1, icons, start: starts(ws) })
 }
 
 /// games.json (init-wadspaces-workspace makes a launcher of each): what
@@ -372,6 +441,9 @@ struct ProjectEntry<'a> {
     kind: &'static str,
     mount: &'a str,
     name: &'a str,
+    /// The folder on its desktop it's in (its Projects folder); none: the desktop itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     repo: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -385,7 +457,8 @@ pub fn setup_hash(setup: &str) -> String {
     Sha256::digest(setup.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect()
 }
 
-/// projects.json (version 2): each project at `~/Desktop/<its name>`, listed
+/// projects.json (version 2): each project at `~/Desktop/Projects/<its
+/// name>` (its `folder`; Open with's, for one run, at `~/Desktop/<its name>`), listed
 /// only when `mounts` has it here. A GitHub one is wadd's clone, mounted
 /// there (the wadspace fetches it and runs its setup); a copy is copied in
 /// from wadd's copy of its files (`/run/wadspaces-copies/<id>`); a mount is
@@ -402,6 +475,7 @@ pub fn projects_json(ws: &Wadspace, mounts: &Mounts) -> String {
                 kind: "copy",
                 mount: &p.as_name,
                 name: &p.as_name,
+                folder: look::in_projects_folder(p).then_some(look::PROJECTS_FOLDER),
                 repo: None,
                 setup: None,
                 setup_hash: None,
@@ -441,19 +515,74 @@ mod tests {
         v["icons"].as_array().unwrap().iter().any(|i| i["app"] == icon && i["autostart"] == true)
     }
 
+    fn starts_of(x: &Wadspace) -> Vec<serde_json::Value> {
+        let v: serde_json::Value = serde_json::from_str(&layout_json(x)).unwrap();
+        v["start"].as_array().cloned().unwrap_or_default()
+    }
+
     #[test]
-    fn dolphin_opens_when_its_wadspace_has_no_game_to_start() {
+    fn dolphin_opens_when_its_wadspace_has_nothing_else_to_start() {
         let mut x = dolphin();
         assert!(opens(&layout_json(&x), "dolphin"), "its game list, not an empty desktop");
-        // A game it starts straight into: that, not Dolphin's list too.
+        // A game it starts straight into: that, alone, not Dolphin's list too.
         x.exts.push(Ext::new(AppId::Dolphin, "mario-kart").named("Mario Kart"));
         x.look.launch = Some("variant:mario-kart".into());
-        let l = layout_json(&x);
-        assert!(!opens(&l, "dolphin") && opens(&l, "game-mario-kart"), "{l}");
-        // Something set to open: that, alone.
-        x.look.launch = None;
-        x.look.autostart = vec!["app:dolphin".into()];
-        assert!(opens(&layout_json(&x), "dolphin"));
+        assert!(!opens(&layout_json(&x), "dolphin"));
+        assert_eq!(
+            starts_of(&x),
+            [
+                serde_json::json!({"app": "dolphin", "desktop": "wadspaces-game-mario-kart.desktop", "how": "alone", "window": "dolphin"})
+            ]
+        );
+    }
+
+    #[test]
+    fn start_actions_open_their_files_folders_and_games_the_way_they_say() {
+        use wad_model::{Project, ProjectSource, StartAction, StartHow};
+        let mut x = wad_model::ops::blank("w", "W", "m-here", 0, 0);
+        x.apps = vec![AppIn::new(AppId::Vscode), AppIn::new(AppId::Krita), AppIn::new(AppId::Steam)];
+        x.exts.push(Ext::new(AppId::Steam, "stardew-valley").named("Stardew Valley"));
+        let mount = |id: &str, name: &str| Project {
+            id: id.into(),
+            as_name: name.into(),
+            kind: ProjectKind::Mount {
+                source: ProjectSource { machine_id: "m-here".into(), paths: vec![format!("~/{name}")] },
+                make: false,
+            },
+        };
+        x.look.projects = vec![mount("art", "My Art"), mount("opened-1", "notes.txt")];
+        let a = |id: &str, what: &str, with: Option<&str>, how| StartAction {
+            id: id.into(),
+            what: what.into(),
+            with: with.map(Into::into),
+            how,
+        };
+        x.look.start = vec![
+            a("s1", "app:vscode", Some("projects"), StartHow::Desktop),
+            a("s2", "app:krita", Some("project:art/cats/tabby.kra"), StartHow::SecondScreen),
+            a("s3", "app:steam", Some("variant:stardew-valley"), StartHow::Alone),
+        ];
+        assert_eq!(
+            starts_of(&x),
+            [
+                serde_json::json!({"app": "vscode", "desktop": "wadspaces-vscode.desktop",
+                    "path": "/config/Desktop/Projects", "how": "desktop", "window": "code"}),
+                serde_json::json!({"app": "krita", "desktop": "org.kde.krita.desktop",
+                    "path": "/config/Desktop/Projects/My Art/cats/tabby.kra", "how": "second-screen", "window": "krita"}),
+                serde_json::json!({"app": "steam", "desktop": "wadspaces-game-stardew-valley.desktop",
+                    "how": "alone", "window": "gamescope|steam_app"}),
+            ]
+        );
+        // Its projects are in its Projects folder; Open with's, on the desktop.
+        let mounts: Mounts = [
+            ("art".to_string(), "/home/sam/My Art".to_string()),
+            ("opened-1".to_string(), "/home/sam/notes.txt".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let j: serde_json::Value = serde_json::from_str(&projects_json(&x, &mounts)).unwrap();
+        assert_eq!(j["projects"][0]["folder"], "Projects");
+        assert!(j["projects"][1].get("folder").is_none(), "{j}");
     }
 
     #[test]

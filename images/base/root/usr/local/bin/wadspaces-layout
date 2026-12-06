@@ -7,25 +7,38 @@ Runs at every start (init-wadspaces-workspace), as root. /etc/wadspaces/layout.j
 lists the desktop's icons in order:
 
     {"version": 1, "icons": [{"app": "vscode", "desktop": "wadspaces-vscode.desktop",
-                              "label": "VS Code", "autostart": true},
-                             {"project": "<project id>", "label": "Writing"}, ...]}
+                              "label": "VS Code"},
+                             {"project": "<project id>", "label": "Writing"}, ...],
+     "start": [{"app": "krita", "desktop": "org.kde.krita.desktop", "how": "fullscreen",
+                "window": "krita", "path": "/config/Desktop/Projects/Art/cat.kra"}, ...]}
 
 For each app icon it finds the launcher, copies it to <desktop-dir>/NN-<launcher>
 (NN = its position) with the icon's label as its name, and removes launchers it placed on an earlier
 start that are no longer wanted (anything else on the Desktop is left alone).
 The NN prefixes once kept a designed order through a sorting shim; selkies-desktop
 now fills its grid in its own order and the Builder no longer orders icons, so
-they're only harmless. Apps marked autostart open from /etc/wadspaces/autostart.d/50-layout.sh.
+they're only harmless.
+
+What it does as it starts runs from /etc/wadspaces/autostart.d/50-layout.sh: each
+start action, in order, through wadspaces-start (its app, with its file or folder,
+on its desktop, full screen, on its second screen, or alone), then any app icon
+marked autostart (Dolphin's game list, when nothing else opens). An action that
+starts alone leaves the desktop out (/etc/wadspaces/alone: labwc-autostart
+doesn't draw its icons and panel).
 
 Prints the placed launchers' basenames, one per line, for wadspaces-menu.
 """
 import json
 import os
+import shlex
 import sys
 
 APPS = "/usr/share/applications"
 CONF = "/etc/wadspaces"
 AUTOSTART = f"{CONF}/autostart.d/50-layout.sh"
+START = "/usr/local/bin/wadspaces-start"
+ALONE = f"{CONF}/alone"
+HOWS = ("desktop", "fullscreen", "second-screen", "alone")
 
 
 def log(msg: str) -> None:
@@ -81,7 +94,9 @@ def main() -> int:
     layout_path = sys.argv[3] if len(sys.argv) > 3 else f"{CONF}/layout.json"
     try:
         with open(layout_path) as f:
-            icons = json.load(f).get("icons", [])
+            layout = json.load(f)
+        icons = layout.get("icons", [])
+        starts = [a for a in layout.get("start", []) if isinstance(a, dict)]
     except (OSError, ValueError) as e:
         log(f"no usable layout at {layout_path}: {e}")
         return 1
@@ -132,16 +147,36 @@ def main() -> int:
         f.write("".join(f"{p}\n" for p in placed))
 
     # Autostart hook, sourced by labwc-autostart (POSIX sh, as the desktop user).
+    lines = []
+    alone = False
+    for a in starts:
+        desktop, how, path = a.get("desktop"), a.get("how", "desktop"), a.get("path")
+        if not (isinstance(desktop, str) and "/" not in desktop and os.path.isfile(f"{APPS}/{desktop}")):
+            log(f"WARN: no launcher {desktop!r} for a start action; skipped")
+            continue
+        if how not in HOWS:
+            how = "desktop"
+        if path is not None and not (isinstance(path, str) and path.startswith("/config/")):
+            path = None
+        alone = alone or how == "alone"
+        args = [START, str(a.get("app", "")), f"{APPS}/{desktop}", how, str(a.get("window", ""))]
+        lines.append(" ".join(shlex.quote(x) for x in args + ([path] if path else [])))
+    lines += [f"gio launch {shlex.quote(f'{APPS}/{l}')}" for l in autostart]
     os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
-    if autostart:
+    if lines:
         with open(AUTOSTART, "w") as f:
-            f.write("# Written by wadspaces-layout: apps that open when the wadspace starts.\n")
-            for l in autostart:
-                f.write(f"gio launch {APPS}/{l} > /dev/null 2>&1 &\n")
+            f.write("# Written by wadspaces-layout: what the wadspace does as it starts.\n")
+            for l in lines:
+                f.write(f"{l} > /dev/null 2>&1 &\n")
     elif os.path.exists(AUTOSTART):
         os.remove(AUTOSTART)
+    # Alone: no desktop under it (labwc-autostart reads this).
+    if alone:
+        open(ALONE, "w").close()
+    elif os.path.exists(ALONE):
+        os.remove(ALONE)
 
-    log(f"placed {len(placed)} launchers" + (f", {len(autostart)} open at start" if autostart else ""))
+    log(f"placed {len(placed)} launchers" + (f", {len(lines)} start actions" if lines else "") + (" (alone)" if alone else ""))
     print("\n".join(launchers))
     return 0
 

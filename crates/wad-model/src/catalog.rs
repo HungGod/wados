@@ -333,24 +333,66 @@ pub fn ext_secret(e: &Ext) -> Option<&'static CatalogSecret> {
 
 // ------------------------------------------------------------ what opens what
 
-/// What each app opens: MIME types (`image/*` is any image) and file extensions (`.tmx`), in the order Open with offers them.
+/// What each app opens: MIME types (`image/*` is any image) and file
+/// extensions (`.tmx`), in the order Open with offers them. The
+/// extensions are each app's own list (its manual's, December 2026): what
+/// a start action can open it with is what's here ([`crate::start`]).
 pub const OPENS: [(AppId, &[&str]); 10] = [
-    (AppId::Krita, &["image/*", ".kra", ".psd", ".ora"]),
-    (AppId::Libresprite, &["image/png", "image/gif", ".aseprite", ".ase"]),
-    (AppId::Audacity, &["audio/*", ".wav", ".mp3", ".flac", ".ogg", ".aup3"]),
-    (AppId::Lmms, &["audio/*", ".mmp", ".mmpz", ".mid", ".midi"]),
-    (AppId::Openshot, &["video/*", ".osp"]),
+    (
+        AppId::Krita,
+        &[
+            "image/*", ".kra", ".krz", ".ora", ".psd", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff",
+            ".bmp", ".tga", ".exr", ".heif", ".heic", ".avif", ".jxl", ".xcf", ".ppm", ".pgm", ".pbm",
+        ],
+    ),
+    (
+        AppId::Libresprite,
+        &[
+            "image/png",
+            "image/gif",
+            ".aseprite",
+            ".ase",
+            ".png",
+            ".gif",
+            ".jpg",
+            ".jpeg",
+            ".bmp",
+            ".pcx",
+            ".tga",
+            ".flc",
+            ".fli",
+        ],
+    ),
+    (
+        AppId::Audacity,
+        &[
+            "audio/*", ".aup3", ".aup", ".wav", ".aiff", ".aif", ".flac", ".mp3", ".ogg", ".opus", ".wv", ".mid",
+            ".midi",
+        ],
+    ),
+    // Its projects, and what it imports (MIDI, Hydrogen's songs): an audio file isn't one.
+    (AppId::Lmms, &[".mmp", ".mmpz", ".mid", ".midi", ".h2song"]),
+    (AppId::Openshot, &["video/*", ".osp", ".mp4", ".mkv", ".webm", ".mov", ".avi"]),
     (
         AppId::Vscode,
         &[
             "text/*",
             "application/json",
             ".md",
+            ".txt",
             ".ts",
+            ".tsx",
             ".js",
+            ".jsx",
             ".py",
             ".rs",
             ".go",
+            ".c",
+            ".h",
+            ".cpp",
+            ".java",
+            ".sh",
+            ".css",
             ".toml",
             ".yaml",
             ".yml",
@@ -359,10 +401,22 @@ pub const OPENS: [(AppId, &[&str]); 10] = [
         ],
     ),
     (AppId::Obsidian, &["text/markdown", ".md"]),
-    (AppId::Tiled, &[".tmx", ".tsx", ".tmj", ".tsj"]),
-    (AppId::Dolphin, &[".iso", ".rvz", ".gcm", ".wbfs", ".ciso", ".wad"]),
-    (AppId::Wadbrowser, &["application/pdf", "text/html", ".pdf", ".html", ".htm"]),
+    (AppId::Tiled, &[".tmx", ".tsx", ".tmj", ".tsj", ".world", ".tiled-project"]),
+    // GameCube's and Wii's discs (and their programs, WiiWare's .wad). Not
+    // .nkit or .m3u: those are other front ends', not Dolphin's.
+    (AppId::Dolphin, &[".iso", ".gcm", ".gcz", ".rvz", ".wia", ".wbfs", ".ciso", ".tgc", ".dol", ".elf", ".wad"]),
+    (AppId::Wadbrowser, &["application/pdf", "text/html", ".pdf", ".html", ".htm", ".xhtml"]),
 ];
+
+/// The file extensions `app` opens ('.kra'), as [`OPENS`] lists them.
+pub fn extensions_of(app: AppId) -> Vec<&'static str> {
+    OPENS
+        .iter()
+        .filter(|(a, _)| *a == app)
+        .flat_map(|(_, ps)| ps.iter().copied())
+        .filter(|p| p.starts_with('.'))
+        .collect()
+}
 
 const MIME_BY_EXT: [(&str, &str); 19] = [
     ("png", "image/png"),
@@ -507,7 +561,9 @@ mod tests {
     #[test]
     fn knows_what_opens_what() {
         assert_eq!(apps_for("cover.png", Some("image/png"), false), [AppId::Krita, AppId::Libresprite]);
-        assert_eq!(apps_for("take 2.flac", None, false), [AppId::Audacity, AppId::Lmms]);
+        // LMMS opens its songs (and MIDI), not a recording.
+        assert_eq!(apps_for("take 2.flac", None, false), [AppId::Audacity]);
+        assert_eq!(apps_for("beat.mid", None, false), [AppId::Audacity, AppId::Lmms]);
         assert_eq!(apps_for("level.tmx", None, false), [AppId::Tiled]);
         assert_eq!(apps_for("Thesis", None, true), [AppId::Vscode]);
         assert_eq!(mime_of("notes.TXT", None, false), "text/plain");

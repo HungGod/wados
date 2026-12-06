@@ -4,7 +4,7 @@ Do not create, update, or store persistent memories, memory files, or session no
 
 ## Updating the machine from this wadspace
 
-You work in the WadOS wadspace (id `wadspaces`): a container on the machine with this repo cloned at `/config/Desktop/WadSpaces`, its own rootless podman (as user `abc`, `HOME=/config`), and the `wadspaces` MCP server on `/run/wadspaces-agents/mcp.sock`. The machine runs WadOS as a bootc image. You update it by building a new host image here and letting the machine switch to it. You never change the machine directly: wadd and the person do that.
+You work in the WadOS wadspace (id `wadspaces`): a container on the machine with this repo cloned at `/config/Desktop/Projects/WadSpaces` (`/config/Desktop/WadSpaces` on a host image from before the Projects folder), its own rootless podman (as user `abc`, `HOME=/config`), and the `wadspaces` MCP server on `/run/wadspaces-agents/mcp.sock`. The machine runs WadOS as a bootc image. You update it by building a new host image here and letting the machine switch to it. You never change the machine directly: wadd and the person do that.
 
 1. **Check the change.** Run what CI runs, and fix anything that fails:
    ```bash

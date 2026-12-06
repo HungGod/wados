@@ -3,7 +3,7 @@
 
     wadspaces-projects --init <desktop-dir> <state-dir>   at every start, as root
     wadspaces-projects --sync <desktop-dir> <state-dir>   then, as abc, in the background
-    wadspaces-projects --mounts                           the projects' folder names
+    wadspaces-projects --mounts                           what of theirs is on the desktop (Projects, and any loose)
 
 wadd lists them in /run/wadspaces-extra/projects.json (version 2):
 
@@ -11,10 +11,13 @@ wadd lists them in /run/wadspaces-extra/projects.json (version 2):
         {"id": "<id>", "kind": "github", "mount": "Writing", "name": "Writing",
          "repo": "owner/name", "ref": "main", "setup": "npm install", "setupHash": "<hash>"},
         {"id": "<id>", "kind": "copy", "mount": "My Notes", "name": "My Notes"},
-        {"id": "<id>", "kind": "mount", "mount": "Thesis", "name": "Thesis"}]}
+        {"id": "<id>", "kind": "mount", "mount": "Thesis", "name": "Thesis", "folder": "Projects"}]}
 
-Each lives at <desktop-dir>/<mount>, inside the wadspace's own /config, so it
-outlasts the container like the rest of its home. A mount is the exception:
+Each lives at <desktop-dir>/<folder>/<mount> (its design's projects are all
+in one folder, Projects, so one window opens them all), or, without a
+folder (a file opened with the wadspace for one run), <desktop-dir>/<mount>;
+inside the wadspace's own /config, so it outlasts the container like the
+rest of its home. A mount is the exception:
 the machine's own folder or file, which wadd mounts there read-write (listed
 only when it's on this machine); nothing here makes, owns or fills it. So is
 a GitHub project wadd cloned on the machine: its clone, mounted there.
@@ -25,13 +28,15 @@ control characters. An id is wad-model's: a letter or digit, then letters,
 digits, '.', '_' and '-'.
 
 --init (init-wadspaces-workspace, before the desktop): makes each project's
-folder (empty until it's cloned or copied in; a mount is there already) and
-places an NN-project-<id>
-launcher that opens it, at the project's place in layout.json or after the
-rest, when something here opens a folder in a window (VS Code, or a file
-manager). Launchers for projects that are gone are retired; their folders
-stay, with whatever is in them (a mount's leaves an empty folder where it was
-mounted, which goes).
+folder (empty until it's cloned or copied in; a mount is there already) and,
+when something here opens a folder in a window (VS Code, or a file manager),
+places launchers: one NN-projects launcher, "Projects", that opens the
+Projects folder (at its first project's place in layout.json, or after the
+rest), and an NN-project-<id> launcher for each project loose on the desktop.
+Launchers for projects that are gone are retired; their folders stay, with
+whatever is in them (a mount's leaves an empty folder where it was mounted,
+which goes). A project an older start had loose on the desktop moves into
+the Projects folder (when nothing's there yet), files and all.
 
 --sync (svc-wadspaces-projects, after it; it never holds the desktop up):
   - a GitHub project with no files yet is cloned (with the github_token
@@ -111,6 +116,7 @@ def projects() -> list[dict]:
     out = []
     for p in data.get("projects", []):
         ok = isinstance(p, dict) and ID_RE.match(str(p.get("id", ""))) and good_name(p.get("mount"))
+        ok = ok and (p.get("folder") is None or good_name(p.get("folder")))
         if p.get("kind") == "github":
             ok = ok and REPO_RE.match(str(p.get("repo", ""))) and (not p.get("ref") or REF_RE.match(str(p["ref"])))
         elif p.get("kind") not in ("copy", "mount"):
@@ -120,6 +126,18 @@ def projects() -> list[dict]:
         else:
             log(f"skipped a malformed entry: {p!r}")
     return out
+
+
+def place(desktop: str, p: dict) -> str:
+    """Where p lives: in its folder on the desktop (Projects), or loose on it."""
+    if p.get("folder"):
+        return os.path.join(desktop, p["folder"], p["mount"])
+    return os.path.join(desktop, p["mount"])
+
+
+def rel(p: dict) -> str:
+    """Its place under the desktop: 'Projects/Thesis', or 'notes.txt'."""
+    return f"{p['folder']}/{p['mount']}" if p.get("folder") else p["mount"]
 
 
 def positions() -> dict[str, int]:
@@ -182,6 +200,10 @@ def entry_text(s: str) -> str:
 
 def launcher(project: dict, path: str) -> str:
     name = project.get("name") if good_name(project.get("name")) else project["mount"]
+    return folder_launcher(name, path)
+
+
+def folder_launcher(name: str, path: str) -> str:
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
@@ -202,6 +224,43 @@ def empty(path: str) -> bool:
 
 
 # ------------------------------------------------------------------ --init
+def make_dir(path: str) -> None:
+    if not os.path.exists(path):
+        os.makedirs(path)
+    if os.geteuid() == 0:
+        shutil.chown(path, USER, USER)
+
+
+def was_loose(p: dict, before: set[str], state: str) -> bool:
+    """Whether an older start had p loose on the desktop: its own launcher
+    was placed, or its files were copied in."""
+    return any(n.endswith(f"-project-{p['id']}.desktop") for n in before) or os.path.exists(
+        os.path.join(state, "copied", p["id"])
+    )
+
+
+def gather(desktop: str, p: dict, before: set[str], state: str) -> None:
+    """p into its folder, from where an older start had it on the desktop:
+    moved when nothing's in its place yet (files and all); the empty folder
+    a mount (or wadd's clone) left there goes."""
+    old, new = os.path.join(desktop, p["mount"]), place(desktop, p)
+    if not p.get("folder") or not os.path.lexists(old) or os.path.ismount(old):
+        return
+    if os.path.isdir(old) and not os.path.islink(old) and empty(old):
+        if was_loose(p, before, state):
+            os.rmdir(old)
+        return
+    if not was_loose(p, before, state) or os.path.ismount(new):
+        return
+    if os.path.lexists(new):
+        if not (os.path.isdir(new) and not os.path.islink(new) and empty(new)):
+            log(f"{p['mount']} is on the desktop and in {p['folder']}; the desktop's left as it is")
+            return
+        os.rmdir(new)
+    os.rename(old, new)
+    log(f"{p['mount']}: moved into {p['folder']}")
+
+
 def init(desktop: str, state: str) -> int:
     os.makedirs(state, exist_ok=True)
     seeded_path = os.path.join(state, "seeded-projects")
@@ -215,26 +274,49 @@ def init(desktop: str, state: str) -> int:
     placed: list[str] = []
     extra = 80
     listed = projects()
+    # The folders they're in (Projects): made, and abc's (podman makes one a mount's in as root).
+    folders: dict[str, int] = {}
     for p in listed:
-        path = os.path.join(desktop, p["mount"])
+        if p.get("folder"):
+            make_dir(os.path.join(desktop, p["folder"]))
+    for p in listed:
+        try:
+            gather(desktop, p, before, state)
+        except OSError as e:
+            log(f"{p['mount']}: not moved into {p['folder']}: {e}")
+        path = place(desktop, p)
         if p["kind"] == "mount":
             if not os.path.exists(path):
-                log(f"{p['mount']} isn't mounted; no launcher")
+                log(f"{rel(p)} isn't mounted; no launcher")
                 continue
         elif p["kind"] == "copy" and copied_file(p["id"]):
             pass  # one file: --sync puts it there, as it is
         elif not os.path.exists(path):
-            os.makedirs(path)
-            if os.geteuid() == 0:
-                shutil.chown(path, USER, USER)
+            make_dir(path)
         if not icons:
             continue
         n = pos.get(p["id"])
+        if p.get("folder"):
+            # One launcher for the folder, at its first project's place.
+            if n is not None:
+                folders[p["folder"]] = min(n, folders.get(p["folder"], n))
+            else:
+                folders.setdefault(p["folder"], -1)
+            continue
         if n is None:
             n, extra = extra, extra + 1
         name = f"{n:02d}-project-{p['id']}.desktop"
         with open(os.path.join(desktop, name), "w") as f:
             f.write(launcher(p, path))
+        os.chmod(os.path.join(desktop, name), 0o755)
+        placed.append(name)
+    for folder, n in folders.items():
+        if n < 0:
+            n, extra = extra, extra + 1
+        slug = "projects" if folder == "Projects" else "folder-" + re.sub(r"[^A-Za-z0-9._-]", "_", folder)
+        name = f"{n:02d}-{slug}.desktop"
+        with open(os.path.join(desktop, name), "w") as f:
+            f.write(folder_launcher(folder, os.path.join(desktop, folder)))
         os.chmod(os.path.join(desktop, name), 0o755)
         placed.append(name)
     # A project that's gone loses its launcher; its folder stays, files and all.
@@ -247,10 +329,12 @@ def init(desktop: str, state: str) -> int:
                 pass
     with open(seeded_path, "w") as f:
         f.write("".join(f"{n}\n" for n in placed))
-    # Where a mount was: the empty folder its mount point left behind goes.
-    mounted = {p["mount"] for p in listed if p["kind"] == "mount"}
-    for name in mounted_before - mounted - {p["mount"] for p in listed}:
-        if good_name(name):
+    # Where a mount was: the empty folder its mount point left behind goes
+    # (an older start's are names on the desktop; these, under their folder).
+    mounted = {rel(p) for p in listed if p["kind"] == "mount"}
+    here = {rel(p) for p in listed}
+    for name in mounted_before - mounted - here:
+        if name and all(good_name(part) for part in name.split("/")):
             try:
                 os.rmdir(os.path.join(desktop, name))
             except OSError:
@@ -393,7 +477,7 @@ def sync(desktop: str, state: str) -> int:
     copied_dir = os.path.join(state, "copied")
     os.makedirs(copied_dir, exist_ok=True)
     for p in projects():
-        path = os.path.join(desktop, p["mount"])
+        path = place(desktop, p)
         mark = os.path.join(copied_dir, p["id"])
         try:
             if p["kind"] == "github":
@@ -441,8 +525,13 @@ def sync(desktop: str, state: str) -> int:
 
 def main() -> int:
     if len(sys.argv) == 2 and sys.argv[1] == "--mounts":
+        # What's on the desktop of theirs: their folder (once), and those loose on it.
+        seen = set()
         for p in projects():
-            print(p["mount"])
+            top = p.get("folder") or p["mount"]
+            if top not in seen:
+                seen.add(top)
+                print(top)
         return 0
     if len(sys.argv) != 4 or sys.argv[1] not in ("--init", "--sync"):
         print(__doc__, file=sys.stderr)

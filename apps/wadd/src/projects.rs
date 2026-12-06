@@ -9,7 +9,7 @@
 //!   token (the podman secret `github_token`, by an inline credential
 //!   helper: never on a command line or in a file). It's labelled for
 //!   containers before git fills it, and the wadspace works in it where it
-//!   is (wad-gen mounts it at `~/Desktop/<name>`); the wadspace's own
+//!   is (wad-gen mounts it at `~/Desktop/Projects/<name>`); the wadspace's own
 //!   `wadspaces-projects --sync` fetches it and runs its setup as it starts.
 //!   Why wadd clones, not the wadspace (the image can do either): the open
 //!   job shows the clone and its progress, a private repository without a
@@ -348,7 +348,7 @@ impl Projects {
                 let path = first(source, &p.as_name)?;
                 if self.here(source) {
                     let real = self.local(&p.as_name, path, *make)?;
-                    let line = format!("» {} → ~/Desktop/{}", real.display(), p.as_name);
+                    let line = format!("» {} → ~/{}", real.display(), wad_model::look::project_path(p));
                     Ok(Got::Made(real, line))
                 } else {
                     self.mount_remote(ws, p, &o.away, source, path).await
@@ -415,7 +415,7 @@ impl Projects {
         }
         self.owned_dir(&ws.id)?;
         let token = self.backend.secret_value(GITHUB_SECRET).await.ok().flatten().filter(|t| !t.trim().is_empty());
-        self.jobs.line(job, &format!("» git clone https://github.com/{repo} ~/Desktop/{}", p.as_name));
+        self.jobs.line(job, &format!("» git clone https://github.com/{repo} ~/{}", wad_model::look::project_path(p)));
         let (jobs, j, st) = (self.jobs.clone(), job.to_string(), stage.to_string());
         let on_line = move |text: &str, part: Option<f64>| match part {
             // Its progress, redrawn: the stage's, and only its last line.
@@ -611,7 +611,7 @@ impl Projects {
         }
         std::fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
         self.drive.mount(&unit, &url, &at).await.map_err(|e| format!("{} from {}: {e}", p.as_name, r.name))?;
-        Ok(Got::Made(at, format!("» {url} → ~/Desktop/{}", p.as_name)))
+        Ok(Got::Made(at, format!("» {url} → ~/{}", wad_model::look::project_path(p))))
     }
 
     /// Its Taildrive mounts undone (it stopped): each folder removed once it's empty.

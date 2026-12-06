@@ -242,6 +242,15 @@ pub fn wadspace(x: &Wadspace) -> Result<(), CheckError> {
     for k in &l.autostart {
         ref_key("autostart", k)?;
     }
+    most("start", l.start.len(), MAX_ICONS)?;
+    unique("start", l.start.iter().map(|a| a.id.as_str()))?;
+    for a in &l.start {
+        id("start", &a.id)?;
+        ref_key("start", &a.what)?;
+        if let Some(w) = &a.with {
+            line("What a start action opens", w, MAX_VALUE)?;
+        }
+    }
     most("icons", l.layout.icons.len(), MAX_ICONS)?;
     for k in &l.layout.icons {
         ref_key("icon", k)?;

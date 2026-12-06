@@ -10,7 +10,7 @@ use wad_model::folders::{Move, folders_of, move_to};
 use wad_model::ops::ext_key;
 use wad_model::variants::{AppVariant, VariantKind, find_variant, key_kind_of};
 use wad_model::wallpapers::PICTURES;
-use wad_model::{AppId, Built, Phase, ProjectKind, Section, Wadspace, Wallpaper};
+use wad_model::{AppId, Built, Phase, ProjectKind, Section, Wadspace, Wallpaper, look};
 
 use crate::dnd::Held;
 
@@ -296,8 +296,10 @@ pub fn badge_of(x: &Wadspace, app: AppId) -> Option<String> {
     (n > 0).then(|| n.to_string())
 }
 
-/// Its desktop's icons, as they're laid out.
+/// Its desktop's icons, as they're laid out. Its projects are one icon,
+/// Projects (their folder), where the first of them is (`projects`).
 pub fn desk_icons(x: &Wadspace) -> Vec<DeskIcon> {
+    let mut folder = false;
     x.look
         .layout
         .icons
@@ -305,6 +307,18 @@ pub fn desk_icons(x: &Wadspace) -> Vec<DeskIcon> {
         .filter_map(|id| {
             if let Some(pid) = id.strip_prefix("project:") {
                 let p = x.look.projects.iter().find(|p| p.id == pid)?;
+                if look::in_projects_folder(p) {
+                    if std::mem::replace(&mut folder, true) {
+                        return None;
+                    }
+                    return Some(DeskIcon {
+                        id: "projects".into(),
+                        name: look::PROJECTS_FOLDER.into(),
+                        thing: None,
+                        glyph: Some("folder-open"),
+                        badge: None,
+                    });
+                }
                 let glyph = if matches!(p.kind, ProjectKind::Copy { .. }) { "file" } else { "folder" };
                 return Some(DeskIcon {
                     id: id.clone(),
@@ -499,12 +513,19 @@ mod tests {
         let x = ws(&lib, "vanua-academy");
         let icons = desk_icons(&x);
         assert_eq!(icons.len(), x.look.layout.icons.len());
+        // Its projects: one icon, their folder.
+        let mut two = x.clone();
+        let mut p = two.look.projects[0].clone();
+        p.id = "second".into();
+        two.look.projects.push(p);
+        two.look.layout.icons.push("project:second".into());
+        assert_eq!(desk_icons(&two).len(), icons.len());
         let code = icons.iter().find(|i| i.id == "app:vscode").unwrap();
         assert_eq!(code.badge.as_deref(), Some("1"));
         let term = icons.iter().find(|i| i.id == "app:terminal").unwrap();
         assert_eq!(term.badge.as_deref(), Some("1"));
-        let p = icons.iter().find(|i| i.id == "project:vanua-academy").unwrap();
-        assert_eq!((p.name.as_str(), p.glyph), ("VanuaAcademy", Some("folder")));
+        let p = icons.iter().find(|i| i.id == "projects").unwrap();
+        assert_eq!((p.name.as_str(), p.glyph), ("Projects", Some("folder-open")));
         assert_eq!(icons.iter().find(|i| i.id == "web:gmail").unwrap().name, "Gmail");
         let iq = ws(&lib, "intelligencequest");
         assert_eq!(badge_of(&iq, AppId::Wadbrowser), None, "no Focus badge: the address bar is a setting");

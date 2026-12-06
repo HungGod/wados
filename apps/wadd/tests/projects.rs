@@ -267,12 +267,12 @@ async fn this_machines_folder_is_mounted_and_its_file_copied_in() {
 
     let unit = h.unit(&ws);
     let home = std::fs::canonicalize(&h.rig.home).unwrap();
-    assert!(has(&unit, &format!("Volume={}/Thesis:/config/Desktop/Thesis:rw", home.display())), "{unit}");
+    assert!(has(&unit, &format!("Volume={}/Thesis:/config/Desktop/Projects/Thesis:rw", home.display())), "{unit}");
     assert!(has(&unit, "SecurityLabelDisable=true"), "the person's own folder isn't relabelled: {unit}");
     let copy = h.rig.state_dir().join("copies").join(&ws).join(&notes);
     assert!(has(&unit, &format!("Volume={}:/run/wadspaces-copies/{notes}:ro,z", copy.display())), "{unit}");
     assert_eq!(read(&copy.join("files/notes.txt")), "remember");
-    // Its done says it's one file: the wadspace puts it at ~/Desktop/notes.txt.
+    // Its done says it's one file: the wadspace puts it at ~/Desktop/Projects/notes.txt.
     let done: serde_json::Value = serde_json::from_str(&read(&copy.join("done"))).unwrap();
     assert_eq!(done["file"], "notes.txt");
     let json = h.projects_json(&ws);
@@ -353,7 +353,7 @@ async fn only_whats_in_the_home_goes_in() {
     let unit = h.unit(&ws);
     assert!(!unit.contains(".ssh") && !unit.contains("elsewhere") && !unit.contains("Desktop/Home"), "{unit}");
     assert!(!unit.contains("Volume=/etc"), "{unit}");
-    assert!(unit.contains("/config/Desktop/Fresh:rw"), "{unit}");
+    assert!(unit.contains("/config/Desktop/Projects/Fresh:rw"), "{unit}");
     assert_eq!(j.job.status, JobStatus::Done, "it opened without them");
 }
 
@@ -372,7 +372,7 @@ async fn a_repository_is_cloned_by_wadd_and_worked_in_where_it_is() {
     assert_eq!(read(&clone.join("README.md")), "# Writing\n");
     assert!(!h.projects_dir.join(&ws).join(format!("{pid}.part")).exists());
     let unit = h.unit(&ws);
-    assert!(has(&unit, &format!("Volume={}:/config/Desktop/Writing:rw", clone.display())), "{unit}");
+    assert!(has(&unit, &format!("Volume={}:/config/Desktop/Projects/Writing:rw", clone.display())), "{unit}");
     assert!(!unit.contains("SecurityLabelDisable"), "a clone is labelled, SELinux stays on: {unit}");
     let json = h.projects_json(&ws);
     assert_eq!(json["projects"][0]["kind"], "github");
@@ -380,7 +380,11 @@ async fn a_repository_is_cloned_by_wadd_and_worked_in_where_it_is() {
     let j = h.job(&ws);
     let s = stage(&j, &format!("project:{pid}"));
     assert_eq!((s.label.as_str(), s.state), ("Cloning HungGod/Writing", PartState::Done));
-    assert!(h.lines(&j.job.id).iter().any(|l| l == "» git clone https://github.com/HungGod/Writing ~/Desktop/Writing"));
+    assert!(
+        h.lines(&j.job.id)
+            .iter()
+            .any(|l| l == "» git clone https://github.com/HungGod/Writing ~/Desktop/Projects/Writing")
+    );
 
     // Opened again: it's here (the wadspace fetches it itself).
     h.stop(&ws).await;
@@ -519,7 +523,7 @@ async fn an_online_machines_files_come_over_taildrive() {
     assert_eq!(*at, h.rig.state_dir().join("taildrive").join(&ws).join(&music));
     assert_eq!(*unit_name, taildrive::unit_name(&ws, &music));
     let unit = h.unit(&ws);
-    assert!(has(&unit, &format!("Volume={}:/config/Desktop/Music:rw", at.display())), "{unit}");
+    assert!(has(&unit, &format!("Volume={}:/config/Desktop/Projects/Music:rw", at.display())), "{unit}");
     assert!(has(&unit, "SecurityLabelDisable=true"), "{unit}");
     let s = stage(&j, &format!("project:{music}"));
     assert_eq!((s.label.as_str(), s.state), ("Mounting Music from Desk over Taildrive", PartState::Done));

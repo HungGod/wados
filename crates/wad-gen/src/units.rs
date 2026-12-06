@@ -39,7 +39,7 @@
 
 use std::collections::BTreeMap;
 
-use wad_model::{ProjectKind, Wadspace, Wallpaper};
+use wad_model::{ProjectKind, Wadspace, Wallpaper, look};
 
 use crate::extras::{self, SIGNINS_ROOT};
 use crate::{Mounts, labels, mountable};
@@ -545,14 +545,15 @@ fn home_volumes(ws: &Wadspace, run: &Run, m: &Machine, lines: &mut Vec<String>) 
         // One not here (another machine's that's offline, a clone that failed) isn't in it.
         let Some(path) = run.mounts.get(&p.id).filter(|path| mountable(path, &p.as_name)) else { continue };
         match &p.kind {
+            // In its Projects folder (`~/Desktop/Projects/<name>`; Open with's, on the desktop).
             ProjectKind::Mount { .. } => {
-                lines.push(format!("Volume={}:/config/Desktop/{}:rw", esc(path), esc(&p.as_name)));
+                lines.push(format!("Volume={}:/config/{}:rw", esc(path), esc(&look::project_path(p))));
                 mounted = true;
             }
             // wadd's clone: labelled for containers when it was made, so no :z (a
             // relabel would walk the whole tree at every start).
             ProjectKind::Github { .. } => {
-                lines.push(format!("Volume={}:/config/Desktop/{}:rw", esc(path), esc(&p.as_name)));
+                lines.push(format!("Volume={}:/config/{}:rw", esc(path), esc(&look::project_path(p))));
             }
             ProjectKind::Copy { .. } => {
                 lines.push(format!("Volume={}:{COPIES_ROOT}/{}:ro,z", esc(path), p.id));

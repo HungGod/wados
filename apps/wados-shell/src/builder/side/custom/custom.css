@@ -105,6 +105,49 @@ button.cz-add {
 button.cz-add:disabled { opacity: 1; color: var(--faint); }
 button.cz-add:disabled label, button.cz-add:disabled wad-icon { color: var(--faint); }
 
+.cz-note { margin: 6px 2px 0; color: var(--faint); font-size: 11.5px; }
+
+/* Start actions: a card each (its thing, what it opens, how it shows), and Create action's popup. */
+.cz-start {
+  padding: 10px 8px 10px 12px;
+  border-radius: 11px;
+  background: rgb(255 255 255 / 0.05);
+  font-size: 12.5px;
+}
+.cz-start-icon { min-width: 30px; }
+.cz-field { color: var(--faint); font-weight: 500; font-size: 11.5px; }
+.cz-start-none { margin: 0 2px 2px; }
+popover.cz-start-ask > contents { min-width: 300px; }
+.cz-ask-h { margin: 6px 0 0; }
+.cz-ask-scroll { margin-right: -8px; }
+.cz-ask-scroll > box { margin-right: 8px; }
+button.cz-tile {
+  min-width: 70px;
+  min-height: 70px;
+  padding: 8px 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.04);
+  color: var(--fg);
+  box-shadow: none;
+}
+button.cz-tile:hover { border-color: var(--accent); background: rgb(255 255 255 / 0.08); }
+.cz-tile-name { font-size: 11.5px; font-weight: 500; }
+button.cz-open-pick {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.18);
+  color: var(--fg);
+  font-weight: 600;
+  font-size: 12.5px;
+  box-shadow: none;
+  outline: none;
+}
+button.cz-open-pick:hover:not(:disabled) { border-color: var(--accent); }
+button.cz-open-pick:disabled { opacity: 0.45; }
+button.cz-open-pick:disabled label { color: var(--fg); }
 /* Pictures to pick from. */
 button.cz-upload {
   margin: 0 0 8px;

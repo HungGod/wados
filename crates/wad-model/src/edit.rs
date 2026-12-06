@@ -386,6 +386,22 @@ pub enum Op {
     /// Whether something opens with it ('app:vscode', 'web:github', 'project:iq').
     #[serde(rename = "variant.autostart")]
     SetAutostart { ws: String, key: String, on: bool },
+    /// A start action that opens `what` ('app:krita', 'web:gmail', 'variant:hades'), on its desktop, with nothing (made: its id).
+    #[serde(rename = "start.add")]
+    AddStart { ws: String, what: String },
+    /// A start action changed: what it opens with (null: nothing) and how it shows; each left as it is when absent.
+    #[serde(rename = "start.set")]
+    SetStart {
+        ws: String,
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::types::double_option")]
+        with: Option<Option<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        how: Option<crate::types::StartHow>,
+    },
+    /// A start action taken out.
+    #[serde(rename = "start.remove")]
+    RemoveStart { ws: String, id: String },
     /// Its desktop's icons, in this order.
     #[serde(rename = "variant.order")]
     SetIconOrder { ws: String, icons: Vec<String> },
@@ -771,6 +787,61 @@ impl Tx<'_> {
                 } else {
                     x.look.autostart.retain(|k| *k != key);
                 }
+                self.touched(&ws);
+                Ok(())
+            }
+            Op::AddStart { ws, what } => {
+                let x = self.ws(&ws)?;
+                if crate::start::startable(x, &what).is_none() {
+                    return Err(refused("That isn’t in it"));
+                }
+                let id = crate::start::new_id(x);
+                x.look.start.push(crate::types::StartAction {
+                    id: id.clone(),
+                    what,
+                    with: None,
+                    how: crate::types::StartHow::Desktop,
+                });
+                self.touched(&ws);
+                self.out.created = Some(id);
+                Ok(())
+            }
+            Op::SetStart { ws, id, with, how } => {
+                let x = self.ws(&ws)?;
+                let what = match crate::start::actions_of(x).into_iter().find(|a| a.id == id) {
+                    Some(a) => a.what,
+                    None => return Err(refused("There’s no such start action")),
+                };
+                if let Some(Some(w)) = &with
+                    && !crate::start::fits(x, &what, w)
+                {
+                    return Err(refused("It can’t open that"));
+                }
+                let i = crate::start::own(x, &id).ok_or_else(|| refused("There’s no such start action"))?;
+                let own_id = x.look.start[i].id.clone();
+                if let Some(w) = with {
+                    x.look.start[i].with = w;
+                }
+                if let Some(h) = how {
+                    x.look.start[i].how = h;
+                    if h == crate::types::StartHow::Alone {
+                        crate::start::one_alone(x, &own_id);
+                    }
+                }
+                self.touched(&ws);
+                Ok(())
+            }
+            Op::RemoveStart { ws, id } => {
+                let x = self.ws(&ws)?;
+                if crate::start::own(x, &id).is_none() {
+                    return Err(refused("There’s no such start action"));
+                }
+                let own_id = if x.look.start.iter().any(|a| a.id == id) {
+                    id
+                } else {
+                    x.look.start.last().map(|a| a.id.clone()).unwrap_or_default()
+                };
+                x.look.start.retain(|a| a.id != own_id);
                 self.touched(&ws);
                 Ok(())
             }

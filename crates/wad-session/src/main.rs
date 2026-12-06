@@ -14,6 +14,14 @@
 //!       was in one. Nothing noted (labwc started for any other reason):
 //!       nothing to do.
 //!
+//!   wadspaces-session place [--window <a|b>] [--fullscreen] [--screen <n>] [--alone] [--timeout <seconds>]
+//!       (wadspaces-start, a start action's) Waits for a new window whose
+//!       app id has one of the --window names in it (any new one, without),
+//!       and shows it full screen: on the n-th screen (1 is the first;
+//!       without, where it opened), or the first if there's no n-th.
+//!       --alone: full screen, and its desktop ends when it closes (the
+//!       wadspace with it), unless it's moving to or from a stream.
+//!
 //! Terminals aren't noted: their jobs are in tmux sessions (wadspaces-term,
 //! /etc/tmux.conf), which outlive them; a session's `destroy-unattached`
 //! is turned off for the switch, and on again when it's reattached.
@@ -26,7 +34,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use wayland_client::protocol::wl_registry;
+use wayland_client::protocol::{wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_handle_v1::{self as handle, ZwlrForeignToplevelHandleV1},
@@ -62,8 +70,26 @@ fn main() -> ExitCode {
             switch(Duration::from_secs(timeout), force)
         }
         Some("restore") => restore(),
+        Some("place") => {
+            let value = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+            let hints = value("--window")
+                .map(|w| w.split('|').map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()).collect())
+                .unwrap_or_default();
+            let alone = args.iter().any(|a| a == "--alone");
+            let place = Place {
+                hints,
+                fullscreen: alone || args.iter().any(|a| a == "--fullscreen"),
+                screen: value("--screen").and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0),
+                alone,
+                timeout: Duration::from_secs(value("--timeout").and_then(|t| t.parse().ok()).unwrap_or(180)),
+            };
+            place.run()
+        }
         _ => {
-            eprintln!("usage: wadspaces-session switch [--timeout <seconds>] [--force] | restore | --version");
+            eprintln!(
+                "usage: wadspaces-session switch [--timeout <seconds>] [--force] | restore | \
+                 place [--window <a|b>] [--fullscreen] [--screen <n>] [--alone] [--timeout <seconds>] | --version"
+            );
             ExitCode::from(2)
         }
     }
@@ -99,12 +125,17 @@ fn labwc_socket() -> Option<PathBuf> {
 struct Window {
     title: String,
     app_id: String,
+    fullscreen: bool,
 }
 
 #[derive(Default)]
 struct Windows {
     manager: Option<ZwlrForeignToplevelManagerV1>,
     open: HashMap<u32, (ZwlrForeignToplevelHandleV1, Window)>,
+    /// Its screens (labwc's outputs, one a window on the machine's screens: WL-1, WL-2), and their names.
+    outputs: Vec<(wl_output::WlOutput, String)>,
+    /// The compositor at the other end of the socket (its pid), when it's labwc.
+    labwc: Option<i32>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Windows {
@@ -116,10 +147,13 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Windows {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        if let wl_registry::Event::Global { name, interface, .. } = event
-            && interface == "zwlr_foreign_toplevel_manager_v1"
-        {
-            w.manager = Some(registry.bind(name, 1, qh, ()));
+        let wl_registry::Event::Global { name, interface, version } = event else { return };
+        match interface.as_str() {
+            // 2: set_fullscreen, with a screen.
+            "zwlr_foreign_toplevel_manager_v1" => w.manager = Some(registry.bind(name, version.min(3), qh, ())),
+            // 4: its name.
+            "wl_output" => w.outputs.push((registry.bind(name, version.min(4), qh, ()), String::new())),
+            _ => {}
         }
     }
 }
@@ -164,6 +198,12 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Windows {
                     win.app_id = app_id;
                 }
             }
+            handle::Event::State { state } => {
+                if let Some((_, win)) = w.open.get_mut(&id) {
+                    let states: Vec<u32> = state.as_chunks::<4>().0.iter().map(|c| u32::from_ne_bytes(*c)).collect();
+                    win.fullscreen = states.contains(&(handle::State::Fullscreen as u32));
+                }
+            }
             handle::Event::Closed => {
                 if let Some((h, _)) = w.open.remove(&id) {
                     h.destroy();
@@ -174,15 +214,54 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Windows {
     }
 }
 
+impl Dispatch<wl_output::WlOutput, ()> for Windows {
+    fn event(
+        w: &mut Self,
+        o: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event
+            && let Some((_, n)) = w.outputs.iter_mut().find(|(x, _)| x == o)
+        {
+            *n = name;
+        }
+    }
+}
+
+/// Its screens in order: by their names' numbers (WL-1, WL-2), else as they came.
+fn screens(outputs: &[(wl_output::WlOutput, String)]) -> Vec<(wl_output::WlOutput, String)> {
+    let mut v = outputs.to_vec();
+    let num = |n: &str| n.rsplit('-').next().and_then(|d| d.parse::<u32>().ok()).unwrap_or(u32::MAX);
+    v.sort_by_key(|(_, n)| num(n));
+    v
+}
+
+/// The pid at the other end of `stream`, when it's labwc's.
+fn labwc_of(stream: &UnixStream) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: SO_PEERCRED fills a ucred of the size given.
+    let r = unsafe {
+        libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &raw mut len)
+    };
+    let comm = std::fs::read_to_string(format!("/proc/{}/comm", cred.pid)).ok()?;
+    (r == 0 && cred.pid > 1 && comm.trim() == "labwc").then_some(cred.pid)
+}
+
 /// What's open in labwc: its windows, and the connection to close them on.
 fn connect() -> Result<(Connection, wayland_client::EventQueue<Windows>, Windows), String> {
     let socket = labwc_socket().ok_or("no desktop (labwc) running")?;
     let stream = UnixStream::connect(&socket).map_err(|e| format!("{}: {e}", socket.display()))?;
+    let labwc = labwc_of(&stream);
     let conn = Connection::from_socket(stream).map_err(|e| e.to_string())?;
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
     conn.display().get_registry(&qh, ());
-    let mut w = Windows::default();
+    let mut w = Windows { labwc, ..Windows::default() };
     queue.roundtrip(&mut w).map_err(|e| e.to_string())?;
     if w.manager.is_none() {
         return Err("the desktop doesn't list its windows (wlr-foreign-toplevel)".into());
@@ -268,6 +347,96 @@ fn wait(
     }
     queue.dispatch_pending(w).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// A start action's window, shown the way it says.
+struct Place {
+    /// Its app id has one of these in it (lowercase; none: any new window).
+    hints: Vec<String>,
+    fullscreen: bool,
+    /// The screen it's on, from 1.
+    screen: Option<usize>,
+    alone: bool,
+    /// How long it may take to open.
+    timeout: Duration,
+}
+
+impl Place {
+    fn fits(&self, win: &Window) -> bool {
+        let id = win.app_id.to_lowercase();
+        !NOT_APPS.contains(&win.app_id.as_str()) && (self.hints.is_empty() || self.hints.iter().any(|h| id.contains(h)))
+    }
+
+    fn run(&self) -> ExitCode {
+        let (conn, mut queue, mut w) = match connect() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("wadspaces-session: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        // What was open before it: not its window.
+        let before: BTreeSet<u32> = w.open.keys().copied().collect();
+        let deadline = Instant::now() + self.timeout;
+        let found = loop {
+            let new = w.open.iter().find(|(id, (_, win))| !before.contains(id) && self.fits(win));
+            if let Some((id, (h, win))) = new {
+                break Some((*id, h.clone(), win.app_id.clone()));
+            }
+            if Instant::now() >= deadline || wait(&conn, &mut queue, &mut w, deadline - Instant::now()).is_err() {
+                break None;
+            }
+        };
+        let Some((id, h, app_id)) = found else {
+            eprintln!("wadspaces-session: its window didn't open in {} s", self.timeout.as_secs());
+            return ExitCode::from(3);
+        };
+        if self.fullscreen {
+            let screens = screens(&w.outputs);
+            let picked = self.screen.and_then(|n| screens.get(n - 1).or(screens.first())).cloned();
+            if let Some((_, name)) = &picked {
+                eprintln!("wadspaces-session: on {name} (of {})", screens.len());
+            }
+            let output = picked.map(|(o, _)| o);
+            // An app may size its window again as it settles (VS Code
+            // restores its own): asked again for a while, until it is.
+            let settle = Instant::now() + Duration::from_secs(8);
+            let mut asked = Instant::now() - Duration::from_secs(1);
+            while Instant::now() < settle && w.open.contains_key(&id) {
+                let full = w.open.get(&id).is_some_and(|(_, win)| win.fullscreen);
+                if !full && asked.elapsed() >= Duration::from_millis(700) {
+                    h.set_fullscreen(output.as_ref());
+                    asked = Instant::now();
+                }
+                if wait(&conn, &mut queue, &mut w, Duration::from_millis(250)).is_err() {
+                    break;
+                }
+            }
+            eprintln!("wadspaces-session: {app_id} full screen");
+        }
+        if self.alone {
+            // It's all there is: when it closes, the desktop ends (and the wadspace), unless it's moving.
+            while w.open.contains_key(&id) {
+                if wait(&conn, &mut queue, &mut w, Duration::from_secs(5)).is_err() {
+                    return ExitCode::SUCCESS;
+                }
+            }
+            if runtime_dir().join(SWITCHING).exists() {
+                return ExitCode::SUCCESS;
+            }
+            // The labwc it's on, not the pid file's: the same in a wadspace,
+            // and a test's labwc (nested in a wadspace's) can't end that one.
+            match w.labwc {
+                Some(pid) => {
+                    eprintln!("wadspaces-session: {app_id} closed; its desktop ends");
+                    // SAFETY: a signal to the labwc at the other end of our socket.
+                    unsafe { libc::kill(pid, libc::SIGTERM) };
+                }
+                None => eprintln!("wadspaces-session: {app_id} closed; not on a labwc, nothing ends"),
+            }
+        }
+        ExitCode::SUCCESS
+    }
 }
 
 /// Ends labwc (svc-de then starts it where the wadspace is now).
