@@ -13,7 +13,7 @@
 //! half of one. There must be room for it and a margin.
 //!
 //! A copy of one file says so in its `done` (`file`: its name in `files/`):
-//! the wadspace puts that file at `~/Desktop/<name>`, not a folder holding it.
+//! the wadspace puts that file at `~/Desktop/Projects/<name>`, not a folder holding it.
 //!
 //! Keyed by wadspace and project: a project's id is only its wadspace's
 //! (a wadspace copied from another machine keeps that machine's ids).

@@ -165,7 +165,7 @@ fn a_wadspace_on_the_screen() {
     let clone = Mounts::from([("wadspaces".to_string(), "/var/lib/wados/projects/wadspaces/wadspaces".to_string())]);
     let cloned = unit(w, &clone, &m);
     assert!(
-        has(&cloned, "Volume=/var/lib/wados/projects/wadspaces/wadspaces:/config/Desktop/WadSpaces:rw"),
+        has(&cloned, "Volume=/var/lib/wados/projects/wadspaces/wadspaces:/config/Desktop/Projects/WadSpaces:rw"),
         "{cloned}"
     );
     assert!(!cloned.contains("SecurityLabelDisable"), "{cloned}");
@@ -236,8 +236,8 @@ fn a_mount_is_the_machines_own_folder_and_turns_selinux_off() {
     assert_lines(
         &u,
         &[
-            "Volume=/var/home/sam/Thesis:/config/Desktop/Thesis:rw",
-            "Volume=/var/lib/wados/projects/cosmic-bodybuilding/writing:/config/Desktop/Writing:rw",
+            "Volume=/var/home/sam/Thesis:/config/Desktop/Projects/Thesis:rw",
+            "Volume=/var/lib/wados/projects/cosmic-bodybuilding/writing:/config/Desktop/Projects/Writing:rw",
             "SecurityLabelDisable=true",
         ],
     );
@@ -246,9 +246,9 @@ fn a_mount_is_the_machines_own_folder_and_turns_selinux_off() {
     assert_eq!(
         projects,
         serde_json::json!({"version": 2, "projects": [
-            {"id": "writing", "kind": "github", "mount": "Writing", "name": "Writing", "repo": "HungGod/Writing",
+            {"id": "writing", "kind": "github", "mount": "Writing", "name": "Writing", "folder": "Projects", "repo": "HungGod/Writing",
              "setup": "", "setupHash": extras::setup_hash("")},
-            {"id": "mount-thesis", "kind": "mount", "mount": "Thesis", "name": "Thesis"},
+            {"id": "mount-thesis", "kind": "mount", "mount": "Thesis", "name": "Thesis", "folder": "Projects"},
         ]})
     );
     // Not on this machine: nothing mounted or listed, and SELinux stays on.
@@ -527,11 +527,13 @@ fn its_extra_folder() {
     assert_eq!(
         layout,
         serde_json::json!({"version": 1, "icons": [
-            {"app": "vscode", "desktop": "wadspaces-vscode.desktop", "label": "VS Code", "autostart": true},
+            {"app": "vscode", "desktop": "wadspaces-vscode.desktop", "label": "VS Code"},
             {"app": "wadbrowser", "desktop": "io.wados.Browser.desktop", "label": "WadBrowser"},
             {"app": "terminal", "desktop": "foot.desktop", "label": "Command line"},
             {"project": "wadspaces", "label": "WadSpaces"},
-        ]})
+        ],
+        // VS Code opens with it (its autostart): a start action, on its desktop.
+        "start": [{"app": "vscode", "desktop": "wadspaces-vscode.desktop", "how": "desktop", "window": "code"}]})
     );
     // Web apps are WadBrowser's launchers; an app not packaged yet has no icon.
     let iq: serde_json::Value =
@@ -539,8 +541,14 @@ fn its_extra_folder() {
     let apps: Vec<&str> = iq["icons"].as_array().into_iter().flatten().filter_map(|i| i["app"].as_str()).collect();
     assert_eq!(apps, ["wadbrowser", "vscode", "webapp-github", "terminal"]);
     assert_eq!(iq["icons"][2]["desktop"], "wadspaces-webapp-github.desktop");
-    let demo = extras::layout_json(ws(&lib, "vanua-academy-client-demo"));
-    assert!(demo.contains("\"app\": \"webapp-claude\",\n      \"desktop\": \"wadspaces-webapp-claude.desktop\",\n      \"label\": \"Claude\",\n      \"autostart\": true"), "{demo}");
+    // A web app that opens with it: its own window, a start action.
+    let demo: serde_json::Value =
+        serde_json::from_str(&extras::layout_json(ws(&lib, "vanua-academy-client-demo"))).expect("json");
+    assert_eq!(
+        demo["start"],
+        serde_json::json!([{"app": "wadbrowser", "desktop": "wadspaces-webapp-claude.desktop", "how": "desktop",
+            "window": "io.wados.browser|wadbrowser"}])
+    );
     // An icon its look's order doesn't name still comes (after the rest).
     let mut w = ws(&lib, "desk-lab").clone();
     w.look.layout.icons.clear();
@@ -726,7 +734,10 @@ fn a_secure_stream_refuses_the_machines_own_folders_and_public_viewers() {
         Mounts::from([("writing".to_string(), "/var/lib/wados/projects/cosmic-bodybuilding/writing".to_string())]);
     let run = Run { image: BASE_IMAGE, mounts: &clone, wallpaper: None };
     let unit = &units::secure_units(w, &run, &m, &private("g"), &KRUN).unwrap()[0].1;
-    assert_lines(unit, &["Volume=/var/lib/wados/projects/cosmic-bodybuilding/writing:/config/Desktop/Writing:rw"]);
+    assert_lines(
+        unit,
+        &["Volume=/var/lib/wados/projects/cosmic-bodybuilding/writing:/config/Desktop/Projects/Writing:rw"],
+    );
     // Public: WebRTC's UDP can't reach into the VM yet.
     let refused = units::secure_units(w, &run, &m, &public("g"), &KRUN).unwrap_err();
     assert_eq!(refused, units::SecureRefused::Public);

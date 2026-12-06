@@ -1,0 +1,116 @@
+#!/usr/bin/python3
+"""Run one of a wadspace's start actions (wadspaces-layout's hook, as it starts).
+
+    wadspaces-start <app> <launcher.desktop> <how> <window> [path]
+
+<app> is what the action opens ('vscode', 'krita'; a game's: 'steam',
+'dolphin'), <launcher.desktop> its launcher, <path> what it opens with (a
+file or folder inside the wadspace: its Projects folder, a project, or
+something in one), as its design says (the Builder's Customize ▸ Start
+actions).
+
+- vscode: the folder as its workspace (every project, in one window's
+  explorer, when it's Projects), or the file.
+- wadbrowser: a folder's index.html when it has one, else the folder.
+- obsidian: the folder as its vault: put in Obsidian's list of vaults
+  (~/.config/obsidian/obsidian.json) as the one open, then Obsidian opened.
+- terminal: a terminal in the folder.
+- anything else: the file handed to its launcher, as Open with does.
+
+<how>: 'desktop' (on its desktop, as any window), 'fullscreen',
+'second-screen' (full screen on the second of its screens, if it has two)
+or 'alone' (full screen, its desktop ending when it closes): then
+`wadspaces-session place` waits for its window, one whose app id has one of
+<window>'s names in it ('code', 'gamescope|steam_app').
+"""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+
+PROJECTS = "/config/Desktop/Projects"
+
+
+def log(msg: str) -> None:
+    print(f"[wadspaces-start] {msg}", file=sys.stderr, flush=True)
+
+
+def obsidian_vault(folder: str) -> None:
+    """folder as the vault Obsidian opens: the others kept, none of them open."""
+    conf = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "obsidian")
+    path = os.path.join(conf, "obsidian.json")
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    vaults = data.get("vaults") if isinstance(data.get("vaults"), dict) else {}
+    vid = next((k for k, v in vaults.items() if isinstance(v, dict) and v.get("path") == folder), None)
+    vid = vid or hashlib.sha256(folder.encode()).hexdigest()[:16]
+    for v in vaults.values():
+        if isinstance(v, dict):
+            v.pop("open", None)
+    vaults[vid] = {**(vaults.get(vid) or {}), "path": folder, "ts": int(time.time() * 1000), "open": True}
+    data["vaults"] = vaults
+    os.makedirs(conf, exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def command(app: str, launcher: str, path: str | None) -> list[str]:
+    """What opens it: its launcher, handed what it opens the way it takes it."""
+    if path and path.rstrip("/") == PROJECTS:
+        os.makedirs(path, exist_ok=True)  # Projects, before anything's in it
+    if path and not os.path.exists(path):
+        log(f"{path} isn't there (yet); {app} opens with nothing")
+        path = None
+    if app == "terminal" and path:
+        folder = path if os.path.isdir(path) else os.path.dirname(path)
+        return ["wadspaces-term", f"--working-directory={folder}"]
+    if app == "wadbrowser" and path and os.path.isdir(path):
+        page = os.path.join(path, "index.html")
+        path = page if os.path.isfile(page) else path
+    if app == "obsidian" and path:
+        try:
+            obsidian_vault(path if os.path.isdir(path) else os.path.dirname(path))
+        except OSError as e:
+            log(f"Obsidian's vaults: {e}")
+        path = None
+    return ["gio", "launch", launcher, *([path] if path else [])]
+
+
+def main() -> int:
+    if len(sys.argv) not in (5, 6):
+        print(__doc__, file=sys.stderr)
+        return 2
+    app, launcher, how, window = sys.argv[1:5]
+    path = sys.argv[5] if len(sys.argv) == 6 else None
+    place = ["wadspaces-session", "place", "--window", window]
+    if how == "fullscreen":
+        place.append("--fullscreen")
+    elif how == "second-screen":
+        place += ["--fullscreen", "--screen", "2"]
+    elif how == "alone":
+        place.append("--alone")
+    elif how != "desktop":
+        log(f"no way to show it {how!r}: on its desktop")
+    # Watching for its window before it opens, so it's new to the watch.
+    watch = subprocess.Popen(place) if len(place) > 4 else None
+    time.sleep(0.3 if watch else 0)
+    r = subprocess.call(command(app, launcher, path))
+    if r != 0:
+        log(f"{launcher} didn't open ({r})")
+        if watch:
+            watch.terminate()
+        return r
+    return watch.wait() if watch else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

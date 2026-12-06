@@ -4,8 +4,9 @@
 # Wallpaper, then the per-wadspace hooks (/etc/wadspaces/autostart.d).
 . /defaults/autostart_wayland
 
-# Desktop icons and panel (apps/selkies-desktop).
-selkies-desktop > /dev/null 2>&1 &
+# Desktop icons and panel (apps/selkies-desktop), unless something starts
+# alone: then it's all the wadspace is (wadspaces-layout's /etc/wadspaces/alone).
+[ -e /etc/wadspaces/alone ] || selkies-desktop > /dev/null 2>&1 &
 
 # Just moved between the screen and a stream: what was open opens again,
 # and terminals come back to their jobs (wadspaces-session).

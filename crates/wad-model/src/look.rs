@@ -126,13 +126,35 @@ pub fn can_launch(x: &Wadspace, key: &str) -> bool {
     }
 }
 
-/// What's gone from `x` gone from its look too: its desktop's icons, what opens with it, and what it starts straight into.
+// ------------------------------------------------------------ its folders
+
+/// The folder its projects are in, on its desktop (`~/Desktop/Projects`):
+/// one folder to open them all in, in one window.
+pub const PROJECTS_FOLDER: &str = "Projects";
+
+/// Is `p` in its Projects folder? Its design's projects are; a file or
+/// folder opened with it for one run (Open with's, 'opened-…') is loose on the desktop.
+pub fn in_projects_folder(p: &Project) -> bool {
+    !p.id.starts_with("opened-")
+}
+
+/// Where `p` is in its home: 'Desktop/Projects/Thesis' (or 'Desktop/notes.txt', Open with's).
+pub fn project_path(p: &Project) -> String {
+    if in_projects_folder(p) {
+        format!("Desktop/{PROJECTS_FOLDER}/{}", p.as_name)
+    } else {
+        format!("Desktop/{}", p.as_name)
+    }
+}
+
+/// What's gone from `x` gone from its look too: its desktop's icons, what opens with it (and its start actions), and what it starts straight into.
 pub fn prune(x: &mut Wadspace) {
     let keep = |x: &Wadspace, k: &str| resolves(x, k);
     let icons: Vec<String> = x.look.layout.icons.iter().filter(|k| keep(x, k)).cloned().collect();
     let autostart: Vec<String> = x.look.autostart.iter().filter(|k| keep(x, k)).cloned().collect();
     x.look.layout.icons = icons;
     x.look.autostart = autostart;
+    crate::start::prune(x);
     if x.look.launch.as_deref().is_some_and(|k| !can_launch(x, k)) {
         x.look.launch = None;
     }

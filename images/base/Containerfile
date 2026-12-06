@@ -26,7 +26,38 @@
 # Build it with images/build.sh, which first builds wadbrowser,
 # wadspaces-clipboard, wadspaces-session and selkies-desktop in
 # images/builder and passes them in as the `bin` build context (and
-# WadBrowser's launcher and icon as `share`).
+# WadBrowser's launcher and icon as `share`, and host/labwc's patches as
+# `labwc-patches`).
+
+# ------------------------------------------------------------ labwc
+# Fedora's labwc 0.9.6, rebuilt with one of the machine's patches
+# (host/labwc, built the same way in host/Containerfile): full screen on the
+# output asked for, so a start action shows on the wadspace's second screen
+# (wadspaces-session place). The machine's other patches are for its own
+# screen, not a wadspace's.
+FROM registry.fedoraproject.org/fedora:44@sha256:cb3bd21415bd82a2fae1a9379f3f972fa8e78d460c9f86101274d13230dd6fd6 AS labwc
+ARG LABWC=labwc-0.9.6-1.fc44
+COPY --from=labwc-patches 0002-foreign-toplevel-fullscreen-on-the-output-asked-for.patch /root/rpmbuild/SOURCES/
+RUN set -eu; \
+    dnf -y -q --setopt=install_weak_deps=False install dnf5-plugins rpm-build redhat-rpm-config forge-srpm-macros; \
+    cd /root; \
+    dnf -y -q download --source "${LABWC}"; \
+    rpmkeys --import /etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-44-primary; \
+    rpmkeys -K "${LABWC}.src.rpm"; \
+    rpm -i "${LABWC}.src.rpm"; \
+    spec=/root/rpmbuild/SPECS/labwc.spec; \
+    echo "Patch1001: 0002-foreign-toplevel-fullscreen-on-the-output-asked-for.patch" > /tmp/patches; \
+    sed -i -e '/^Source:/r /tmp/patches' \
+           -e 's/^Release:.*/Release:    1%{?dist}.wados1/' \
+           -e '/^Requires:[[:space:]]*xdg-desktop-portal-wlr/d' "${spec}"; \
+    grep -q '^Patch1001:' "${spec}"; \
+    dnf -y -q builddep "${spec}"; \
+    rpmbuild -bb --nocheck --quiet \
+        --define 'debug_package %{nil}' --define '_smp_build_ncpus 2' "${spec}"; \
+    mkdir -p /out && cp /root/rpmbuild/RPMS/x86_64/labwc-0.9.6-*.wados1.x86_64.rpm /out/; \
+    rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' /out/*.rpm
+
+# ------------------------------------------------------------ the base
 FROM ghcr.io/linuxserver/baseimage-fedora:44@sha256:f262a934dd87c6d1e959f32a9af75207c4c67f6f7a9893f28077c0f1aba34fc4
 
 ARG BUILD_DATE
@@ -61,10 +92,13 @@ ENV LSIO_FIRST_PARTY=false \
 # the machine's PipeWire (wadd sets PULSE_SERVER: the PulseAudio client, and
 # ALSA's default device pointed at it, root/etc/asound.conf); and what the
 # helpers need (python3, git, the cache tools wadspaces-pkg assemble runs).
-# Weak dependencies stay out, as the helpers install everything.
+# Weak dependencies stay out, as the helpers install everything. labwc is
+# ours (the stage above), from its RPM.
+COPY --from=labwc /out/ /tmp/labwc/
 RUN \
   echo "**** install packages ****" && \
   dnf -y --setopt=install_weak_deps=False install \
+    /tmp/labwc/labwc-*.rpm \
     alsa-plugins-pulseaudio \
     breeze-cursor-theme \
     cairo \
@@ -85,7 +119,6 @@ RUN \
     gstreamer1-plugins-base \
     gstreamer1-plugins-good \
     gtk-update-icon-cache \
-    labwc \
     libX11 \
     libXext \
     libva-intel-media-driver \
@@ -127,7 +160,9 @@ RUN \
     /etc/s6-overlay/s6-rc.d/*/run && \
   echo "**** selkies-desktop's Start button: root/ brought the WadSpaces logo ****" && \
   test -s /usr/share/selkies/www/icon.png && \
-  labwc --version
+  labwc --version && \
+  echo "**** labwc is ours (full screen on the output asked for) ****" && \
+  rpm -q labwc | grep -q wados1
 
 # WadBrowser's libraries: GTK 4, libadwaita and WebKitGTK 6 (it plays media
 # through the GStreamer above; WebKit's sandbox, bubblewrap and

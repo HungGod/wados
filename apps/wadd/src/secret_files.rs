@@ -10,7 +10,7 @@
 //!   else in base64.
 //! - It goes to `<path>` in every clone of its repo here
 //!   (`<projects_dir>/<wadspace>/<project>`, what the wadspace has at
-//!   `~/Desktop/<name>`): put there when it's missing, updated when the
+//!   `~/Desktop/Projects/<name>`): put there when it's missing, updated when the
 //!   copy there is still the one put there, **never written over a change
 //!   made there** (that's asked about instead: keep that version for every
 //!   machine?), and not put back once it's deleted there, until it changes.

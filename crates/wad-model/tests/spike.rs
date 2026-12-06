@@ -1259,3 +1259,86 @@ mod block_groups {
         assert_eq!(op, Op::RemoveBlockGroup { id: s("social-media") });
     }
 }
+
+mod start_actions {
+    use super::*;
+    use wad_model::edit::apply;
+    use wad_model::start::{actions_of, startables};
+    use wad_model::{StartAction, StartHow};
+
+    fn acts(lib: &Library, id: &str) -> Vec<StartAction> {
+        actions_of(ws(lib, id))
+    }
+
+    #[test]
+    fn an_action_opens_an_app_with_a_file_folder_or_game_the_way_it_says() {
+        let mut lib = library();
+        let cb = || s("cosmic-bodybuilding");
+        assert!(acts(&lib, "cosmic-bodybuilding").is_empty(), "none to begin with");
+        let id = act(&mut lib, Op::AddStart { ws: cb(), what: s("app:obsidian") }).created.expect("made");
+        // Obsidian's vault: a project, or its Projects folder; not a file it doesn't open, or a project it hasn't.
+        let set = |with: &str| Op::SetStart { ws: cb(), id: id.clone(), with: Some(Some(s(with))), how: None };
+        act(&mut lib, set("project:mount-thesis"));
+        act(&mut lib, set("projects"));
+        for bad in ["project:writing/notes.txt", "project:nope", "variant:hades", "project:writing/../x"] {
+            assert!(apply(&mut lib, set(bad), &ctx()).is_err(), "{bad}");
+        }
+        act(&mut lib, set("project:writing/Chapter one"));
+        act(&mut lib, Op::SetStart { ws: cb(), id: id.clone(), with: None, how: Some(StartHow::SecondScreen) });
+        let a = &acts(&lib, "cosmic-bodybuilding")[0];
+        assert_eq!((a.with.as_deref(), a.how), (Some("project:writing/Chapter one"), StartHow::SecondScreen));
+        // Not something it has: no.
+        assert!(apply(&mut lib, Op::AddStart { ws: cb(), what: s("app:krita") }, &ctx()).is_err());
+        // Its project gone: it opens with nothing.
+        act(&mut lib, Op::RemoveProject { ws: cb(), project: s("writing") });
+        assert_eq!(acts(&lib, "cosmic-bodybuilding")[0].with, None);
+        act(&mut lib, Op::RemoveStart { ws: cb(), id });
+        assert!(acts(&lib, "cosmic-bodybuilding").is_empty());
+    }
+
+    #[test]
+    fn games_start_alone_and_only_one_thing_can() {
+        let mut lib = library();
+        let r = || s("retro");
+        let games: Vec<String> = startables(ws(&lib, "retro")).into_iter().map(|t| t.key).collect();
+        assert!(games.contains(&s("variant:mario-kart-double-dash")), "{games:?}");
+        let dolphin = act(&mut lib, Op::AddStart { ws: r(), what: s("app:dolphin") }).created.unwrap();
+        let alone = |id: &str| Op::SetStart { ws: r(), id: id.into(), with: None, how: Some(StartHow::Alone) };
+        act(
+            &mut lib,
+            Op::SetStart {
+                ws: r(),
+                id: dolphin.clone(),
+                with: Some(Some(s("variant:mario-kart-double-dash"))),
+                how: None,
+            },
+        );
+        act(&mut lib, alone(&dolphin));
+        let browser = act(&mut lib, Op::AddStart { ws: r(), what: s("app:wadbrowser") }).created.unwrap();
+        act(&mut lib, alone(&browser));
+        // Its game it started straight into (launch) is full screen now too.
+        let hows: Vec<(String, StartHow)> = acts(&lib, "retro").into_iter().map(|a| (a.what, a.how)).collect();
+        assert_eq!(
+            hows,
+            [
+                (s("app:dolphin"), StartHow::Fullscreen),
+                (s("variant:mario-kart-double-dash"), StartHow::Fullscreen),
+                (s("app:wadbrowser"), StartHow::Alone)
+            ]
+        );
+        assert_eq!(ws(&lib, "retro").look.launch, None);
+    }
+
+    #[test]
+    fn what_autostart_and_launch_say_are_actions_until_they_change() {
+        let mut lib = library();
+        let t = || s("cosmic-bodybuilding-training");
+        let a = acts(&lib, "cosmic-bodybuilding-training");
+        assert_eq!((a.len(), a[0].id.as_str(), a[0].what.as_str()), (1, "autostart:app:obsidian", "app:obsidian"));
+        act(&mut lib, Op::SetStart { ws: t(), id: a[0].id.clone(), with: Some(Some(s("projects"))), how: None });
+        let x = ws(&lib, "cosmic-bodybuilding-training");
+        assert!(x.look.autostart.is_empty());
+        assert_eq!(x.look.start.len(), 1);
+        assert_eq!(x.look.start[0].with.as_deref(), Some("projects"));
+    }
+}

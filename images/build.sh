@@ -111,6 +111,7 @@ build_base() {
     podman build "${NO_CACHE[@]}" \
         --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --build-arg VERSION="$(date -u +%Y%m%d)" \
         --build-context "bin=${BIN}" --build-context "share=${SHARE}" \
+        --build-context "labwc-patches=${ROOT}/host/labwc" \
         -t "${BASE}" "${HERE}/base"
 }
 
