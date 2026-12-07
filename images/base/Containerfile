@@ -202,7 +202,7 @@ RUN \
   for p in openh264 gstreamer1-plugin-openh264 ffmpeg; do \
     ! rpm -q "$p" > /dev/null || { echo "has $p"; exit 1; }; done && \
   ! rpm -qa --qf '%{VENDOR} %{NAME}\n' | grep -i rpmfusion && \
-  rm -rf /root/.cache/gstreamer-1.0 && \
+  rm -rf /root/.cache/gstreamer-1.0 "${HOME}/.cache" && \
   dnf clean all && \
   rm -rf /var/cache/libdnf5 /var/log/dnf5.log* /var/tmp/* /tmp/*
 
@@ -259,6 +259,16 @@ RUN \
 ARG WADSPACES_ABI=fedora44.1
 LABEL io.wadspaces.abi="${WADSPACES_ABI}"
 RUN mkdir -p /usr/share/wadspaces && echo "${WADSPACES_ABI}" > /usr/share/wadspaces/abi
+
+# The launchers the base has (wadspaces-pkg adds its packages'): the Start
+# menu leaves out those a wadspace's design didn't choose (wadspaces-layout).
+# And nothing of root's in the home every new wadspace starts with: HOME is
+# /config while this builds, and its desktop's user couldn't write there
+# (WadBrowser didn't start over a ~/.cache of root's).
+RUN \
+  (cd /usr/share/applications && ls -- *.desktop) > /usr/share/wadspaces/stock-apps.list && \
+  rm -rf /config/.cache && \
+  { [ -z "$(find /config -mindepth 1 -user root)" ] || { find /config -mindepth 1 -user root -ls; exit 1; }; }
 
 # What wadd reads off a base. io.wados.base: this is one.
 # io.wadspaces.projects: it clones its GitHub projects and copies in the rest

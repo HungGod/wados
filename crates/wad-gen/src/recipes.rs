@@ -76,7 +76,14 @@ pub static APPS: [(AppId, Recipe); 13] = [
     ),
     (
         AppId::Obsidian,
-        Recipe::Todo("its AppImage from GitHub's releases, as v1's feature (github, Electron's libraries)"),
+        // Its AppImage from GitHub's releases, unpacked, with Electron's libraries from Fedora.
+        Recipe::Feature(Feature {
+            name: "obsidian",
+            needs: &[],
+            desktop: Some("md.obsidian.Obsidian.desktop"),
+            probe: Some("cat /opt/obsidian/wados-version"),
+            github: true,
+        }),
     ),
     (AppId::Tiled, Recipe::Todo("Fedora's tiled (rpm-tiled), or v1's AppImage")),
     (AppId::Libresprite, Recipe::Todo("its AppImage from GitHub's releases, as v1's feature (github)")),
@@ -152,7 +159,7 @@ pub static TOOLS: [(&str, Recipe); 11] = [
 /// Features in the order they stack: what others need first, the big,
 /// common ones low. (Each one once: a test checks.)
 pub const ORDER: &[&str] =
-    &["cpp", "python", "nodejs", "rust", "claude-code", "ori", "podman", "dolphin", "steam", "vscode"];
+    &["cpp", "python", "nodejs", "rust", "claude-code", "ori", "podman", "dolphin", "steam", "vscode", "obsidian"];
 
 /// An app's recipe (every app has one, if only a `Todo`).
 pub fn app(id: AppId) -> &'static Recipe {
@@ -211,13 +218,13 @@ mod tests {
             .filter(|a| matches!(app(a.id), Recipe::Todo(_)))
             .map(|a| a.id.as_str())
             .collect();
-        assert_eq!(apps, ["obsidian", "tiled", "libresprite", "audacity", "lmms", "openshot", "obs"]);
+        assert_eq!(apps, wad_model::catalog::UNPACKAGED_APPS.map(AppId::as_str));
         let tools: Vec<&str> = wad_model::catalog::tools()
             .iter()
             .filter(|t| !matches!(tool(&t.id), Some(Recipe::Feature(_) | Recipe::Rpm(_))))
             .map(|t| t.id.as_str())
             .collect();
-        assert_eq!(tools, ["firebase", "gcloud", "android", "hplip"]);
+        assert_eq!(tools, wad_model::catalog::UNPACKAGED_TOOLS);
         // Every VS Code extension the catalog offers is a package.
         for e in wad_model::catalog::extensions() {
             assert!(crate::packages::of_extension(&e.id).is_some(), "{}", e.id);

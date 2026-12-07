@@ -95,7 +95,9 @@ pub fn rows(files: &[Opening], here: &[Wadspace], last: Option<AppId>) -> Vec<Ro
             });
         }
     }
-    let fresh: Vec<AppId> = fit.iter().copied().filter(|&a| !spaces.iter().any(|x| has(x, a))).collect();
+    // A new space only for an app WadOS can install in it.
+    let fresh: Vec<AppId> =
+        fit.iter().copied().filter(|&a| crate::catalog::packaged(a) && !spaces.iter().any(|x| has(x, a))).collect();
     if !out.is_empty() && !fresh.is_empty() {
         out.push(Row::Sep);
     }
@@ -177,9 +179,11 @@ mod tests {
         let here = [ws("art", "Art", 1, &[AppId::Krita]), ws("code", "Code", 0, &[AppId::Vscode, AppId::Krita])];
         let png = Opening::new("cover.png", Some("image/png"), false);
         let r = rows(std::slice::from_ref(&png), &here, Some(AppId::Krita));
-        assert_eq!(labels(&r), ["✓ Krita · in Code", "Krita · in Art", "—", "LibreSprite · in a new space"]);
+        assert_eq!(labels(&r), ["✓ Krita · in Code", "Krita · in Art"], "LibreSprite can't be installed yet");
         assert_eq!(r[1].id(), "open-with:krita:art");
-        assert_eq!(r[3].id(), "open-with:libresprite:new");
+        let r = rows(std::slice::from_ref(&png), &[], None);
+        assert_eq!(labels(&r), ["Krita · in a new space"]);
+        assert_eq!(r[0].id(), "open-with:krita:new");
         // A text file: VS Code, in the space that has it; nothing else opens it.
         let txt = Opening::new("notes.txt", None, false);
         assert_eq!(labels(&rows(std::slice::from_ref(&txt), &here, None)), ["VS Code · in Code"]);

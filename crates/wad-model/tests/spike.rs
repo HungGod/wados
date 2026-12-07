@@ -786,7 +786,7 @@ mod sim {
                     }],
                     wallpaper: None,
                 },
-                Op::Remove { ws: s("vanua-academy"), chip: s("app:terminal") },
+                Op::Remove { ws: s("vanua-academy"), chip: s("app:vscode") },
                 Op::NewWebApp { name: s(""), url: s("example.org/app") },
             ] {
                 outs.push(act(&mut lib, op));

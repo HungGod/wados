@@ -15,4 +15,6 @@ WadSpaces' changes (marked "WadSpaces" in the source):
   ICON_SIZE, 16).
 - ui.c: no logo in the middle of the desktop; the taskbar's icons and text
   centred in the taller panel, the text 13 px.
+- apps.c: the Start menu leaves out the launchers wadspaces-layout lists in
+  /etc/wadspaces/menu-hidden.list (those the wadspace's design didn't choose).
 - backend-x11.c: X11 windows' taskbar icons at the new size.

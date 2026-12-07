@@ -26,6 +26,12 @@ marked autostart (Dolphin's game list, when nothing else opens). An action that
 starts alone leaves the desktop out (/etc/wadspaces/alone: labwc-autostart
 doesn't draw its icons and panel).
 
+The Start menu shows only what was chosen: /etc/wadspaces/menu-hidden.list
+names the launchers selkies-desktop leaves out, those the base and its packages
+brought (/usr/share/wadspaces/stock-apps.list) that aren't icons here. The
+terminal stays, in every wadspace; so does anything else installed (by the
+wadspace's own commands, or by hand), its web apps and its games.
+
 Prints the placed launchers' basenames, one per line, for wadspaces-menu.
 """
 import json
@@ -38,6 +44,9 @@ CONF = "/etc/wadspaces"
 AUTOSTART = f"{CONF}/autostart.d/50-layout.sh"
 START = "/usr/local/bin/wadspaces-start"
 ALONE = f"{CONF}/alone"
+STOCK = "/usr/share/wadspaces/stock-apps.list"
+HIDDEN = f"{CONF}/menu-hidden.list"
+TERMINAL = "foot.desktop"
 HOWS = ("desktop", "fullscreen", "second-screen", "alone")
 
 
@@ -145,6 +154,15 @@ def main() -> int:
                 pass
     with open(seeded_file, "w") as f:
         f.write("".join(f"{p}\n" for p in placed))
+
+    # What the Start menu leaves out (no list: an image from before it, nothing).
+    try:
+        with open(STOCK) as f:
+            stock = [l.strip() for l in f if l.strip()]
+    except OSError:
+        stock = []
+    with open(HIDDEN, "w") as f:
+        f.write("".join(f"{s}\n" for s in stock if s != TERMINAL and s not in launchers))
 
     # Autostart hook, sourced by labwc-autostart (POSIX sh, as the desktop user).
     lines = []

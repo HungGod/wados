@@ -665,6 +665,27 @@ static bool program_exists(const char *program) {
 }
 
 /**
+ * @brief WadSpaces: whether the wadspace's design leaves a launcher out of the
+ * Start menu: wadspaces-layout lists those, one file name per line.
+ *
+ * @param id The desktop file ID, its file name within the applications directory.
+ * @return bool True when it is listed.
+ */
+static bool hidden_by_design(const char *id) {
+    FILE *f = fopen("/etc/wadspaces/menu-hidden.list", "r");
+    if (!f) return false;
+
+    char line[512];
+    bool found = false;
+    while (!found && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        found = strcmp(line, id) == 0;
+    }
+    fclose(f);
+    return found;
+}
+
+/**
  * @brief Scans a specific directory for .desktop files and populates app lists.
  * Only keys of the [Desktop Entry] group are read, and an entry is left out
  * when it is not an application, sets NoDisplay or Hidden, or names a TryExec
@@ -687,6 +708,11 @@ void scan_app_dir(const char *base_path) {
             continue;
         }
         if (claim_desktop_id(dir->d_name)) {
+            continue;
+        }
+        /* WadSpaces: only the system's; a launcher of the user's own shows. */
+        if (strncmp(base_path, "/usr/", 5) == 0 &&
+            hidden_by_design(dir->d_name)) {
             continue;
         }
 

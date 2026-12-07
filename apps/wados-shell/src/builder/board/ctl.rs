@@ -31,7 +31,7 @@ use std::rc::Rc;
 
 use gtk::{glib, prelude::*};
 use wad_model::catalog::app_name;
-use wad_model::stack::{addon_boxes, key_boxes, stack_apps};
+use wad_model::stack::{addon_boxes, key_boxes};
 use wad_model::variants::find_variant;
 use wad_model::wallpapers::wallpaper_name;
 
@@ -246,7 +246,7 @@ impl Board {
                 pills.join(", ")
             ));
         }
-        let apps = stack_apps(&x);
+        let apps: Vec<_> = x.chosen_apps().collect();
         let tiles: Vec<String> = apps
             .iter()
             .filter_map(|a| find_variant(&x, &format!("app:{a}")))

@@ -16,7 +16,7 @@ phases. `firebase` and `go` (retired from the catalog) are not coming back.
 | `electron-deps` | Electron's libraries on a minimal Debian | Only needed for AppImages and tarballs, since Fedora's RPMs bring their own: nss, gtk3, alsa-lib, mesa-libgbm, libsecret, libnotify, libXScrnSaver, cups-libs, at-spi2-atk |
 | `chrome` | Google's .deb + `--no-sandbox` wrapper | Google's RPM repository (dl.google.com/linux/chrome/rpm), the same wrapper (`wadspaces-wrap-electron`) |
 | `claude-code` | `npm install -g` + its icon | done (phase 11): the native build (claude.ai/install.sh), no `nodejs` |
-| `obsidian` | AppImage, extracted to /opt | the same, `need electron-deps` |
+| `obsidian` | AppImage, extracted to /opt | done: the same, with Electron's libraries from Fedora in its own script |
 | `tiled` | AppImage | Fedora's `tiled` (`rpm-tiled`) |
 | `libresprite` | AppImage | the same AppImage |
 | `audacity` | AppImage | Fedora's `audacity` (`rpm-audacity`), or the AppImage |

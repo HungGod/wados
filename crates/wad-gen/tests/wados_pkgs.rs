@@ -24,10 +24,10 @@ fn it_prints_one_answer_or_fails_with_a_reason() {
     assert!(wave.as_array().is_some_and(|w| w.iter().any(|p| p["id"] == "cpp")), "{wave}");
 
     // Refused: why, on stderr.
-    let o = wados_pkgs(&["containerfile", "obsidian"]);
+    let o = wados_pkgs(&["containerfile", "tiled"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(o.stdout.is_empty());
-    assert!(text(&o.stderr).contains("doesn't know how to package \"obsidian\""), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("doesn't know how to package \"tiled\""), "{}", text(&o.stderr));
 
     // Not how it's called: the usage, on stderr.
     let o = wados_pkgs(&["chain-step", "only-one"]);

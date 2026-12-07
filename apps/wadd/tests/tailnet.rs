@@ -622,11 +622,11 @@ async fn a_trusted_phone_does_what_the_app_needs() {
     let one = format!("/v1/remote/wadspaces/{id}");
     assert_eq!(phone.get(&desk, port, &one).await.1["name"], "Renamed");
     // Something taken out has an Undo (the phone's snackbar).
-    let add = serde_json::json!({ "op": { "op": "apps.add", "ws": id, "app": "terminal" } });
+    let add = serde_json::json!({ "op": { "op": "apps.add", "ws": id, "app": "krita" } });
     assert_eq!(phone.send(&desk, port, Method::POST, "/v1/remote/ops", &add).await.0, 200);
     let apps = |v: &Value| v["apps"].as_array().map(|a| a.len()).unwrap_or(0);
     assert_eq!(apps(&phone.get(&desk, port, &one).await.1), 1);
-    let out = serde_json::json!({ "op": { "op": "space.remove", "ws": id, "chip": "app:terminal" } });
+    let out = serde_json::json!({ "op": { "op": "space.remove", "ws": id, "chip": "app:krita" } });
     let (status, taken) = phone.send(&desk, port, Method::POST, "/v1/remote/ops", &out).await;
     assert_eq!(status, 200, "{taken}");
     assert_eq!(apps(&phone.get(&desk, port, &one).await.1), 0);

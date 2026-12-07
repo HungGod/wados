@@ -89,7 +89,7 @@ pub fn suggestions(x: &Wadspace, per: usize) -> Vec<Suggestion> {
         c.extend(extensions().iter().map(|e| (e.id.clone(), None)));
         take(AppId::Vscode, c, &ext_name, &|id| !has(AppId::Vscode, id));
     }
-    if x.has_app(AppId::Terminal) {
+    if x.apps.iter().any(|a| a.app == AppId::Terminal) {
         let mut c: Vec<(String, Option<String>)> = PAIRS
             .iter()
             .filter_map(|(t, es)| {

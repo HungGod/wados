@@ -21,7 +21,7 @@ use gtk::prelude::*;
 use wad_model::catalog::app_name;
 use wad_model::chips::project_glyph;
 use wad_model::edit::{Op, Payload};
-use wad_model::stack::{addon_boxes, key_boxes, stack_apps};
+use wad_model::stack::{addon_boxes, key_boxes};
 use wad_model::variants::{AppVariant, VariantKind, find_variant};
 use wad_model::wallpapers::wallpaper_name;
 use wad_model::{AppId, BuildCommand, Section, Wadspace};
@@ -530,7 +530,7 @@ impl Fill<'_> {
     }
 
     fn apps(&mut self) -> gtk::Box {
-        let apps = stack_apps(self.x);
+        let apps: Vec<AppId> = self.x.chosen_apps().collect();
         let card = self.section(Section::Apps, "apps", "layout-grid", Some(apps.len()));
         let tiles = Wrap::new(1, 1);
         for app in &apps {

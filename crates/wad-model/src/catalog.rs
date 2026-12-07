@@ -87,6 +87,24 @@ pub const RETIRED_ADDONS: [(AppId, &str); 8] = [
     (AppId::Terminal, "git-lfs"),
 ];
 
+/// Apps in the catalog that WadOS can't install yet: a wadspace's image is
+/// built without them, so the Builder doesn't let one be added. (wad-gen's
+/// recipes say the same: a test of theirs checks.)
+pub const UNPACKAGED_APPS: [AppId; 6] =
+    [AppId::Tiled, AppId::Libresprite, AppId::Audacity, AppId::Lmms, AppId::Openshot, AppId::Obs];
+/// The command line's tools it can't, the same.
+pub const UNPACKAGED_TOOLS: [&str; 4] = ["firebase", "gcloud", "android", "hplip"];
+
+/// Can WadOS install `app`?
+pub fn packaged(app: AppId) -> bool {
+    !UNPACKAGED_APPS.contains(&app)
+}
+
+/// Can WadOS install the command line's tool `id`?
+pub fn tool_packaged(id: &str) -> bool {
+    !UNPACKAGED_TOOLS.contains(&id)
+}
+
 fn retired(app: AppId, id: &str) -> bool {
     RETIRED_ADDONS.iter().any(|&(a, i)| a == app && i == id)
 }
@@ -101,7 +119,7 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
         .map(|mut a| {
             match a.id {
                 AppId::Wadbrowser => {
-                    a.summary = "The browser in every wadspace, and every web app’s window".to_string();
+                    a.summary = "WadSpaces’ browser, and every web app’s window".to_string();
                     a.description = "WadSpaces’ browser, a fork of Cactus (GTK4, WebKitGTK 6): tabs, web apps in windows of their own, Focus without an address bar, ad and tracker blocking, and a plugin that blocks all social media. Right-click a page to make it an app, add a saved sign-in, or start a new profile.".to_string();
                     a.install = fedora("builtin", "Comes with the Fedora 44 base image");
                 }

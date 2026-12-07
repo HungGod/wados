@@ -26,18 +26,14 @@ pub enum AppTile {
     Web { id: String, name: Option<String>, url: Option<String> },
 }
 
-/// Its apps, as the spike's `appsOf`: the apps (not the terminal), the web apps, then the terminal.
+/// Its apps, then its web apps (not the terminal: every wadspace has it).
 pub fn apps_of(x: &Wadspace) -> Vec<AppTile> {
-    let mut out: Vec<AppTile> =
-        x.apps.iter().filter(|a| a.app != AppId::Terminal).map(|a| AppTile::App(a.app)).collect();
+    let mut out: Vec<AppTile> = x.chosen_apps().map(AppTile::App).collect();
     out.extend(x.exts.iter().filter(|e| e.app == AppId::Wadbrowser && e.url.is_some()).map(|e| AppTile::Web {
         id: e.id.clone(),
         name: e.name.clone(),
         url: e.url.clone(),
     }));
-    if x.has_app(AppId::Terminal) {
-        out.push(AppTile::App(AppId::Terminal));
-    }
     out
 }
 
