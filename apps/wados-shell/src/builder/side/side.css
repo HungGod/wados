@@ -30,6 +30,7 @@ button.side-app {
 button.side-app:hover { background: rgb(255 255 255 / 0.07); }
 button.side-app.in { background: color-mix(in srgb, var(--c-app) 13%, rgb(255 255 255 / 0.03)); }
 button.side-app .side-check { color: var(--c-app); }
+.side-app-soon { font-size: 11px; font-weight: 500; color: var(--faint); }
 button.side-app:disabled { opacity: 0.6; }
 button.side-app:disabled label { color: var(--fg); }
 .side-grip { color: var(--faint); }

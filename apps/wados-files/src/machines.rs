@@ -355,7 +355,7 @@ impl Files {
             .valign(gtk::Align::Center)
             .build();
         t.append(&kit::label(&x.name, &["space-name"]));
-        let apps: Vec<&str> = x.apps.iter().map(|a| wad_model::catalog::app_name(a.app)).collect();
+        let apps: Vec<&str> = x.chosen_apps().map(wad_model::catalog::app_name).collect();
         if !apps.is_empty() {
             t.append(&kit::label(&apps.join(", "), &["item-sub"]));
         }

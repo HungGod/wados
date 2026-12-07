@@ -11,7 +11,7 @@
 //! packages (phase 10): they're listed, off, saying so.
 
 use wad_model::browser::BlockGroup;
-use wad_model::catalog::{WEB_APPS, extensions, tools};
+use wad_model::catalog::{WEB_APPS, extensions, tool_packaged, tools};
 use wad_model::edit::{Library, Op, Payload};
 use wad_model::games::game_of;
 use wad_model::{AppId, DiscImage, Ext, NewVariant, Section, Wadspace};
@@ -393,15 +393,20 @@ pub fn groups(lib: &Library, x: &Wadspace) -> Vec<Group> {
         .collect();
     let tools = tools()
         .iter()
-        .map(|t| Item {
-            key: t.id.clone(),
-            name: t.name.clone(),
-            icon: ItemIcon::Glyph("square-terminal"),
-            lit: has(AppId::Terminal, &|y| y.id == t.id),
-            add: addon(format!("terminal:{}", t.id)),
-            drag: piece(format!("terminal:{}", t.id)),
-            off: None,
-            note: None,
+        .map(|t| {
+            let lit = has(AppId::Terminal, &|y| y.id == t.id);
+            let ok = tool_packaged(&t.id);
+            Item {
+                key: t.id.clone(),
+                name: t.name.clone(),
+                icon: ItemIcon::Glyph("square-terminal"),
+                add: if ok { addon(format!("terminal:{}", t.id)) } else { None },
+                drag: if ok { piece(format!("terminal:{}", t.id)) } else { None },
+                // One in it already can still be taken out.
+                off: (!ok && lit.is_none()).then(|| "Not available yet: WadOS can’t install it".to_string()),
+                note: (!ok).then(|| "not available yet".to_string()),
+                lit,
+            }
         })
         .collect();
     // Steam's games: what the wadspace's Steam account has (signed in to in
@@ -485,6 +490,10 @@ mod tests {
         for t in ["claude-code", "ori", "hplip", "rust"] {
             item(tools, t);
         }
+        // One WadOS can't install yet isn't offered; one in it already can be taken out.
+        let hp = item(tools, "hplip");
+        assert!(hp.off.is_some() && hp.add.is_none() && hp.drag.is_none());
+        assert!(toggle(x, item(tools, "firebase")).is_some_and(|o| matches!(o, Op::Remove { .. })));
         assert!(!tools.items.iter().any(|i| i.key == "go" || i.key == "git-lfs"));
         assert_eq!(
             item(group(&gs, GroupId::Extensions), "anthropic.claude-code").icon,

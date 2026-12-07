@@ -89,7 +89,7 @@ fn packages_are_what_ci_builds_in_its_waves() {
         .collect();
     assert_eq!(some, [("cpp", 0), ("rust", 1), ("rpm-krita", 0)]);
 
-    assert!(is_error(&["packages", "rust", "obsidian"]), "not packaged");
+    assert!(is_error(&["packages", "rust", "tiled"]), "not packaged");
     assert!(is_error(&["packages", "apt-krita"]), "v1's");
     assert!(is_usage(&["packages", "--wave"]));
     assert!(is_usage(&["packages", "--wave", "one"]));

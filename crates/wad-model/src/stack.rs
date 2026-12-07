@@ -8,7 +8,7 @@ use crate::folders::{Folder, folders_of};
 use crate::types::{AppId, BuildCommand, Wadspace};
 use crate::variants::{AppVariant, VariantKind};
 
-/// Its apps, the command line last.
+/// Its apps, the command line last (when it's listed: it has tools).
 pub fn stack_apps(x: &Wadspace) -> Vec<AppId> {
     let (term, rest): (Vec<_>, Vec<_>) = x.apps.iter().map(|a| a.app).partition(|a| *a == AppId::Terminal);
     rest.into_iter().chain(term).collect()

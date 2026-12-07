@@ -67,16 +67,14 @@ pub struct Startable {
     pub app: AppId,
 }
 
-/// What `x`'s actions can open: its apps, then its web apps, then its games.
+/// What `x`'s actions can open: its apps (those WadOS can install) and the
+/// command line, then its web apps, then its games.
 pub fn startables(x: &Wadspace) -> Vec<Startable> {
     let mut out: Vec<Startable> = x
-        .apps
-        .iter()
-        .map(|a| Startable {
-            key: format!("app:{}", a.app),
-            name: crate::catalog::app_name(a.app).to_string(),
-            app: a.app,
-        })
+        .chosen_apps()
+        .filter(|a| crate::catalog::packaged(*a))
+        .chain([AppId::Terminal])
+        .map(|app| Startable { key: format!("app:{app}"), name: crate::catalog::app_name(app).to_string(), app })
         .collect();
     for e in x.exts.iter().filter(|e| e.app == AppId::Wadbrowser && e.url.is_some()) {
         out.push(Startable { key: format!("web:{}", e.id), name: crate::catalog::ext_name(e), app: AppId::Wadbrowser });

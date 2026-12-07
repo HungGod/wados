@@ -551,8 +551,15 @@ impl Wadspace {
         self.deleted_at.is_some()
     }
 
+    /// Is `app` in it? The command line always is: it's part of every wadspace.
     pub fn has_app(&self, app: AppId) -> bool {
-        self.apps.iter().any(|a| a.app == app)
+        app == AppId::Terminal || self.apps.iter().any(|a| a.app == app)
+    }
+
+    /// The apps chosen for it: not the command line, which every wadspace has
+    /// (`apps` lists it only where it has tools, or once had it added).
+    pub fn chosen_apps(&self) -> impl Iterator<Item = AppId> + '_ {
+        self.apps.iter().map(|a| a.app).filter(|a| *a != AppId::Terminal)
     }
 
     pub fn ext(&self, app: AppId, id: &str) -> Option<&Ext> {

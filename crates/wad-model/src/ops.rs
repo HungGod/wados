@@ -80,9 +80,10 @@ pub fn ext_of(item: &str, from: Option<&Wadspace>) -> Option<Ext> {
     }
 }
 
-/// An app into `x` (and onto its desktop, but the terminal). False if it's there.
+/// An app into `x` (and onto its desktop, but the terminal, which only comes
+/// with its tools: every wadspace has it). False if it's listed already.
 pub fn add_app(x: &mut Wadspace, a: AppId) -> bool {
-    if x.has_app(a) {
+    if x.apps.iter().any(|y| y.app == a) {
         return false;
     }
     x.apps.push(AppIn::new(a));
@@ -233,7 +234,7 @@ pub fn merge_look(into: &mut Wadspace, from: &Wadspace) {
 /// A whole section of `from`, merged into `into`. Returns what changed (for the toast).
 pub fn merge_section(into: &mut Wadspace, from: &Wadspace, s: Section) -> String {
     match s {
-        Section::Apps => count(from.apps.iter().filter(|a| add_app(into, a.app)).count(), "app"),
+        Section::Apps => count(from.chosen_apps().filter(|a| add_app(into, *a)).count(), "app"),
         Section::Addons => count(from.exts.iter().filter(|e| add_ext(into, e)).count(), "add-on"),
         Section::Secrets => {
             let mut n = 0;
@@ -437,7 +438,7 @@ pub fn slot_label(slot: &str) -> String {
 pub fn remove_item(x: &mut Wadspace, s: Section, item: &str) -> bool {
     let done = match s {
         Section::Apps => {
-            let Some(a) = AppId::parse(item).filter(|a| x.has_app(*a)) else { return false };
+            let Some(a) = AppId::parse(item).filter(|a| x.chosen_apps().any(|y| y == *a)) else { return false };
             x.apps.retain(|y| y.app != a);
             let gone: Vec<Ext> = x.exts.iter().filter(|e| e.app == a).cloned().collect();
             x.exts.retain(|e| e.app != a);
@@ -608,7 +609,7 @@ mod tests {
         merge_section(&mut cosmic, &iq, Section::Apps);
         add_item(&mut vanua, Section::Apps, "krita", &keys(), None);
         // Apps match v5's result (v5 then removes VS Code from Vanua; v6 takes its add-ons with it).
-        assert_eq!(apps(&cosmic), ["obsidian", "wadbrowser", "vscode", "terminal", "libresprite", "tiled"]);
+        assert_eq!(apps(&cosmic), ["obsidian", "wadbrowser", "vscode", "libresprite", "tiled"]);
         remove_item(&mut cosmic, Section::Addons, "vscode:ms-vscode.cpptools");
         assert!(exts(&cosmic).is_empty());
         remove_item(&mut vanua, Section::Apps, "vscode");
@@ -690,11 +691,32 @@ mod tests {
     }
 
     #[test]
+    fn the_command_line_is_in_every_wadspace() {
+        let mut x = blank("n", "New", "surface", 0, 9);
+        assert!(x.has_app(AppId::Terminal) && x.apps.is_empty());
+        assert!(!add_item(&mut x, Section::Apps, "terminal", &keys(), None).ok);
+        // A tool goes straight in, its app listed with it (older machines check it is), but not as one chosen.
+        assert_eq!(add_item(&mut x, Section::Addons, "terminal:rust", &keys(), None).said, "Adds Rust");
+        assert_eq!(apps(&x), ["terminal"]);
+        assert_eq!(x.chosen_apps().count(), 0);
+        assert_eq!(crate::check::wadspace(&x), Ok(()));
+        // It can't be taken out, so its tools stay.
+        assert!(!remove_item(&mut x, Section::Apps, "terminal"));
+        assert_eq!(exts(&x), ["terminal:rust"]);
+        // A start action can open it, but not an app WadOS can't install.
+        let mut y = blank("m", "New", "surface", 0, 9);
+        add_app(&mut y, AppId::Obsidian);
+        add_app(&mut y, AppId::Tiled);
+        let can: Vec<String> = crate::start::startables(&y).into_iter().map(|s| s.key).collect();
+        assert_eq!(can, ["app:obsidian", "app:terminal"]);
+    }
+
+    #[test]
     fn a_section_on_empty_space_is_a_wadspace_with_only_that() {
         let (iq, _, _) = board();
         let mut x = blank("n", "New", "surface", 0, 9);
         from_section(&mut x, &iq, Section::Apps);
-        assert_eq!(apps(&x), ["wadbrowser", "vscode", "terminal", "libresprite", "tiled"]);
+        assert_eq!(apps(&x), ["wadbrowser", "vscode", "libresprite", "tiled"]);
         assert!(x.exts.is_empty());
         assert_eq!(x.name, "IntelligenceQuest · Apps");
         let mut y = blank("m", "New", "surface", 0, 9);

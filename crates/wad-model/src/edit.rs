@@ -600,6 +600,9 @@ impl Tx<'_> {
     }
 
     fn remove(&mut self, id: &str, s: Section, item: &str) -> Result<bool, EditError> {
+        if s == Section::Apps && item == AppId::Terminal.as_str() {
+            return Err(refused(format!("{} is part of every wadspace", app_name(AppId::Terminal))));
+        }
         let done = remove_item(self.ws(id)?, s, item);
         if done {
             self.touched(id);

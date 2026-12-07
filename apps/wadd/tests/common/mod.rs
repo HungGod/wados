@@ -129,7 +129,8 @@ impl Rig {
             .unwrap()
             .created
             .unwrap();
-        for a in apps {
+        // (The command line is in every wadspace.)
+        for a in apps.iter().filter(|a| **a != AppId::Terminal) {
             self.docs.apply(Op::AddApp { ws: id.clone(), app: *a }).unwrap();
         }
         for item in addons {

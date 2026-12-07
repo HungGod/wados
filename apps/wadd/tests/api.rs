@@ -54,8 +54,6 @@ async fn up() -> Up {
 async fn create(w: &Wadd, name: &str, addons: &[&str]) -> String {
     let op = serde_json::from_value(serde_json::json!({"op": "space.create", "name": name})).unwrap();
     let id = w.op(op).await.unwrap().created.unwrap();
-    let op = serde_json::from_value(serde_json::json!({"op": "apps.add", "ws": id, "app": "terminal"})).unwrap();
-    w.op(op).await.unwrap();
     for a in addons {
         let op =
             serde_json::from_value(serde_json::json!({"op": "builder.add", "ws": id, "section": "addons", "item": a}))

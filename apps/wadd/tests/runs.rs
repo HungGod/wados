@@ -29,7 +29,7 @@ async fn opening_writes_its_unit_and_extras_serves_its_socket_and_waits_for_its_
     let rig = rig();
     rig.builds.refresh_base().await;
     rig.fake.state.lock().unwrap().desktop_after = 3;
-    let id = rig.wadspace("Plain", &[AppId::Terminal], &[]);
+    let id = rig.wadspace("Plain", &[AppId::Wadbrowser], &[]);
     let (_, mut rx) = rig.bus.subscribe();
     let st = rig.runs.open(&id, SessionDisplay::Window).unwrap();
     assert_eq!((st.state.phase, st.display), (Phase::Starting, Some(SessionDisplay::Window)));
@@ -55,7 +55,7 @@ async fn opening_writes_its_unit_and_extras_serves_its_socket_and_waits_for_its_
     assert!(reload < start);
     let extra = rig.state_dir().join("extra").join(&id);
     assert_eq!(read(&extra.join("display")), "screen\n");
-    assert!(read(&extra.join("layout.json")).contains("\"app\": \"terminal\""));
+    assert!(read(&extra.join("layout.json")).contains("\"app\": \"wadbrowser\""));
     // A socket of its own, served as io.wadspaces.<id>, in its folder.
     let listens = rig.hands.listens.lock().unwrap().clone();
     assert_eq!(listens.len(), 1);

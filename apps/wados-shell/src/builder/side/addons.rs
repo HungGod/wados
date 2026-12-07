@@ -80,7 +80,6 @@ pub struct Panel {
     no_discs: gtk::Label,
     cmds: Commands,
     browser: BrowserPart,
-    none: gtk::Label,
     /// The wadspace shown, and whether it can be changed here.
     now: RefCell<Option<Wadspace>>,
     /// The blocker group in the popup ("": a new one).
@@ -154,10 +153,6 @@ impl Panel {
                 root.append(&card);
                 parts.push((g, Part { head, card, pills }));
             }
-            let none = note(
-                "No add-ons for its apps. Add VS Code, WadBrowser, the command line, Steam or Dolphin in Apps for theirs.",
-            );
-            root.append(&none);
             Panel {
                 builder: Rc::downgrade(b),
                 me: me.clone(),
@@ -168,7 +163,6 @@ impl Panel {
                 no_discs,
                 cmds,
                 browser,
-                none,
                 now: RefCell::default(),
                 open_group: RefCell::default(),
                 editable: Cell::new(false),
@@ -244,7 +238,6 @@ impl Panel {
             }
         }
         *self.items.borrow_mut() = items;
-        self.none.set_visible(groups.is_empty());
         self.site_add.set_visible(editable);
 
         // Its commands.

@@ -1149,11 +1149,9 @@ impl Files {
         let about =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).valign(gtk::Align::Center).build();
         about.append(&kit::label(&x.name, &["ws-h2"]));
+        let n = x.chosen_apps().count();
         let facts = gtk::Box::builder().spacing(14).build();
-        facts.append(&kit::label(
-            &format!("{} app{}", x.apps.len(), if x.apps.len() == 1 { "" } else { "s" }),
-            &["ws-fact"],
-        ));
+        facts.append(&kit::label(&format!("{n} app{}", if n == 1 { "" } else { "s" }), &["ws-fact"]));
         if running {
             facts.append(&kit::label("Running", &["ws-fact", "on"]));
         }
@@ -1176,7 +1174,7 @@ impl Files {
         about.append(&open);
         head.append(&about);
         self.body.append(&head);
-        if !x.apps.is_empty() {
+        if n > 0 {
             self.body.append(&section("IN IT"));
             let apps = gtk::FlowBox::builder()
                 .selection_mode(gtk::SelectionMode::None)
@@ -1185,10 +1183,10 @@ impl Files {
                 .max_children_per_line(8)
                 .margin_start(12)
                 .build();
-            for a in &x.apps {
+            for a in x.chosen_apps() {
                 let c = gtk::Box::builder().spacing(8).css_classes(["ws-app"]).build();
-                c.append(&wad_gtk::app_icon::app(a.app, 22));
-                c.append(&gtk::Label::new(Some(catalog::app_name(a.app))));
+                c.append(&wad_gtk::app_icon::app(a, 22));
+                c.append(&gtk::Label::new(Some(catalog::app_name(a))));
                 apps.append(&c);
             }
             self.body.append(&apps);

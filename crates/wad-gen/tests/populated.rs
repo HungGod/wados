@@ -72,8 +72,8 @@ fn what_each_wadspace_is_made_of() {
     assert_eq!(un("intelligencequest"), ["app:libresprite", "app:tiled"]);
     assert_eq!(pk("vanua-academy"), ["claude-code", "vscode", "ext-anthropic.claude-code"]);
     assert_eq!(un("vanua-academy"), ["terminal:firebase"]);
-    assert!(pk("cosmic-bodybuilding").is_empty());
-    assert_eq!(un("cosmic-bodybuilding"), ["app:obsidian"]);
+    assert_eq!(pk("cosmic-bodybuilding"), ["obsidian"]);
+    assert!(un("cosmic-bodybuilding").is_empty());
     assert!(un("couch-co-op").is_empty(), "its games aren't packages");
     assert!(un("retro").is_empty());
 
@@ -83,7 +83,9 @@ fn what_each_wadspace_is_made_of() {
     assert_eq!(set.state(None, true), Built::Never);
     assert_eq!(set.state(Some(&set.layer()), true), Built::Built);
     // A wadspace with nothing to add runs the base.
-    let travel = Set::of(ws(&lib, "travel"), "sha256:base");
+    let mut travel = ws(&lib, "travel").clone();
+    travel.apps.retain(|a| a.app != wad_model::AppId::Obsidian);
+    let travel = Set::of(&travel, "sha256:base");
     assert_eq!(travel.image(BASE_IMAGE), BASE_IMAGE);
     // The same apps and add-ons, the same set (VanuaAcademy and its client demo).
     assert_eq!(Set::of(ws(&lib, "vanua-academy"), "b").key, Set::of(ws(&lib, "vanua-academy-client-demo"), "b").key);
@@ -554,7 +556,8 @@ fn its_extra_folder() {
     w.look.layout.icons.clear();
     w.apps.push(wad_model::AppIn::new(wad_model::AppId::Krita));
     let l: serde_json::Value = serde_json::from_str(&extras::layout_json(&w)).expect("json");
-    assert_eq!(l["icons"][0]["desktop"], "org.kde.krita.desktop");
+    let icons: Vec<&str> = l["icons"].as_array().into_iter().flatten().filter_map(|i| i["desktop"].as_str()).collect();
+    assert!(icons.contains(&"org.kde.krita.desktop"), "{icons:?}");
 
     let webapps: serde_json::Value = serde_json::from_str(&extras::webapps_json(ws(&lib, "travel"))).expect("json");
     assert_eq!(webapps, serde_json::json!([{"id": "gmail", "name": "Gmail", "url": "https://mail.google.com"}]));

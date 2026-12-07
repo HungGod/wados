@@ -7,6 +7,14 @@
 
 log() { echo "[desktop-init] $*"; }
 
+# What the image put in a new home is its build's (root's, or abc's first
+# uid, 911): abc's now, or apps can't write there (an older base's ~/.cache
+# kept WadBrowser from starting). Only those: what's abc's isn't walked.
+find /config -mindepth 1 -maxdepth 1 -name '.*' \( -type d -o -type f \) \( -uid 0 -o -uid 911 \) -print0 \
+    | while IFS= read -r -d '' p; do
+        [[ "$(stat -c %u "${p}")" == "$(id -u abc)" ]] || mountpoint -q "${p}" || lsiown -R abc:abc "${p}"
+    done
+
 # labwc and its clients need a runtime dir of their own. The display socket
 # (/run/wadspaces-display) is reached by absolute path, so this never touches it.
 XDG="/config/.XDG"

@@ -1,6 +1,7 @@
 //! The sidebar's Apps tab (the spike's `SideApps.svelte`): every app, by
 //! kind (Internet, Development, Office, Graphics, Multimedia, Games), ✓ on
-//! the ones in it. A click adds one (`apps.add`) or takes it out (its chip,
+//! the ones in it. Not the command line, which every wadspace has. One WadOS
+//! can't install yet says so, and can only be taken out. A click adds one (`apps.add`) or takes it out (its chip,
 //! `space.remove`: Undo's in the toast). Drag one onto a stack or a
 //! wadspace to add it there, or onto open desktop for a wadspace of just it.
 
@@ -8,7 +9,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
-use wad_model::catalog::{app, app_name, apps};
+use wad_model::catalog::{app, app_name, apps, packaged};
 use wad_model::edit::{Op, Payload};
 use wad_model::{AppId, Section, Wadspace};
 
@@ -20,7 +21,7 @@ use crate::dnd::{self, Held};
 /// The kinds, in the spike's order (any other after).
 pub const ORDER: [&str; 6] = ["Internet", "Development", "Office", "Graphics", "Multimedia", "Games"];
 
-/// Every app by kind, in order.
+/// Every app to choose by kind, in order (the command line is in every wadspace).
 pub fn kinds() -> Vec<(String, Vec<AppId>)> {
     let mut names: Vec<String> = ORDER.iter().map(|s| s.to_string()).collect();
     for a in apps() {
@@ -31,7 +32,8 @@ pub fn kinds() -> Vec<(String, Vec<AppId>)> {
     names
         .into_iter()
         .map(|k| {
-            let ids = apps().iter().filter(|a| a.category == k).map(|a| a.id).collect::<Vec<_>>();
+            let ids =
+                apps().iter().filter(|a| a.category == k && a.id != AppId::Terminal).map(|a| a.id).collect::<Vec<_>>();
             (k, ids)
         })
         .filter(|(_, ids)| !ids.is_empty())
@@ -105,8 +107,11 @@ impl Panel {
                 row.button.remove_css_class("in");
             }
             row.check.set_visible(has);
-            row.button.set_sensitive(editable);
-            let tip = if has {
+            row.button.set_sensitive(editable && (has || packaged(*a)));
+            let tip = if !packaged(*a) {
+                let out = if has { " (click to take it out)" } else { "" };
+                format!("WadOS can’t install {} yet{out}", app_name(*a))
+            } else if has {
                 format!("{}: in it (click to take it out)", app_name(*a))
             } else {
                 app(*a).map(|c| c.summary.clone()).unwrap_or_default()
@@ -137,6 +142,9 @@ fn app_row(me: &Weak<Panel>, a: AppId) -> AppRow {
             .css_classes(["side-app-name"])
             .build(),
     );
+    if !packaged(a) {
+        h.append(&gtk::Label::builder().label("Not available yet").css_classes(["side-app-soon"]).build());
+    }
     let check = wad_gtk::Icon::new("check", 15);
     check.add_css_class("side-check");
     check.set_visible(false);
@@ -152,7 +160,7 @@ fn app_row(me: &Weak<Panel>, a: AppId) -> AppRow {
         }
     });
     let look = button.downgrade();
-    dnd::source(&button, move |_, _| Some((piece(a), look.upgrade()?.upcast())));
+    dnd::source(&button, move |_, _| Some((packaged(a).then(|| piece(a))?, look.upgrade()?.upcast())));
     AppRow { button, check }
 }
 
@@ -175,9 +183,9 @@ mod tests {
         let names: Vec<&str> = ks.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(names, ["Internet", "Development", "Office", "Graphics", "Multimedia", "Games"]);
         let all: usize = ks.iter().map(|(_, ids)| ids.len()).sum();
-        assert_eq!(all, AppId::ALL.len());
+        assert_eq!(all, AppId::ALL.len() - 1);
         assert_eq!(ks[0].1, [AppId::Wadbrowser]);
-        assert!(ks[1].1.contains(&AppId::Terminal));
+        assert!(!ks.iter().any(|(_, ids)| ids.contains(&AppId::Terminal)), "every wadspace has it");
     }
 
     #[test]

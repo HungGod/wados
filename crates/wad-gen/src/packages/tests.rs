@@ -10,7 +10,8 @@ fn package_ids() {
     assert_eq!(of_app(AppId::Krita).as_deref(), Some("rpm-krita"));
     assert_eq!(of_app(AppId::Wadbrowser), None, "the base has it");
     assert_eq!(of_app(AppId::Terminal), None, "the base has it");
-    assert_eq!(of_app(AppId::Obsidian), None, "not packaged yet");
+    assert_eq!(of_app(AppId::Obsidian).as_deref(), Some("obsidian"));
+    assert_eq!(of_app(AppId::Tiled), None, "not packaged yet");
     assert_eq!(of_tool("rust").as_deref(), Some("rust"));
     assert_eq!(of_tool("go"), None, "retired from the catalog");
     assert_eq!(of_tool("firebase"), None, "not packaged yet");
@@ -185,6 +186,7 @@ fn ci_builds_the_catalog_in_waves() {
             "dolphin",
             "steam",
             "vscode",
+            "obsidian",
             "rpm-krita",
             "ext-anthropic.claude-code",
             "ext-dbaeumer.vscode-eslint",

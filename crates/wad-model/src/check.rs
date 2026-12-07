@@ -186,7 +186,8 @@ pub fn wadspace(x: &Wadspace) -> Result<(), CheckError> {
     unique("add-ons", keys.iter().map(String::as_str))?;
     for e in &x.exts {
         id("add-on", &e.id)?;
-        if !x.has_app(e.app) {
+        // Listed, the command line too: older machines check a tool's app is.
+        if !apps.contains(&e.app.as_str()) {
             return Err(bad(format!("{} is an add-on of {}, and it isn’t in it", e.id, e.app)));
         }
         if let Some(n) = &e.name {

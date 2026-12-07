@@ -629,6 +629,10 @@ def assemble():
         except (OSError, ValueError):
             log(f"WARN: {pkg}'s meta.json can't be read")
     run_triggers(triggers)
+    # The launchers the base and its packages have, before the wadspace's own
+    # commands add theirs: wadspaces-layout hides the ones not chosen.
+    apps = sorted(n for n in os.listdir("/usr/share/applications") if n.endswith(".desktop"))
+    write_live("/usr/share/wadspaces/stock-apps.list", "".join(f"{n}\n" for n in apps))
     log(f"assembled {len(pkgs)} packages ({imported} rpms imported): {', '.join(pkgs)}")
 
 
