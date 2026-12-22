@@ -19,6 +19,7 @@
 //! | `POST /v1/peers/{id}/wadspaces/{ws}/copy` | a CopyWadspace job (`space.import`) → [`JobInfo`] | tailnet & peers |
 //! | `GET /v1/github` | the account, or null ([`GithubAccount`]) | accounts |
 //! | `POST /v1/github/signin` | signs in ([`SignInRequest`], optional): a Github job → [`JobInfo`] | accounts |
+//! | `POST /v1/github/signin/finish` | where GitHub's page returned to ([`SignInReturn`]) → null | accounts |
 //! | `DELETE /v1/github` | signs out (and unlinks the WadSpaces account) → null | accounts |
 //! | `GET /v1/github/repos` | its repositories ([`Repo`]) | accounts |
 //! | `GET /v1/keys/web` | the web keys and their folders, for the machine's browser ([`WebKey`]) | accounts |
@@ -35,7 +36,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use wad_model::Wadspace;
 use wad_proto::signin::WebKey;
-use wad_proto::{ApiError, GithubAccount, JobInfo, PeerInfo, Repo, SignInRequest, Tailnet};
+use wad_proto::{ApiError, GithubAccount, JobInfo, PeerInfo, Repo, SignInRequest, SignInReturn, Tailnet};
 
 use crate::api::{AppState, Failure};
 
@@ -62,8 +63,10 @@ pub trait Net: Send + Sync + 'static {
 #[async_trait]
 pub trait Accounts: Send + Sync + 'static {
     async fn github(&self) -> Result<Option<GithubAccount>, ApiError>;
-    /// A Github job: the device flow, in the browser, its token kept as the podman secret `github_token`.
+    /// A Github job: GitHub's page in the browser, its token kept as the podman secret `github_token`.
     async fn github_signin(&self, req: SignInRequest) -> Result<JobInfo, ApiError>;
+    /// The sign-in window came back from GitHub's page, to `url`.
+    async fn github_signin_finish(&self, url: String) -> Result<(), ApiError>;
     async fn github_signout(&self) -> Result<(), ApiError>;
     async fn github_repos(&self) -> Result<Vec<Repo>, ApiError>;
 }
@@ -117,6 +120,9 @@ impl Accounts for NotYet {
     async fn github_signin(&self, _: SignInRequest) -> Result<JobInfo, ApiError> {
         not_yet("Signing in to WadSpaces")
     }
+    async fn github_signin_finish(&self, _: String) -> Result<(), ApiError> {
+        not_yet("Signing in to WadSpaces")
+    }
     async fn github_signout(&self) -> Result<(), ApiError> {
         not_yet("Signing out of GitHub")
     }
@@ -141,6 +147,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         // ------------------------------------------------ the accounts agent's
         .route("/v1/github", get(github).delete(github_signout))
         .route("/v1/github/signin", post(github_signin))
+        .route("/v1/github/signin/finish", post(github_signin_finish))
         .route("/v1/github/repos", get(github_repos))
         .route("/v1/keys/web", get(web_keys))
 }
@@ -194,6 +201,13 @@ async fn github(State(app): State<Arc<AppState>>) -> Answer<Option<GithubAccount
 async fn github_signin(State(app): State<Arc<AppState>>, body: Option<Json<SignInRequest>>) -> Answer<JobInfo> {
     let req = body.map(|Json(b)| b).unwrap_or_default();
     Ok(Json(app.accounts.github_signin(req).await?))
+}
+
+async fn github_signin_finish(
+    State(app): State<Arc<AppState>>,
+    Json(SignInReturn { url }): Json<SignInReturn>,
+) -> Answer<()> {
+    Ok(Json(app.accounts.github_signin_finish(url).await?))
 }
 
 /// Signing out is of WadSpaces: GitHub's sign-in goes, and the machine leaves

@@ -25,7 +25,13 @@
 //! part of the saved session. Where it is (its address and code) is kept in
 //! `<data dir>/signins/<provider>.json` until `--done`, for `--show`.
 //!
-//! - **GitHub** (the OAuth device flow): wadd asks GitHub for a device code
+//! - **GitHub**: `--url` is GitHub's own Authorize page, with no `--code`.
+//!   When it's done GitHub sends the window to the page's `redirect_uri`
+//!   (the WadSpaces account's handler); the window doesn't load it but gives
+//!   the address to wadd ([`returns_to`]), which finishes the sign-in and
+//!   runs `--done`.
+//! - **GitHub with a code** (the OAuth device flow, where there's no
+//!   WadSpaces account to sign in through): wadd asks GitHub for a device code
 //!   (`POST /login/device/code`), opens `--url <verification_uri>` (GitHub's
 //!   `https://github.com/login/device`) with `--code <user_code>`, polls for
 //!   the token, and runs `--done` when it has it (or gives up). A user script
@@ -127,6 +133,19 @@ impl Saved {
     }
 }
 
+/// Whether `uri` is the sign-in page `start` returning: the address its
+/// `redirect_uri` names, with GitHub's answer as its query.
+pub fn returns_to(start: &str, uri: &str) -> bool {
+    let (Ok(start), Ok(mut uri)) = (url::Url::parse(start), url::Url::parse(uri)) else { return false };
+    let Some(back) = start.query_pairs().find(|(k, _)| k == "redirect_uri").map(|(_, v)| v.into_owned()) else {
+        return false;
+    };
+    let answered = uri.query_pairs().any(|(k, _)| k == "code" || k == "error");
+    uri.set_query(None);
+    uri.set_fragment(None);
+    answered && url::Url::parse(&back).is_ok_and(|b| b == uri)
+}
+
 /// The user script that types GitHub's device code into its device page
 /// (`<host>/login/device`), as one field (`user-code`) or one field per
 /// character (`user-code-0`, `user-code-1`, …), with `input` and `change`
@@ -197,6 +216,19 @@ mod tests {
         assert_eq!(Provider::parse("GitHub"), None);
         assert_eq!(Provider::Github.title(), "Sign in to WadSpaces");
         assert_eq!(Provider::Tailscale.title(), "Sign in to Tailscale");
+    }
+
+    #[test]
+    fn githubs_page_returning_is_known_by_its_redirect() {
+        let start = "https://github.com/login/oauth/authorize?client_id=x&redirect_uri=https://a.firebaseapp.com/__/auth/handler&state=s";
+        assert!(returns_to(start, "https://a.firebaseapp.com/__/auth/handler?code=1&state=s"));
+        assert!(returns_to(start, "https://a.firebaseapp.com/__/auth/handler?error=access_denied&state=s"));
+        assert!(!returns_to(start, "https://a.firebaseapp.com/__/auth/handler"));
+        assert!(!returns_to(start, "https://a.firebaseapp.com/__/auth/handler/x?code=1"));
+        assert!(!returns_to(start, "https://a.firebaseapp.com.evil.com/__/auth/handler?code=1"));
+        assert!(!returns_to(start, "http://a.firebaseapp.com/__/auth/handler?code=1"));
+        assert!(!returns_to(start, "https://github.com/login?code=1"));
+        assert!(!returns_to("https://github.com/login/device", "https://github.com/login/device?code=1"));
     }
 
     #[test]

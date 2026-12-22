@@ -5,18 +5,26 @@
 //!   wadspaces (git's credential helper reads it there) and packages sign in
 //!   to ghcr.io with it; it never leaves wadd and podman otherwise, and is
 //!   never in a log, a job or an event.
-//! - **Signing in** (`POST /v1/github/signin`) is a Github job, the OAuth
-//!   device flow (wad_github::device) in three stages:
-//!   1. "Opening GitHub's sign-in in the browser": GitHub gives a device
-//!      code for the app's scopes (and the asked ones, and the ones the
-//!      token has already), and the job's params get its `url` and `code`;
+//! - **Signing in** (`POST /v1/github/signin`) is a Github job in three
+//!   stages:
+//!   1. "Opening GitHub's sign-in in the browser": the WadSpaces account
+//!      (Firebase, which has the app's client secret) gives GitHub's
+//!      Authorize page for the app's scopes (and the asked ones, and the
+//!      ones the token has already), and the job's params get its `url`;
 //!   2. "Signing in to WadSpaces in the browser" (held): `signIn` with the
-//!      device page and the code (the shell opens it in WadBrowser) while
-//!      wadd polls for the token; `signInDone` when that's over, however
-//!      it ends (cancelling the job stops the polling and closes it);
+//!      page (the shell opens it in WadBrowser). When GitHub sends the
+//!      person back, the window stops there and gives wadd the address
+//!      (`POST /v1/github/signin/finish`), which the account trades for the
+//!      token; `signInDone` when that's over, however it ends (cancelling
+//!      the job closes it);
 //!   3. "Saving the sign-in": the token replaces the secret, GitHub says
 //!      whose it is (`GET /user` and its `X-OAuth-Scopes`), and the
 //!      `github` event tells everyone.
+//!
+//!   A WadOS with no account (no firebase.toml), or whose account doesn't
+//!   answer, signs in by the OAuth device flow instead (wad_github::device):
+//!   `signIn` has a `code` to type on GitHub's page while wadd polls for
+//!   the token.
 //!
 //!   One at a time: the same ask while one runs is that job (its window
 //!   asked for again); another ask replaces it.
@@ -43,11 +51,14 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use wad_github::{AppConfig, Clock, DeviceCode, Github, RealClock, Token};
+use wad_firebase::{AuthPage, Identity};
+use wad_github::{AppConfig, Clock, Github, RealClock, Token};
 use wad_model::{JobKind, PartState};
 use wad_proto::{ApiError, ErrorCode, Event, GithubAccount, JobInfo, Repo, SignInProvider, SignInRequest};
 
+use crate::account::FirebaseApp;
 use crate::api_phase6::Accounts;
 use crate::backend::Backend;
 use crate::events::Bus;
@@ -61,6 +72,9 @@ pub const WHO_FOR: Duration = Duration::from_secs(300);
 /// Each call to GitHub, at most.
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 const WHO_FILE: &str = "github.json";
+/// How long GitHub's page is waited on.
+const PAGE_FOR: Duration = Duration::from_secs(15 * 60);
+pub(crate) const NO_SIGN_IN: &str = "No sign-in to WadSpaces is waiting for this";
 const SIGNED_OUT: &str = "Sign in to WadSpaces first";
 
 /// The job's stages: (id, label).
@@ -75,12 +89,23 @@ pub struct Settings {
     pub web: String,
     pub api: String,
     pub state_dir: PathBuf,
+    /// The WadSpaces account's Firebase app (none: the device flow).
+    pub account: Option<FirebaseApp>,
+    /// Firebase Auth's API (empty: Google's).
+    pub identity: String,
 }
 
 impl Settings {
     pub fn new(config: &wad_config::Config) -> Self {
         let g = &config.github;
-        Self { app: g.app.clone(), web: g.web.clone(), api: g.api.clone(), state_dir: config.daemon.state_dir.clone() }
+        Self {
+            app: g.app.clone(),
+            web: g.web.clone(),
+            api: g.api.clone(),
+            state_dir: config.daemon.state_dir.clone(),
+            account: FirebaseApp::read(&config.account.firebase),
+            identity: config.account.identity.clone(),
+        }
     }
 }
 
@@ -105,8 +130,10 @@ struct Who {
 struct SigningIn {
     job: String,
     scopes: Vec<String>,
-    /// Its window (url, code), once GitHub has given the code.
-    window: Option<(String, String)>,
+    /// Its window (url, and the device flow's code), once there's a page.
+    window: Option<(String, Option<String>)>,
+    /// Where GitHub's page returned to, for the job.
+    returned: mpsc::Sender<String>,
     task: Option<JoinHandle<()>>,
 }
 
@@ -114,8 +141,32 @@ struct SigningIn {
 #[derive(Clone)]
 pub struct GithubService(Arc<Inner>);
 
+/// The sign-in through the WadSpaces account: its app and Firebase Auth.
+struct Page {
+    identity: Identity,
+    app: FirebaseApp,
+}
+
+impl Page {
+    /// Where GitHub sends people back to: the account's own handler, the
+    /// address WadOS's GitHub app allows. The sign-in window never loads it.
+    fn handler(&self) -> String {
+        let host = match self.app.auth_domain.as_str() {
+            "" => format!("{}.firebaseapp.com", self.app.project_id),
+            d => d.to_string(),
+        };
+        format!("https://{host}/__/auth/handler")
+    }
+
+    /// `url` is GitHub's page returning (and not some other page's address).
+    fn is_return(&self, url: &str) -> bool {
+        url.strip_prefix(&self.handler()).is_some_and(|rest| rest.starts_with('?'))
+    }
+}
+
 struct Inner {
     gh: Github,
+    page: Option<Page>,
     settings: Settings,
     backend: Arc<dyn Backend>,
     jobs: Arc<Jobs>,
@@ -147,9 +198,17 @@ impl GithubService {
             .connect_timeout(Duration::from_secs(10))
             .build()
             .unwrap_or_default();
-        let gh = Github::with_bases(http, &settings.web, &settings.api);
+        let gh = Github::with_bases(http.clone(), &settings.web, &settings.api);
+        let page = settings.account.clone().map(|app| Page {
+            identity: match settings.identity.as_str() {
+                "" => Identity::new(http.clone()),
+                base => Identity::with_base(http.clone(), base),
+            },
+            app,
+        });
         let me = Arc::new(Inner {
             gh,
+            page,
             settings,
             backend,
             jobs,
@@ -279,10 +338,60 @@ impl Inner {
         self.jobs.update(job, true, |j| j.stages.iter_mut().filter(|s| s.id == stage).for_each(|s| s.held = held));
     }
 
-    /// The sign-in's work (its job's): the device code, the token, the secret.
-    async fn sign_in(&self, job: &str, app: &AppConfig, scopes: &[String]) -> Result<(), String> {
+    /// GitHub's page in the browser until it returns: the token.
+    async fn by_page(
+        &self,
+        job: &str,
+        page: &Page,
+        at: &AuthPage,
+        returned: &mut mpsc::Receiver<String>,
+    ) -> Result<Token, String> {
         let jobs = &self.jobs;
-        jobs.stage(job, "open", PartState::Working, None);
+        self.opened(job, &at.uri, None);
+        jobs.stage(job, "open", PartState::Done, None);
+        jobs.stage(job, "signin", PartState::Working, None);
+        self.hold(job, "signin", true);
+        let url = {
+            let _window = self.bus.sign_in(SignInProvider::Github, &at.uri, None);
+            tokio::time::timeout(PAGE_FOR, returned.recv()).await
+        };
+        self.hold(job, "signin", false);
+        let url = url.ok().flatten().ok_or("The sign-in wasn't finished on GitHub: sign in again")?;
+        let query = |k: &str| {
+            let (_, q) = url.split_once('?')?;
+            url::form_urlencoded::parse(q.as_bytes()).find(|(n, _)| n == k).map(|(_, v)| v.into_owned())
+        };
+        match query("error").as_deref() {
+            None => {}
+            Some("access_denied") => return Err(wad_github::Error::Denied.to_string()),
+            Some(e) => {
+                let description = query("error_description").unwrap_or_default();
+                return Err(wad_github::Error::OAuth { error: e.into(), description }.to_string());
+            }
+        }
+        let got = page.identity.finish_page(&page.app.api_key, &url, &at.session).await.map_err(|e| match e {
+            wad_firebase::Error::Auth { message, .. } if message.contains("ADMIN_ONLY_OPERATION") => {
+                "The WadSpaces account doesn't take new people: sign in to the app first with this GitHub account"
+                    .to_string()
+            }
+            e => format!("The WadSpaces account didn't finish the sign-in: {e}"),
+        })?;
+        if let Some(s) = got.expires_in {
+            let says = format!(
+                "GitHub ends this sign-in in {} hours: its app has expiring tokens on (Settings ▸ Developer \
+                 settings ▸ OAuth Apps ▸ Optional features, on GitHub)",
+                s.div_ceil(3600)
+            );
+            tracing::warn!("{says}");
+            jobs.line(job, &says);
+        }
+        jobs.stage(job, "signin", PartState::Done, None);
+        Ok(Token::new(got.access_token))
+    }
+
+    /// The device flow, where there's no account to sign in through.
+    async fn by_code(&self, job: &str, app: &AppConfig, scopes: &[String]) -> Result<wad_github::Granted, String> {
+        let jobs = &self.jobs;
         jobs.line(job, &format!("Asking GitHub for a code that may do: {}", scopes.join(", ")));
         let code = self.gh.device_code(&app.client_id, scopes).await.map_err(|e| e.to_string())?;
         jobs.line(
@@ -294,7 +403,7 @@ impl Inner {
                 code.expires_in / 60
             ),
         );
-        self.opened(job, &code);
+        self.opened(job, &code.verification_uri, Some(&code.user_code));
         jobs.stage(job, "open", PartState::Done, None);
 
         jobs.stage(job, "signin", PartState::Working, None);
@@ -306,10 +415,40 @@ impl Inner {
         self.hold(job, "signin", false);
         let granted = granted.map_err(|e| e.to_string())?;
         jobs.stage(job, "signin", PartState::Done, None);
+        Ok(granted)
+    }
+
+    /// The sign-in's work (its job's): GitHub's page, the token, the secret.
+    async fn sign_in(
+        &self,
+        job: &str,
+        app: &AppConfig,
+        scopes: &[String],
+        mut returned: mpsc::Receiver<String>,
+    ) -> Result<(), String> {
+        let jobs = &self.jobs;
+        jobs.stage(job, "open", PartState::Working, None);
+        let page = match &self.page {
+            Some(p) => match p.identity.auth_page(&p.app.api_key, "github.com", &p.handler(), scopes).await {
+                Ok(at) => Some((p, at)),
+                Err(e) => {
+                    tracing::warn!("the account gave no sign-in page ({e}): signing in with a code");
+                    None
+                }
+            },
+            None => None,
+        };
+        let (token, scopes) = match page {
+            Some((p, at)) => (self.by_page(job, p, &at, &mut returned).await?, vec![]),
+            None => {
+                let g = self.by_code(job, app, scopes).await?;
+                (g.token, g.scopes)
+            }
+        };
 
         jobs.stage(job, "save", PartState::Working, None);
         self.backend
-            .create_secret(GITHUB_SECRET, granted.token.expose().as_bytes())
+            .create_secret(GITHUB_SECRET, token.expose().as_bytes())
             .await
             .map_err(|e| format!("GitHub gave a token, but it wasn't kept: {e}"))?;
         *self.repos.lock().unwrap() = None;
@@ -318,7 +457,7 @@ impl Inner {
         // already, so giving up here would show signed out while it isn't).
         let mut tries = 0;
         let mut account = loop {
-            match self.gh.user(&granted.token).await {
+            match self.gh.user(&token).await {
                 Ok(a) => break a,
                 Err(e) if tries < 3 => {
                     tries += 1;
@@ -329,9 +468,9 @@ impl Inner {
             }
         };
         if account.scopes.is_empty() {
-            account.scopes = granted.scopes;
+            account.scopes = scopes;
         }
-        self.remember(&key(granted.token.expose()), &account);
+        self.remember(&key(token.expose()), &account);
         self.tell(Some(account.clone()));
         jobs.line(job, &format!("Signed in to GitHub as {} ({})", account.login, account.scopes.join(", ")));
         jobs.update(job, true, |j| {
@@ -340,14 +479,16 @@ impl Inner {
         Ok(())
     }
 
-    /// GitHub gave the code: the job says where, and the same ask again shows it.
-    fn opened(&self, job: &str, code: &DeviceCode) {
+    /// There's a page to open: the job says where, and the same ask again shows it.
+    fn opened(&self, job: &str, url: &str, code: Option<&str>) {
         self.jobs.update(job, true, |j| {
-            j.params.insert("url".into(), Value::String(code.verification_uri.clone()));
-            j.params.insert("code".into(), Value::String(code.user_code.clone()));
+            j.params.insert("url".into(), Value::String(url.into()));
+            if let Some(c) = code {
+                j.params.insert("code".into(), Value::String(c.into()));
+            }
         });
         if let Some(s) = self.signing_in.lock().unwrap().as_mut().filter(|s| s.job == job) {
-            s.window = Some((code.verification_uri.clone(), code.user_code.clone()));
+            s.window = Some((url.into(), code.map(String::from)));
         }
     }
 }
@@ -389,7 +530,7 @@ impl Accounts for GithubService {
                     me.bus.publish(Event::SignIn {
                         provider: SignInProvider::Github,
                         url: url.clone(),
-                        code: Some(code.clone()),
+                        code: code.clone(),
                     });
                 }
                 return me.jobs.info(&s.job).ok_or_else(|| ApiError::internal("the job went"));
@@ -407,7 +548,8 @@ impl Accounts for GithubService {
         me.jobs.update(&id, true, |j| {
             j.params.insert("scopes".into(), Value::from(scopes.clone()));
         });
-        *current = Some(SigningIn { job: id.clone(), scopes: scopes.clone(), window: None, task: None });
+        let (tx, rx) = mpsc::channel(1);
+        *current = Some(SigningIn { job: id.clone(), scopes: scopes.clone(), window: None, returned: tx, task: None });
         let (inner, job) = (me.clone(), id.clone());
         let task = tokio::spawn(async move {
             // The one it replaces is gone first, its window with it.
@@ -416,7 +558,7 @@ impl Accounts for GithubService {
                 let _ = t.await;
             }
             inner.jobs.running(&job);
-            let r = inner.sign_in(&job, &app, &scopes).await;
+            let r = inner.sign_in(&job, &app, &scopes, rx).await;
             if let Err(e) = &r {
                 tracing::info!("the sign-in to GitHub didn't finish: {e}");
             }
@@ -428,6 +570,19 @@ impl Accounts for GithubService {
         }
         drop(current);
         me.jobs.info(&id).ok_or_else(|| ApiError::internal("the job went"))
+    }
+
+    async fn github_signin_finish(&self, url: String) -> Result<(), ApiError> {
+        let me = &self.0;
+        if !me.page.as_ref().is_some_and(|p| p.is_return(&url)) {
+            return Err(ApiError::new(ErrorCode::BadRequest, "That isn't where GitHub's sign-in returns to"));
+        }
+        let current = me.signing_in.lock().unwrap();
+        // The same return twice (a reload) is one.
+        match current.as_ref().filter(|s| me.jobs.info(&s.job).is_some_and(|j| !finished(j.job.status))) {
+            Some(s) if !matches!(s.returned.try_send(url), Err(mpsc::error::TrySendError::Closed(_))) => Ok(()),
+            _ => Err(ApiError::conflict(NO_SIGN_IN)),
+        }
     }
 
     async fn github_signout(&self) -> Result<(), ApiError> {

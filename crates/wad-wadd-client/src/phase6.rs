@@ -7,7 +7,7 @@
 
 use serde_json::json;
 use wad_proto::wad_model_doc::Wadspace;
-use wad_proto::{GithubAccount, JobInfo, PeerInfo, Repo, SignInRequest, Tailnet};
+use wad_proto::{GithubAccount, JobInfo, PeerInfo, Repo, SignInRequest, SignInReturn, Tailnet};
 
 use crate::{Failure, Wadd};
 
@@ -79,10 +79,17 @@ impl Wadd {
         self.get("/v1/github").await
     }
 
-    /// Signs in (`POST /v1/github/signin`): a Github job, the device flow in
-    /// the browser (`signIn` with its code). No scopes: the first sign-in's.
+    /// Signs in (`POST /v1/github/signin`): a Github job, GitHub's page in
+    /// the browser (`signIn`). No scopes: the first sign-in's.
     pub async fn github_signin(&self, req: &SignInRequest) -> Result<JobInfo, Failure> {
         self.post("/v1/github/signin", req).await
+    }
+
+    /// Where GitHub's page returned to, from the sign-in window
+    /// (`POST /v1/github/signin/finish`).
+    pub async fn github_signin_finish(&self, url: &str) -> Result<(), Failure> {
+        let body = SignInReturn { url: url.into() };
+        self.act(reqwest::Method::POST, "/v1/github/signin/finish", Some(&body)).await
     }
 
     /// Signs out (`DELETE /v1/github`): the token goes.

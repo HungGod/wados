@@ -7,6 +7,7 @@ asks wadd, so the browser runs as it does on the machine (no signins.json).
 
   GET /v1/keys/web   KEYS.json: [{"id", "name", "sites", "usedBy", "dir"}]
   GET /v1/library    a library of those keys (web keys) and no web apps
+  POST /v1/github/signin/finish   null (its body is in LOGFILE too)
   anything else      404, as wadd says it
 
 Each request is a line in LOGFILE ("GET /v1/keys/web").
@@ -55,7 +56,10 @@ class H(BaseHTTPRequestHandler):
             self.answer(404, {"code": "not_found", "message": f"no {self.path} here"})
 
     def do_POST(self):
-        LOG.write(f"POST {self.path}\n")
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        LOG.write(f"POST {self.path} {body}\n")
+        if self.path == "/v1/github/signin/finish":
+            return self.answer(200, None)
         self.answer(404, {"code": "not_found", "message": f"no {self.path} here"})
 
 

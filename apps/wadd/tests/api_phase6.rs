@@ -187,8 +187,7 @@ async fn github_its_repos_a_sign_out_and_a_sign_in() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     follow.abort();
     let events = heard(&mut rx);
-    assert!(events.iter().any(|e| matches!(e,
-        Event::SignIn { provider: SignInProvider::Github, code: Some(c), .. } if !c.is_empty())));
+    assert!(events.iter().any(|e| matches!(e, Event::SignIn { provider: SignInProvider::Github, code: None, .. })));
     assert!(events.iter().any(|e| matches!(e, Event::SignInDone { provider: SignInProvider::Github })));
     assert!(events.iter().any(|e| matches!(e, Event::Github { account: Some(_) })));
     // A sign-in without a body (curl's) is the first one.

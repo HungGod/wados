@@ -5,7 +5,9 @@
 //! Who serves what (phase 6; wadd's GitHub sign-in): **the socket** only.
 //! `GET /v1/github` → `Option<`[`GithubAccount`]`>` (null: signed out; also
 //! the `github` event); `POST /v1/github/signin` ([`SignInRequest`]) → a
-//! Github job (the device flow, in the browser: the `signIn` event);
+//! Github job (GitHub's page in the browser: the `signIn` event);
+//! `POST /v1/github/signin/finish` ([`SignInReturn`]): WadBrowser, with where
+//! GitHub sent the person back to → null;
 //! `DELETE /v1/github` signs out (null); `GET /v1/github/repos` →
 //! `Vec<`[`Repo`]`>`, cached for 60 s.
 
@@ -61,6 +63,13 @@ pub struct Repo {
 pub struct SignInRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scopes: Vec<String>,
+}
+
+/// `POST /v1/github/signin/finish`: the address GitHub's page returned to in
+/// the sign-in window, which stops there and gives it to wadd.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInReturn {
+    pub url: String,
 }
 
 #[cfg(test)]

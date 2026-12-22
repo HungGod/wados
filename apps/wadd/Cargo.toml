@@ -34,6 +34,7 @@ tracing-subscriber.workspace = true
 wad-bt.workspace = true
 wad-cloudflare.workspace = true
 wad-config.workspace = true
+url.workspace = true
 wad-firebase.workspace = true
 wad-gen.workspace = true
 wad-git.workspace = true
@@ -58,5 +59,4 @@ wad-net = { workspace = true, features = ["fake"] }
 wad-tailscale = { workspace = true, features = ["fake"] }
 tempfile.workspace = true
 wad-wadd-client.workspace = true
-url.workspace = true
 wiremock.workspace = true

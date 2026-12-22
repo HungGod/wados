@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use wad_proto::{ApiError, ErrorCode};
 
 pub use functions::Functions;
-pub use identity::{Claims, Identity, IdpSignIn, Tokens, claims};
+pub use identity::{AuthPage, Claims, Identity, IdpSignIn, ProviderToken, Tokens, claims};
 
 const FIRESTORE: &str = "https://firestore.googleapis.com";
 

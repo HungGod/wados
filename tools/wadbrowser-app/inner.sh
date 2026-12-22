@@ -97,7 +97,7 @@ rm "$RUN/config/wadbrowser/wadbrowser.conf"
 # --------------------------------------------------------------- sign-ins
 wb --signin github --url "$U/login/device?form=split" --code WDJB-MJHT
 check "--signin github: exits 0" is $? 0
-check "--signin github: its window" soon 15 titled "Sign in to GitHub"
+check "--signin github: its window" soon 15 titled "Sign in to WadSpaces"
 check "the sign-in page came first" soon 15 served "/login?return_to"
 check "split form: the code typed in, with input and change events" \
   soon 20 logged "GET /report\?form=split&value=WDJBMJHT&inputs=[1-9][0-9]*&changes=[1-9]"
@@ -108,7 +108,7 @@ check "--signin again: exits 0" is $? 0
 check "--signin again: reused, with the new code" \
   soon 20 logged "GET /report\?form=single&value=ABCD-1234&inputs=[1-9][0-9]*&changes=[1-9]"
 check "--signin again: the new code shown" soon 15 said $'^signin-code\tABCD-1234$'
-check "--signin again: still one sign-in window" is "$(ntitled "Sign in to GitHub")" 1
+check "--signin again: still one sign-in window" is "$(ntitled "Sign in to WadSpaces")" 1
 shot 07-signin-single
 check "it never submitted" not logged /submitted
 kept() { grep -q form=single "$RUN/data/wadbrowser/signins/github.json" 2>/dev/null; }
@@ -117,15 +117,30 @@ wb --signin github --show
 check "--show (open): exits 0" is $? 0
 wb --signin github --done
 check "--done: exits 0" is $? 0
-check "--done: its window is gone" soon 10 not titled "Sign in to GitHub"
+check "--done: its window is gone" soon 10 not titled "Sign in to WadSpaces"
 check "--done: forgotten" not test -e "$RUN/data/wadbrowser/signins/github.json"
 out=$(wb --signin github --show 2>&1)
 code=$?
 echo "      --show said: $out"
 check "--show after --done: exits 1" is "$code" 1
-check "--show after --done: says why" grep -q "no GitHub sign-in" <<<"$out"
+check "--show after --done: says why" grep -q "no WadSpaces sign-in" <<<"$out"
 
 codes=$(grep -c '^signin-code' "$RUN/test.log" 2>/dev/null)
+# GitHub's own page, without a code: signed in and authorized, it returns to
+# an address that isn't there. The window gives it to wadd and stays put.
+back=https://account.invalid/__/auth/handler
+wb --signin github --url "$U/login/oauth/authorize?client_id=x&redirect_uri=$back&state=s1"
+check "--signin github (its page): exits 0" is $? 0
+check "its page: no code shown" is "$(grep -c '^signin-code' "$RUN/test.log" 2>/dev/null)" "$codes"
+told() { grep -qF "POST /v1/github/signin/finish {\"url\":\"$back?code=c1&state=s1\"}" "$RUN/wadd.log"; }
+check "its page: wadd is given where it returned to" soon 20 told
+sleep 0.5
+shot 08-signin-page
+check "its page: told once" is "$(grep -c 'signin/finish' "$RUN/wadd.log")" 1
+check "its page: the return isn't loaded" not said 'load-failed.*account\.invalid'
+again() { grep -q 'oauth/authorize?client_id' "$RUN/data/wadbrowser/signins/github.json"; }
+check "its page: --show would start it again" again
+wb --signin github --done
 wb --signin tailscale --url "$U/c.html?tailscale"
 check "--signin tailscale: its window" soon 15 titled "Sign in to Tailscale"
 check "--signin tailscale: no code shown" is "$(grep -c '^signin-code' "$RUN/test.log" 2>/dev/null)" "$codes"

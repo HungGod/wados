@@ -17,6 +17,10 @@
                           field has a value the page reports them:
                           /report?form=..&value=..&inputs=..&changes=..
                           A submit would hit /submitted (the filler must never).
+/login/oauth/authorize?redirect_uri=..&state=..
+                          GitHub's Authorize page: it sends you to /login
+                          first, then posts its form by itself, which goes
+                          back to redirect_uri with a code (302).
 Every request is logged to LOG, one line each: METHOD PATH.
 """
 import sys
@@ -88,6 +92,10 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         LOG.write(f"POST {self.path}\n")
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/login/oauth/authorize":
+            return self.send(302, "", extra=[("Location", f"{q['redirect_uri']}?code=c1&state={q['state']}")])
         self.send(200, "no")
 
     def do_GET(self):
@@ -109,6 +117,11 @@ class H(BaseHTTPRequestHandler):
                 back = f"/login/device?form={form}&signed=1"
                 return self.send(302, "", extra=[("Location", f"/login?return_to={quote(back, safe='/')}")])
             return self.send(200, DEVICE % {"form": form})
+        if p == "/login/oauth/authorize":
+            if not q.get("signed"):
+                return self.send(302, "", extra=[("Location", f"/login?return_to={quote(self.path + '&signed=1', safe='/')}")])
+            body = "<form method=post></form><script>setTimeout(() => document.forms[0].submit(), 700)</script>"
+            return self.send(200, PAGE.format(title="Authorize WadOS", body=body))
         if p == "/login":
             return self.send(200, LOGIN % {"back": q.get("return_to", "/")})
         if p in ("/report", "/submitted", "/favicon.ico"):

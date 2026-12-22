@@ -54,6 +54,10 @@ start_labwc || exit 1
 
 python3 -I "$A/mock.py" $PORT "$RUN/http.log" >"$RUN/mock.log" 2>&1 &
 mock_pid=$!
+# wadd, for the sign-in window to give GitHub's answer to (no keys).
+echo '[]' >"$RUN/keys.json"
+python3 -I "$W/tools/wadbrowser-e2e-wadd.py" "$RUN/wadd.sock" "$RUN/keys.json" "$RUN/wadd.log" >"$RUN/fake-wadd.log" 2>&1 &
+wadd_pid=$!
 
 # A copy of the scenario (editing it can't change a run under way), its
 # output to a file (services the session's bus starts would hold a pipe
@@ -61,12 +65,12 @@ mock_pid=$!
 cp "$A/inner.sh" "$RUN/inner.sh"
 in_labwc env HOME="$RUN/home" XDG_CONFIG_HOME="$RUN/config" XDG_DATA_HOME="$RUN/data" XDG_CACHE_HOME="$RUN/cache" \
   XDG_STATE_HOME="$RUN/home/.local/state" GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1 GDK_DEBUG=no-portals \
-  WADBROWSER_TEST_LOG="$RUN/test.log" WB="$WB" RUN="$RUN" PORT=$PORT TOPS="$W/target/debug/examples/toplevels" \
+  WADBROWSER_TEST_LOG="$RUN/test.log" WB="$WB" RUN="$RUN" WADD_SOCKET="$RUN/wadd.sock" PORT=$PORT TOPS="$W/target/debug/examples/toplevels" \
   dbus-run-session -- bash "$RUN/inner.sh" >"$RUN/inner.log" 2>&1
 grep -E "^(PASS|FAIL|---|      )" "$RUN/inner.log"
 
-kill "$mock_pid" 2>/dev/null
-wait "$mock_pid" 2>/dev/null
+kill "$mock_pid" "$wadd_pid" 2>/dev/null
+wait "$mock_pid" "$wadd_pid" 2>/dev/null
 stop_labwc
 # Anything the session's bus started that outlived it.
 for d in /proc/[0-9]*; do

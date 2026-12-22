@@ -1,8 +1,11 @@
 # WadOS's OAuth App on GitHub (Settings ▸ Developer settings ▸ OAuth Apps),
-# which wadd signs in with (POST /v1/github/signin). It uses the device flow
-# ("Enable Device Flow" is ticked on the app), so there's no client secret
-# and the client ID is public. crates/wad-github reads this; wad-config's
-# [github] app says where it is.
+# which wadd signs in with (POST /v1/github/signin). The page is GitHub's
+# own, through the WadSpaces account (Firebase Auth, below), so there's no
+# client secret here and the client ID is public. Without an account it's the
+# device flow ("Enable Device Flow" is ticked on the app). The app's tokens
+# mustn't expire ("Expire user authorization tokens", in its optional
+# features, is off): renewing one needs the secret. crates/wad-github reads
+# this; wad-config's [github] app says where it is.
 client_id = "Ov23lia8qVymk05q5E4i"
 
 # The same app is the WadSpaces account's GitHub sign-in (Firebase Auth has

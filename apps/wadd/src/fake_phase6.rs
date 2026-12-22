@@ -421,14 +421,13 @@ impl Accounts for Sample {
             .map(|(id, label)| (*id, if *id == "signin" { signin.held_label() } else { label.to_string() }))
             .collect();
         self.0.job(JobKind::Github, "Signing in to WadSpaces", "github", &stages, |me, job| async move {
-            let (url, code) = ("https://github.com/login/device", "WADS-0601");
+            let url = "https://github.com/login/oauth/authorize";
             me.stage(&job, "open", false, 1).await;
             me.jobs.update(&job, true, |j| {
                 j.params.insert("url".into(), Value::String(url.into()));
-                j.params.insert("code".into(), Value::String(code.into()));
             });
             {
-                let _window = me.bus.sign_in(signin, url, Some(code));
+                let _window = me.bus.sign_in(signin, url, None);
                 me.stage(&job, "signin", true, 3).await;
             }
             me.stage(&job, "save", false, 1).await;
@@ -448,6 +447,10 @@ impl Accounts for Sample {
             me.tell_github();
             Ok(())
         })
+    }
+
+    async fn github_signin_finish(&self, _: String) -> Result<(), ApiError> {
+        Err(ApiError::conflict(crate::github::NO_SIGN_IN))
     }
 
     async fn github_signout(&self) -> Result<(), ApiError> {

@@ -1314,6 +1314,9 @@ fn sync_controls(ctx: &WindowCtx) {
 /// with where it is.
 fn attach_mode(ctx: &Rc<WindowCtx>, view: &WebView) {
     add_signin_script(ctx, view);
+    if ctx.spec.borrow().signin.as_ref().is_some_and(|s| s.provider == Provider::Github) {
+        catch_signin(ctx, view);
+    }
     for prop in ["uri", "title"] {
         view.connect_notify_local(
             Some(prop),
@@ -1352,12 +1355,57 @@ fn sync_mode(ctx: &WindowCtx) {
         && !uri.starts_with("about:")
         && *ctx.chrome.kept.borrow() != uri
     {
-        let saved = signin::Saved { url: uri.clone(), code: s.code.clone() };
+        // GitHub's Authorize page is opened again from its start: the pages
+        // on the way (its own sign-in) don't say where it returns to.
+        let start = spec.app.as_ref().map(|a| a.start.clone());
+        let again = match (s.provider, &s.code, start) {
+            (Provider::Github, None, Some(start)) => start,
+            _ => uri.clone(),
+        };
+        let saved = signin::Saved { url: again, code: s.code.clone() };
         if let Err(e) = saved.store(&ctx.state.paths, s.provider) {
             warn!("keeping the {} sign-in: {e}", s.provider.id());
         }
         *ctx.chrome.kept.borrow_mut() = uri;
     }
+}
+
+/// GitHub's sign-in window, once GitHub sends it back: the page there isn't
+/// loaded, wadd is given its address and finishes (it closes the window).
+fn catch_signin(ctx: &Rc<WindowCtx>, view: &WebView) {
+    view.connect_decide_policy(clone!(
+        #[weak]
+        ctx,
+        #[upgrade_or]
+        false,
+        move |_, decision, _| {
+            let Some(uri) = decision
+                .downcast_ref::<webkit6::NavigationPolicyDecision>()
+                .and_then(|d| d.navigation_action())
+                .and_then(|a| a.request())
+                .and_then(|r| r.uri())
+            else {
+                return false;
+            };
+            let start = ctx.spec.borrow().app.as_ref().map(|a| a.start.clone()).unwrap_or_default();
+            if !signin::returns_to(&start, &uri) {
+                return false;
+            }
+            decision.ignore();
+            let uri = uri.to_string();
+            let toasts = ctx.toast.clone();
+            wadbrowser_webkit::wadd::call(
+                move |w| w.finish_github_signin(&uri),
+                move |r| {
+                    if let Err(e) = r {
+                        warn!("finishing the sign-in: {}", e.message);
+                        toasts.add_toast(Toast::new(&format!("The sign-in didn't finish: {}", e.message)));
+                    }
+                },
+            );
+            true
+        }
+    ));
 }
 
 /// GitHub's sign-in window: the script that types its device code in, in

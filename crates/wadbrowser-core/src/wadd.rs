@@ -58,6 +58,11 @@ impl Wadd {
         Ok(self.library()?.web_apps)
     }
 
+    /// GitHub's sign-in page returned to `url` (`POST /v1/github/signin/finish`).
+    pub fn finish_github_signin(&self, url: &str) -> Result<(), Failure> {
+        self.block(self.client.github_signin_finish(url))
+    }
+
     /// One edit (`POST /v1/ops`).
     pub fn op(&self, op: Op) -> Result<wad_proto::OpResult, Failure> {
         self.block(self.client.op(op))

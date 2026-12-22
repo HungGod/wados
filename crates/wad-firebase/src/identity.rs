@@ -39,6 +39,29 @@ pub struct Tokens {
     pub expires_in: u64,
 }
 
+/// A provider's own sign-in page, asked of Firebase, and the session its
+/// return is finished with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthPage {
+    pub uri: String,
+    pub session: String,
+}
+
+/// What a provider gave when its sign-in page was finished: the person's
+/// token there. Debug leaves the token out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProviderToken {
+    pub access_token: String,
+    /// Seconds it lasts, when it doesn't last until it's revoked.
+    pub expires_in: Option<u64>,
+}
+
+impl std::fmt::Debug for ProviderToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderToken").field("expires_in", &self.expires_in).finish_non_exhaustive()
+    }
+}
+
 impl Identity {
     pub fn new(http: reqwest::Client) -> Self {
         Self { http, identity: IDENTITY.into(), securetoken: SECURETOKEN.into() }
@@ -96,6 +119,64 @@ impl Identity {
         access_token: &str,
     ) -> Result<IdpSignIn, Error> {
         self.idp(api_key, &format!("access_token={}&providerId={}", encode(access_token), encode(provider))).await
+    }
+
+    /// `provider`'s sign-in page for `scopes`, which returns to
+    /// `continue_uri` (the account's own handler: the one address the
+    /// provider's app allows). Firebase holds the app's client secret, so
+    /// nothing here needs it.
+    pub async fn auth_page(
+        &self,
+        api_key: &str,
+        provider: &str,
+        continue_uri: &str,
+        scopes: &[String],
+    ) -> Result<AuthPage, Error> {
+        let res = self
+            .http
+            .post(format!("{}/accounts:createAuthUri", self.identity))
+            .query(&[("key", api_key)])
+            .json(&json!({
+                "providerId": provider,
+                "continueUri": continue_uri,
+                "oauthScope": scopes.join(","),
+                "authFlowType": "CODE_FLOW",
+            }))
+            .send()
+            .await
+            .map_err(Error::Network)?;
+        let b = Self::answer(res).await?;
+        let text = |k: &str| b.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
+        match (text("authUri"), text("sessionId")) {
+            (Some(uri), Some(session)) => Ok(AuthPage { uri, session }),
+            _ => Err(Error::Auth { status: 200, message: "no sign-in page in the answer".into() }),
+        }
+    }
+
+    /// Finishes [`Identity::auth_page`]'s sign-in: `returned` is the whole
+    /// address the provider sent the person back to. Firebase checks it's
+    /// that session's, and trades its code for the token.
+    pub async fn finish_page(&self, api_key: &str, returned: &str, session: &str) -> Result<ProviderToken, Error> {
+        let res = self
+            .http
+            .post(format!("{}/accounts:signInWithIdp", self.identity))
+            .query(&[("key", api_key)])
+            .json(&json!({
+                "requestUri": returned,
+                "sessionId": session,
+                "returnIdpCredential": true,
+                "returnSecureToken": true,
+            }))
+            .send()
+            .await
+            .map_err(Error::Network)?;
+        let b = Self::answer(res).await?;
+        let Some(token) = b.get("oauthAccessToken").and_then(Value::as_str).filter(|t| !t.is_empty()) else {
+            let why = b.get("errorMessage").and_then(Value::as_str).unwrap_or("no token in the answer");
+            return Err(Error::Auth { status: 200, message: why.into() });
+        };
+        let expires_in = b.get("oauthExpireIn").and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()));
+        Ok(ProviderToken { access_token: token.into(), expires_in: expires_in.filter(|s| *s > 0) })
     }
 
     /// The Auth emulator's stand-in for a provider's sign-in (it can't do

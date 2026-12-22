@@ -38,6 +38,11 @@ impl Drop for Up {
 
 /// wadd on the fake podman, its GitHub the mock (nothing mounted on it yet).
 async fn up() -> Up {
+    up_with(false).await
+}
+
+/// With a WadSpaces account (Firebase: the same mock) to sign in through, or not.
+async fn up_with(account: bool) -> Up {
     let dir = tempfile::tempdir().unwrap();
     let gh = MockServer::start().await;
     let app = dir.path().join("github.toml");
@@ -54,6 +59,13 @@ async fn up() -> Up {
     config.github.app = app;
     config.github.web = gh.uri();
     config.github.api = format!("{}/api", gh.uri());
+    config.account.firebase = dir.path().join("firebase.toml");
+    config.account.identity = gh.uri();
+    config.account.firestore = gh.uri();
+    config.account.functions = format!("{}/fn", gh.uri());
+    if account {
+        std::fs::write(&config.account.firebase, "api_key = \"k\"\nproject_id = \"wad-test\"\n").unwrap();
+    }
     std::fs::create_dir_all(&config.display.runtime_dir).unwrap();
     let fake = Arc::new(Fake::new());
     let parts = wadd::Parts {
@@ -433,4 +445,89 @@ async fn the_machines_browser_gets_the_web_keys_and_their_folders() {
     let dir = std::path::Path::new(&k.dir);
     assert_eq!(dir, up.dir.path().join("state/keys").join(&made));
     assert!(dir.is_dir());
+}
+
+/// Where the account's sign-ins return to, and GitHub's page as it gives it.
+const HANDLER: &str = "https://wad-test.firebaseapp.com/__/auth/handler";
+const PAGE: &str = "https://github.com/login/oauth/authorize?client_id=x&redirect_uri=https://wad-test.firebaseapp.com/__/auth/handler&state=s";
+
+impl Up {
+    /// The account gives GitHub's page, and trades its return for `answer`.
+    async fn account(&self, answer: ResponseTemplate) {
+        Mock::given(method("POST"))
+            .and(path("/identitytoolkit/accounts:createAuthUri"))
+            .respond_with(ok(json!({"authUri": PAGE, "sessionId": "sess"})))
+            .mount(&self.gh)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/identitytoolkit/accounts:signInWithIdp"))
+            .respond_with(answer)
+            .mount(&self.gh)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn with_an_account_the_sign_in_is_githubs_page_and_no_code() {
+    let mut up = up_with(true).await;
+    up.account(ok(json!({"localId": "u1", "oauthAccessToken": TOKEN, "oauthExpireIn": 28800}))).await;
+    up.api("repo, workflow, read:org").await;
+    // Nothing's waiting yet.
+    let back = format!("{HANDLER}?code=c1&state=s");
+    assert_eq!(up.w.github_signin_finish(&back).await.unwrap_err().status, 409);
+
+    let job = up.w.github_signin(&SignInRequest::default()).await.unwrap();
+    let events = up.until(signin).await;
+    assert!(
+        matches!(events.last(), Some(Event::SignIn { url, code: None, .. }) if url == PAGE),
+        "GitHub's page, and no code: {events:?}"
+    );
+    // Only where GitHub returns to finishes it.
+    for no in [
+        "https://evil.example/__/auth/handler?code=c1",
+        HANDLER,
+        "https://wad-test.firebaseapp.com/__/auth/handlers?code=1",
+    ] {
+        assert_eq!(up.w.github_signin_finish(no).await.unwrap_err().status, 400, "{no}");
+    }
+    up.w.github_signin_finish(&back).await.unwrap();
+    let done = ended(&up.w, &job).await;
+    assert_eq!(done.job.status, JobStatus::Done, "{:?}", done.job.error);
+    assert!(done.job.params.get("code").is_none());
+    assert_eq!(up.token().as_deref(), Some(TOKEN));
+    up.until(signin_done).await;
+    assert_eq!(up.w.github().await.unwrap().unwrap().scopes, ["repo", "workflow", "read:org"]);
+
+    let body = |r: &Request| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap();
+    let asked = body(&up.asked("/identitytoolkit/accounts:createAuthUri").await[0]);
+    assert_eq!((&asked["continueUri"], &asked["oauthScope"]), (&json!(HANDLER), &json!("repo,workflow,read:org")));
+    let traded = body(&up.asked("/identitytoolkit/accounts:signInWithIdp").await[0]);
+    assert_eq!((&traded["requestUri"], &traded["sessionId"]), (&json!(back), &json!("sess")));
+    assert!(up.asked("/login/device/code").await.is_empty());
+    // It says when GitHub will end it, and never the token or GitHub's answer.
+    let log = up.w.job(&job.job.id, 0).await.unwrap().lines.join("\n");
+    assert!(log.contains("in 8 hours"), "{log}");
+    assert!(!log.contains(TOKEN) && !log.contains("code=c1"), "{log}");
+}
+
+#[tokio::test]
+async fn cancelling_on_githubs_page_says_so_and_an_account_that_is_away_means_a_code() {
+    let mut up1 = up_with(true).await;
+    up1.account(ok(json!({}))).await;
+    let job = up1.w.github_signin(&SignInRequest::default()).await.unwrap();
+    up1.until(signin).await;
+    up1.w.github_signin_finish(&format!("{HANDLER}?error=access_denied&state=s")).await.unwrap();
+    let done = ended(&up1.w, &job).await;
+    assert_eq!(done.job.status, JobStatus::Error);
+    assert!(done.job.error.unwrap_or_default().starts_with("The sign-in was cancelled on GitHub"));
+    assert_eq!(up1.token(), None);
+    assert!(up1.asked("/identitytoolkit/accounts:signInWithIdp").await.is_empty());
+
+    let mut up2 = up_with(true).await;
+    up2.device_code(1).await;
+    up2.polls(vec![oauth_error("authorization_pending")]).await;
+    let job = up2.w.github_signin(&SignInRequest::default()).await.unwrap();
+    let events = up2.until(signin).await;
+    assert!(matches!(events.last(), Some(Event::SignIn { code: Some(_), .. })), "{events:?}");
+    up2.w.cancel_job(&job.job.id).await.unwrap();
 }

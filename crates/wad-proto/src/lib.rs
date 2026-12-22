@@ -25,7 +25,7 @@ pub use account::{
 };
 pub use bluetooth::{Bluetooth, BtAnswer, BtAsk, BtDevice, BtKind, BtPrompt};
 pub use error::{ApiError, ErrorCode};
-pub use github::{GithubAccount, Repo, SignInRequest};
+pub use github::{GithubAccount, Repo, SignInRequest, SignInReturn};
 pub use install::{
     DiscAdd, Install, InstallDisk, InstallRequest, Setup, SetupDesign, SetupStep, SteamAccount, SteamGame, SteamPush,
     SteamSignIn,
@@ -217,7 +217,7 @@ pub enum Event {
     /// The secret files and what's asked about them, as `GET /v1/secret-files` has them.
     SecretFiles(SecretFiles),
     /// A sign-in waiting in the browser: the shell opens `url` in WadBrowser
-    /// (`code`: the one to type there, GitHub's device code). The present until its `signInDone`.
+    /// (`code`: the one to type there, when GitHub's sign-in is by device code). The present until its `signInDone`.
     SignIn {
         provider: SignInProvider,
         url: String,
