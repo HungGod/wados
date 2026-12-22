@@ -83,8 +83,15 @@ else
     log "(Settings ▸ Accounts ▸ GitHub), then open this wadspace again."
 fi
 
-asabc git config --global credential.https://github.com.helper "${CRED_HELPER}"
-asabc git config --global credential.https://github.com.username "x-access-token"
+# Signed in with `gh auth login` in here: gh's own helper answers for git, and
+# has no password for any username but the account's.
+if asabc git config --global --get-all credential.https://github.com.helper | grep -q 'gh auth git-credential'; then
+    log "git signs in to github with gh's own sign-in"
+    asabc git config --global --unset-all credential.https://github.com.username || true
+else
+    asabc git config --global credential.https://github.com.helper "${CRED_HELPER}"
+    asabc git config --global credential.https://github.com.username "x-access-token"
+fi
 [[ -n "${GIT_USER_NAME}" ]] && asabc git config --global user.name "${GIT_USER_NAME}"
 [[ -n "${GIT_USER_EMAIL}" ]] && asabc git config --global user.email "${GIT_USER_EMAIL}"
 
