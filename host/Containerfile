@@ -297,7 +297,7 @@ RUN set -e; \
     cloudflared --version; \
     for t in Xwayland agreety podman skopeo bootc nmcli nmtui bluetoothctl wpctl pipewire wireplumber \
              tailscaled vainfo wlr-randr dbus-update-activation-environment systemd-cat semodule restorecon setfiles 7z tar \
-             pw-play pw-record upower passwd; do \
+             pw-play pw-record pw-dump upower passwd; do \
         command -v "${t}" > /dev/null || { echo "missing ${t}" >&2; exit 1; }; \
     done; \
     ls /usr/lib64/libgtk4-layer-shell.so.0 /usr/lib64/libwebkitgtk-6.0.so.4 /usr/lib64/libadwaita-1.so.0 > /dev/null; \

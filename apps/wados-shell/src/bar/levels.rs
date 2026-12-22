@@ -134,7 +134,10 @@ impl Levels {
                 }
             };
             if outs.is_empty() {
-                ui.outputs.append(&ui::label("No outputs.", &["wb-p"]));
+                ui.outputs.append(&ui::label(
+                    "No sound output is detected. Sound settings may still have one to use.",
+                    &["wb-p"],
+                ));
             }
             for o in outs {
                 let b = gtk::Button::builder().css_classes(["wb-row"]).build();

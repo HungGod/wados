@@ -4,6 +4,9 @@
 //! - **Output**: the output device (wpctl's sinks; the one picked becomes
 //!   the default), Test (a chime, left then right then both, played with
 //!   pw-play while a meter for each speaker follows it), the volume and mute.
+//! - **Not Detected**: outputs of a card nothing says is plugged in (some
+//!   graphics drivers don't pass on that a monitor is there), each with Use
+//!   anyway. Shown only when there are some.
 //! - **Input**: the input device (the sources), its volume, and its level
 //!   live (pw-record from it while the page is on screen).
 //!
@@ -15,7 +18,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gtk::{glib, prelude::*};
-use wad_desk::sound::{self, Channel, Device, Status};
+use wad_desk::sound::{self, Channel, Device, Status, Undetected};
 use wad_gtk::form::{Choice, Level, Slider, opt};
 use wad_gtk::kit::{self, Group, Row, Tone, Variant};
 
@@ -33,6 +36,7 @@ pub fn make(_: &Ctx) -> Rc<dyn Panel> {
     Rc::new_cyclic(|me| Sound {
         me: me.clone(),
         status: RefCell::new(Err("not read yet".into())),
+        undetected: RefCell::default(),
         ui: RefCell::default(),
         listening: RefCell::default(),
         testing: Cell::new(false),
@@ -66,6 +70,8 @@ struct Ui {
     mute: gtk::Button,
     volume: Slider,
     pct: gtk::Label,
+    /// Outputs that aren't detected: their group's place on the page.
+    undetected: gtk::Box,
     in_row: Row,
     input: Choice<u32>,
     in_volume: Slider,
@@ -78,6 +84,7 @@ struct Ui {
 pub struct Sound {
     me: Weak<Sound>,
     status: RefCell<Result<Status, String>>,
+    undetected: RefCell<Vec<Undetected>>,
     ui: RefCell<Option<Rc<Ui>>>,
     listening: RefCell<Option<sound::Listening>>,
     testing: Cell<bool>,
@@ -91,11 +98,19 @@ impl Sound {
     /// Reads it again (off the main loop), then shows it.
     fn read(&self) {
         let w = self.me.clone();
-        parts::spawn(sound::status, move |r| {
-            if let Some(me) = w.upgrade() {
-                *me.status.borrow_mut() = r;
-                me.show();
+        // The undetected ones are extra: without them, the page is as it was.
+        let work = || (sound::status(), sound::undetected());
+        parts::spawn(work, move |(r, others)| {
+            let Some(me) = w.upgrade() else { return };
+            *me.status.borrow_mut() = r;
+            let others = others.unwrap_or_else(|e| {
+                tracing::info!("outputs that aren't detected: {e}");
+                vec![]
+            });
+            if me.undetected.replace(others.clone()) != others {
+                me.show_undetected(&others);
             }
+            me.show();
         });
     }
 
@@ -118,6 +133,36 @@ impl Sound {
         }
     }
 
+    /// Outputs that aren't detected, each with Use anyway.
+    fn show_undetected(&self, others: &[Undetected]) {
+        let Some(ui) = self.ui() else { return };
+        while let Some(c) = ui.undetected.first_child() {
+            ui.undetected.remove(&c);
+        }
+        if others.is_empty() {
+            return;
+        }
+        let g = Group::new(
+            "Not Detected",
+            "Nothing says these are plugged in, but a monitor or speakers on one may still play. Use one, then Test it.",
+        );
+        for o in others {
+            let row = Row::new(Some(sound::output_icon(&o.name)), Tone::Plain, &o.name, &o.card_name);
+            let b = kit::button("Use anyway", Variant::Secondary, None, true);
+            b.set_widget_name(&format!("use-undetected-{}-{}", o.card, o.profile));
+            let (w, o) = (self.me.clone(), o.clone());
+            b.connect_clicked(move |_| {
+                if let Some(me) = w.upgrade() {
+                    let o = o.clone();
+                    me.change(move || sound::use_undetected(&o));
+                }
+            });
+            row.ctl.append(&b);
+            g.add(&row.root);
+        }
+        ui.undetected.append(&g.root);
+    }
+
     fn show(&self) {
         let Some(ui) = self.ui() else { return };
         let st = match &*self.status.borrow() {
@@ -128,6 +173,11 @@ impl Sound {
             }
         };
         self.say("");
+        let any = st.output().is_some();
+        for w in [ui.test.upcast_ref::<gtk::Widget>(), ui.mute.upcast_ref(), ui.volume.root.upcast_ref()] {
+            w.set_sensitive(any && !(self.testing.get() && w == &ui.test));
+        }
+        ui.output.root.set_visible(any);
         match st.output() {
             Some(o) => {
                 ui.output.set_options(st.outputs.iter().map(|d| opt(d.id, &d.name)).collect::<Vec<_>>());
@@ -147,7 +197,13 @@ impl Sound {
                 ui.muted_note.set_visible(o.muted);
             }
             None => {
-                parts::set_subtitle(&ui.out_row, "No outputs");
+                let why = if self.undetected.borrow().is_empty() {
+                    "None found"
+                } else {
+                    "None detected: the ones below may still work"
+                };
+                parts::set_subtitle(&ui.out_row, why);
+                ui.pct.set_label("");
                 ui.output.set_options(Vec::<wad_gtk::form::Opt<u32>>::new());
             }
         }
@@ -350,6 +406,8 @@ impl Panel for Sound {
         vrow.ctl.append(&pct);
         out.add(&vrow.root);
         page.add(&out.root);
+        let undetected = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        page.add(&undetected);
 
         let inp = Group::new("Input", "");
         let in_row = Row::new(Some("mic"), Tone::Plain, "Input Device", "");
@@ -404,6 +462,7 @@ impl Panel for Sound {
             mute,
             volume,
             pct,
+            undetected,
             in_row,
             input,
             in_volume,

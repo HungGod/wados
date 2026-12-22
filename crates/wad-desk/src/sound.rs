@@ -12,6 +12,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use serde_json::Value;
+
 pub const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 pub const SOURCE: &str = "@DEFAULT_AUDIO_SOURCE@";
 
@@ -31,6 +33,21 @@ pub struct Status {
     pub outputs: Vec<Device>,
     pub inputs: Vec<Device>,
 }
+
+/// An output of a card nothing says is plugged in: usable all the same (a
+/// graphics driver may not pass on that a monitor is there).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undetected {
+    /// wpctl's id for its card.
+    pub card: u32,
+    /// The card's profile that uses it.
+    pub profile: u32,
+    pub name: String,
+    pub card_name: String,
+}
+
+/// What PipeWire has when it has no output at all: nobody hears it.
+const DUMMY: &str = "Dummy Output";
 
 impl Status {
     pub fn output(&self) -> Option<&Device> {
@@ -93,7 +110,11 @@ pub fn parse_status(s: &str) -> Status {
             _ => (0.0, false),
         };
         let d = Device { id, name: name.to_string(), default, volume, muted };
-        if at == In::Sinks { st.outputs.push(d) } else { st.inputs.push(d) }
+        if at == In::Sources {
+            st.inputs.push(d)
+        } else if d.name != DUMMY {
+            st.outputs.push(d)
+        }
     }
     st
 }
@@ -128,6 +149,68 @@ fn s(a: &[&str]) -> Vec<String> {
 pub fn status() -> Result<Status, String> {
     let out = wpctl(&s(&["status"]))?;
     Ok(parse_status(&out))
+}
+
+/// `pw-dump`'s cards that have nothing detected, and the outputs they'd
+/// have: stereo ones, but for the one in use.
+pub fn parse_undetected(dump: &str) -> Result<Vec<Undetected>, String> {
+    let all: Vec<Value> = serde_json::from_str(dump).map_err(|e| format!("pw-dump: {e}"))?;
+    let mut out = vec![];
+    for o in &all {
+        let (props, params) = (&o["info"]["props"], &o["info"]["params"]);
+        if props["media.class"] != "Audio/Device" {
+            continue;
+        }
+        let Some(card) = o["id"].as_u64() else { continue };
+        let none = vec![];
+        let profiles = params["EnumProfile"].as_array().unwrap_or(&none);
+        let name = |p: &Value| p["name"].as_str().unwrap_or_default().to_string();
+        let real = |p: &&Value| !matches!(name(p).as_str(), "" | "off" | "pro-audio");
+        // Something's detected: WirePlumber uses that.
+        if profiles.iter().filter(real).any(|p| p["available"] != "no") {
+            continue;
+        }
+        let active = params["Profile"][0]["index"].as_u64();
+        for p in profiles.iter().filter(real) {
+            let (n, Some(index)) = (name(p), p["index"].as_u64()) else { continue };
+            let Some(kind) = n.strip_prefix("output:").filter(|k| !k.contains('+') && !k.contains("surround")) else {
+                continue;
+            };
+            if active == Some(index) {
+                continue;
+            }
+            let name = match kind.strip_prefix("hdmi-stereo") {
+                Some("") => "HDMI / DisplayPort 1".to_string(),
+                Some(extra) => match extra.strip_prefix("-extra").and_then(|x| x.parse::<u32>().ok()) {
+                    Some(x) => format!("HDMI / DisplayPort {}", x + 1),
+                    None => p["description"].as_str().unwrap_or(kind).to_string(),
+                },
+                None => p["description"].as_str().unwrap_or(kind).to_string(),
+            };
+            out.push(Undetected {
+                card: card as u32,
+                profile: index as u32,
+                name,
+                card_name: props["device.description"].as_str().unwrap_or("Sound card").to_string(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The outputs that aren't detected.
+pub fn undetected() -> Result<Vec<Undetected>, String> {
+    let out = Command::new("pw-dump").output().map_err(|e| format!("pw-dump: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("pw-dump: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    parse_undetected(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Uses an output though it isn't detected (kept across restarts by
+/// host/usr/share/wireplumber/scripts/wados/chosen-output.lua).
+pub fn use_undetected(o: &Undetected) -> Result<(), String> {
+    wpctl(&s(&["set-profile", &o.card.to_string(), &o.profile.to_string()])).map(|_| ())
 }
 
 pub fn set_default(id: u32) -> Result<(), String> {
@@ -344,6 +427,53 @@ Video
         );
         assert_eq!(parse_status(""), Status::default());
         assert!(parse_status("").output().is_none());
+    }
+
+    #[test]
+    fn the_dummy_output_is_no_output() {
+        let st = parse_status("Audio\n ├─ Sinks:\n │  *   35. Dummy Output       [vol: 1.00]\n │\n ├─ Sources:\n");
+        assert_eq!(st, Status::default());
+    }
+
+    #[test]
+    fn outputs_that_arent_detected() {
+        let p = |i: u32, n: &str, a: &str| serde_json::json!({"index": i, "name": n, "description": format!("{n}!"), "available": a});
+        let card = |id: u32, active: u32, profiles: Vec<Value>| {
+            serde_json::json!({"id": id, "info": {
+                "props": {"media.class": "Audio/Device", "device.description": "TU106"},
+                "params": {"EnumProfile": profiles, "Profile": [{"index": active}]}}})
+        };
+        // The RTX 2070 on nouveau, both monitors on: nothing's detected.
+        let hdmi = |first: &str| {
+            vec![
+                p(0, "off", "yes"),
+                p(1, "output:hdmi-stereo", first),
+                p(2, "output:hdmi-stereo-extra1", "no"),
+                p(3, "output:hdmi-surround", "no"),
+                p(4, "pro-audio", "yes"),
+            ]
+        };
+        let analog = vec![
+            p(0, "off", "yes"),
+            p(1, "output:analog-stereo+input:analog-stereo", "no"),
+            p(2, "output:analog-stereo", "no"),
+            p(3, "input:analog-stereo", "no"),
+        ];
+        let read = |v: Vec<Value>| parse_undetected(&Value::from(v).to_string()).unwrap();
+        let found =
+            read(vec![card(43, 0, hdmi("no")), card(44, 0, analog), serde_json::json!({"id": 1, "info": null})]);
+        let got: Vec<_> = found.iter().map(|o| (o.card, o.profile, o.name.as_str())).collect();
+        assert_eq!(
+            got,
+            [(43, 1, "HDMI / DisplayPort 1"), (43, 2, "HDMI / DisplayPort 2"), (44, 2, "output:analog-stereo!")]
+        );
+        assert_eq!(found[0].card_name, "TU106");
+        // One used anyway: the others stay on offer.
+        let got: Vec<_> = read(vec![card(43, 1, hdmi("no"))]).iter().map(|o| o.profile).collect();
+        assert_eq!(got, [2]);
+        // Detected: nothing to offer.
+        assert!(read(vec![card(43, 1, hdmi("yes"))]).is_empty());
+        assert!(parse_undetected("nope").is_err());
     }
 
     #[test]
