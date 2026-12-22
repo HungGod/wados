@@ -186,6 +186,17 @@ build_bins() {
 }
 
 # ------------------------------------------------------------ the MOK key
+# openssl, or the just-built image's own where this machine has none (a
+# wadspace). .build is mounted at its own path, so the paths are the same.
+ossl() {
+    if command -v openssl > /dev/null; then
+        openssl "$@"
+    else
+        podman run --rm --security-opt label=disable -v "${ROOT}/.build:${ROOT}/.build" \
+            "${IMAGE_BASE}:unchunked" openssl "$@"
+    fi
+}
+
 MOK_KEY=""
 MOK_DER=""
 MOK_KIND=wados
@@ -197,7 +208,7 @@ find_mok() {
     if ${TEST_KEY}; then
         local dir="${ROOT}/.build/mok-test"
         if [[ ! -s "${dir}/test.priv" || ! -s "${dir}/test.der" ]]; then
-            (umask 077 && mkdir -p "${dir}" && openssl req -new -x509 -newkey rsa:2048 -nodes -days 30 \
+            (umask 077 && mkdir -p "${dir}" && ossl req -new -x509 -newkey rsa:2048 -nodes -days 30 \
                 -subj "/CN=WadOS TEST module key (never push)/" \
                 -addext "keyUsage=digitalSignature" -addext "extendedKeyUsage=codeSigning" \
                 -keyout "${dir}/test.priv" -outform DER -out "${dir}/test.der" 2> /dev/null)
@@ -230,7 +241,7 @@ find_mok() {
     fi
     dir="${ROOT}/.build/mok-local"
     if [[ ! -s "${dir}/local.priv" || ! -s "${dir}/local.der" ]]; then
-        (umask 077 && mkdir -p "${dir}" && openssl req -new -x509 -newkey rsa:2048 -nodes -days 3650 \
+        (umask 077 && mkdir -p "${dir}" && ossl req -new -x509 -newkey rsa:2048 -nodes -days 3650 \
             -subj "/CN=WadOS local module key (never push)/" \
             -addext "keyUsage=digitalSignature" -addext "extendedKeyUsage=codeSigning" \
             -keyout "${dir}/local.priv" -outform DER -out "${dir}/local.der" 2> /dev/null) \
