@@ -520,11 +520,8 @@ pub struct Wadspace {
     /// In the Trash since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<i64>,
-    /// Agents in it may message this desktop and ask for sandboxes (the wadspaces MCP server).
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub agents: bool,
-    /// A sandbox: code an agent just wrote runs in it, so it gets nothing of
-    /// the machine's, not its clipboard either.
+    /// For code that isn't trusted: it gets nothing of the machine's, not its
+    /// clipboard either.
     #[serde(default, skip_serializing_if = "is_false")]
     pub sealed: bool,
     /// When it was last launched (opened here, or streamed here from its machine): the launcher's Recent.
@@ -928,7 +925,6 @@ pub enum JobKind {
     Tailnet,
     Boot,
     Github,
-    Agent,
     CopyWadspace,
     Clone,
     SteamLogin,
@@ -988,7 +984,6 @@ pub enum Source {
     Machine,
     Phone,
     Viewer,
-    Agent,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

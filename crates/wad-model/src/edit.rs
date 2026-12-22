@@ -254,9 +254,6 @@ pub enum Op {
     /// Which launcher tab it's under.
     #[serde(rename = "builder.category")]
     SetCategory { ws: String, category: Category },
-    /// Let agents in it message the desktop and ask for sandboxes (the wadspaces MCP server).
-    #[serde(rename = "builder.agents")]
-    SetAgents { ws: String, on: bool },
     /// WadBrowser's settings in it (its blocker, search engine and blocked sites).
     #[serde(rename = "builder.browser")]
     SetBrowser { ws: String, prefs: crate::browser::BrowserPrefs },
@@ -448,7 +445,7 @@ pub enum Op {
     #[serde(rename = "space.forApp")]
     ForApp { app: AppId },
     /// A disc (an .iso or .rvz file) already in the account's packages, as one of its Dolphin games (one that isn't: upload it first, then this). Created: its variant's id.
-    /// A sandbox's wadspace: there's no way back (wadd's agents.rs).
+    /// Sealed off from the machine: there's no way back.
     #[serde(rename = "builder.seal")]
     Seal { ws: String },
     /// What a Steam account has, as its client's files say (wadd's steam.rs).
@@ -653,11 +650,6 @@ impl Tx<'_> {
             }
             Op::SetCategory { ws, category } => {
                 self.ws(&ws)?.category = Some(category);
-                self.touched(&ws);
-                Ok(())
-            }
-            Op::SetAgents { ws, on } => {
-                self.ws(&ws)?.agents = on;
                 self.touched(&ws);
                 Ok(())
             }

@@ -3,8 +3,8 @@
 //! remote API together as wadd's [`Net`] (the socket's routes in api_phase6.rs).
 //!
 //! **Notices go round.** Every notice this machine tells is posted to each of
-//! my online machines (`POST /v1/remote/notices`, [`Relay`]), so an agent
-//! asking a question is heard on every screen; one that came from another
+//! my online machines (`POST /v1/remote/notices`, [`Relay`]), so a build
+//! that's done is heard on every screen; one that came from another
 //! machine isn't passed on again (`Bus::adopt` keeps its id).
 //!
 //! **Which nodes are my machines** ([`Peers::round`], every `poll_s` and

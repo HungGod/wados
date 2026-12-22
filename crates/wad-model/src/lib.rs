@@ -47,7 +47,7 @@
 //!   a game added to Steam did.) Its run state is [`types::RunState`] (the
 //!   spike's WorkspaceState). `lastLaunched` stays in the document.
 //! - **Types.** Apps are an enum ([`types::AppId`]); `order` is an integer;
-//!   a project's `as` is `as_name`; optional flags (`agents`, `starter`,
+//!   a project's `as` is `as_name`; optional flags (`starter`,
 //!   `make`, `kiosk`…) are `bool`s left out when false. `bySlot` keeps its
 //!   order ([`indexmap::IndexMap`]). Sessions, streams and jobs lost their
 //!   customization and variant, and the sim's own fields (rng, faults, wake
@@ -87,7 +87,6 @@
 //!   desktop entries. Whether a wadspace is this machine's to edit is the
 //!   caller's to decide (the spike doesn't check either).
 
-pub mod agents;
 pub mod browser;
 pub mod catalog;
 pub mod check;

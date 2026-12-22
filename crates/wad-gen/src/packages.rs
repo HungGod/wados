@@ -129,7 +129,7 @@ pub fn needs(id: &str) -> Vec<&'static str> {
             Recipe::Feature(f) => vec![f.name],
             _ => vec![],
         };
-        // The Agents app runs its command line, not the extension.
+        // Its command line comes with it, for a terminal.
         if id == "ext-anthropic.claude-code" {
             under.push("claude-code");
         }

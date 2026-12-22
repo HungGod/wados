@@ -3,9 +3,8 @@
 // image), with VS Code, the Cactus browser, the command line with Rust (the
 // Rust tool: rustup and cargo) and Claude Code, the WadSpaces repo cloned
 // in, what compiling it needs (its RUN commands), the container tools its
-// host image is built and pushed with (podman, buildah, skopeo), and its
-// agents allowed to message the desktop. It's an ordinary wadspace
-// otherwise: add to it in the Builder, rename it, trash it.
+// host image is built and pushed with (podman, buildah, skopeo). It's
+// an ordinary wadspace otherwise: add to it in the Builder, rename it, trash it.
 
 use crate::commands::named_commands;
 use crate::edit::{Ctx, Library};
@@ -76,7 +75,6 @@ pub fn starter_wadspace(machine: &str, now: i64) -> crate::types::Wadspace {
     x.look.autostart = vec!["app:vscode".to_string()];
     x.look.layout.icons =
         ["app:vscode", "app:wadbrowser", "app:terminal", "project:wadspaces"].map(String::from).to_vec();
-    x.agents = true;
     x.starter = true;
     x.commands = wados_commands();
     x

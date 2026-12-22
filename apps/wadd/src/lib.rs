@@ -25,7 +25,7 @@
 
 pub mod access;
 pub mod account;
-pub mod agents;
+pub mod agents_gone;
 pub mod api;
 pub mod api_account;
 pub mod api_phase6;
@@ -249,8 +249,8 @@ impl Server {
                 builds.clone(),
                 person,
             );
-            // A notice told here reaches my other machines' bells too (an
-            // agent asking a question on one is heard on every screen).
+            // A notice told here reaches my other machines' bells too (a
+            // build done on one is heard on every screen).
             bus.relay_through(t.peers.clone());
             t
         });
@@ -415,18 +415,7 @@ impl Server {
             jobs.clone(),
             bus.clone(),
         );
-        let agents_dir = agents::sockets_dir(&d.state_dir, profile == Profile::System);
-        let agents = agents::MachineAgents::new(
-            &d.state_dir,
-            &agents_dir,
-            Arc::new(agents::Exec),
-            Arc::new(agents::RealHands { docs: docs.clone(), builds: builds.clone(), runs: runs.clone() }),
-            docs.clone(),
-            bus.clone(),
-        );
-        // An allowed sandbox can be streamed to whoever accepted it (a phone
-        // that isn't at this machine's screen).
-        agents.attach_streams(streams.clone());
+        agents_gone::clean(&d.state_dir, &docs);
         let server = server::ServerMode::new(&server_dir, runs.clone(), focus.clone(), seat, bus.clone());
         let state = Arc::new(AppState {
             machine,
@@ -453,7 +442,6 @@ impl Server {
             server,
             discs,
             steam,
-            agents,
             account,
             secret_files,
         });
@@ -491,7 +479,6 @@ impl Server {
             tokio::spawn(watch_machine(app.clone(), self.reconcile_every)),
             tokio::spawn(watch_screen(app.clone())),
             tokio::spawn(app.focus.clone().run()),
-            tokio::spawn(app.agents.clone().run()),
             tokio::spawn(app.secret_files.clone().run()),
             tokio::spawn(app.account.clone().run()),
             tokio::spawn(app.runs.clone().follow_browser_settings()),

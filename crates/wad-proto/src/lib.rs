@@ -83,77 +83,6 @@ pub struct MachineInfo {
     pub profile: Profile,
 }
 
-/// `GET /v1/agents`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Agents {
-    pub agents: Vec<wad_model::agents::Agent>,
-    pub sandboxes: Vec<wad_model::agents::Sandbox>,
-}
-
-/// Where an allowed sandbox is shown: here, in a window, or streamed to
-/// whoever accepted it (a phone, another machine).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AgentDisplay {
-    /// A window on this machine's screen: the person is here.
-    #[default]
-    Local,
-    /// Streamed (privately, over the tailnet) to the accepter's `share`.
-    Stream,
-}
-
-/// `POST /v1/agents`, a word to one (`.../say`), and an `allow`: where its
-/// sandbox is shown.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentSend {
-    #[serde(default)]
-    pub ws: String,
-    /// None for the actions (`{}`): only `say` has any.
-    #[serde(default)]
-    pub text: String,
-    /// `allow`: a window here, or streamed to the caller.
-    #[serde(default)]
-    pub display: AgentDisplay,
-}
-
-/// `POST /v1/agents/{id}/allow`: the sandbox made, and how to watch it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentAllowed {
-    /// Its wadspace (`sandbox-1`).
-    pub sandbox: String,
-    /// Its stream's one-tap link, when it was allowed to be streamed (the
-    /// person isn't at this machine's screen).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub share: Option<crate::StreamShare>,
-}
-
-#[cfg(test)]
-mod agent_wire {
-    use super::AgentSend;
-
-    #[test]
-    fn an_action_is_an_empty_body() {
-        let a: AgentSend = serde_json::from_str("{}").expect("Allow, Stop and Ship send {}");
-        assert_eq!((a.ws.as_str(), a.text.as_str()), ("", ""));
-        assert_eq!(a.display, super::AgentDisplay::Local, "a window here, unless it says");
-        let a: AgentSend = serde_json::from_str(r#"{"display":"stream"}"#).unwrap();
-        assert_eq!(a.display, super::AgentDisplay::Stream);
-    }
-}
-
-/// A verdict on a checklist's item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemMark {
-    pub item: String,
-    pub verdict: Option<wad_model::agents::Verdict>,
-    #[serde(default)]
-    pub note: String,
-}
-
 /// `GET|POST /v1/server`: server mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -318,8 +247,6 @@ pub enum Event {
     Updates(Box<Updates>),
     /// The disk, as `GET /v1/storage` has it.
     Storage(Box<Storage>),
-    /// Every agent and sandbox, as `GET /v1/agents` has them.
-    Agents(Box<Agents>),
     /// Server mode on or off.
     Server {
         on: bool,
@@ -353,7 +280,6 @@ impl Event {
             Event::Storage(_) => Some("storage".into()),
             Event::Focus { .. } => Some("focus".into()),
             Event::Server { .. } => Some("server".into()),
-            Event::Agents(_) => Some("agents".into()),
             Event::Library(_)
             | Event::Wadspace(_)
             | Event::WadspaceGone { .. }

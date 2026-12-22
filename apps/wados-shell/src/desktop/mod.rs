@@ -1931,15 +1931,6 @@ impl Desktop {
             .hint("A copy beside it, to change")
             .entry(),
         );
-        out.push(
-            MenuItem::new("agents", "Agents", "bot", {
-                let (i, on) = (i.clone(), !x.agents);
-                self.on(move |m| m.shell.op(Op::SetAgents { ws: i.clone(), on }, |_| {}))
-            })
-            .hint("They may message this desktop and ask for sandboxes")
-            .checked(x.agents)
-            .entry(),
-        );
         out.push(self.keep_paste_item(id));
         out.push(Entry::Sep);
         out.push(

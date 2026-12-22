@@ -14,7 +14,7 @@ use wad_proto::{Event, MachineInfo, RemoteNotice, SignInProvider};
 pub const RECENT: usize = 50;
 
 /// Told every notice, to pass on to my other machines (peers.rs's): an
-/// agent asking a question on one machine reaches the bell on every screen.
+/// build that's done on one machine reaches the bell on every screen.
 pub trait Relay: Send + Sync {
     fn notice(&self, n: &RemoteNotice);
 }
@@ -231,7 +231,7 @@ mod tests {
         let b = bus();
         let passed = Arc::new(Passed::default());
         b.relay_through(passed.clone());
-        b.publish(Event::notice(wad_proto::Level::Info, "Claude Code wants a sandbox", None));
+        b.publish(Event::notice(wad_proto::Level::Info, "A build is done", None));
         let n = passed.0.lock().unwrap().clone();
         assert_eq!(n.len(), 1, "it went on");
         assert!(n[0].id.is_some(), "with an id to tell it by");
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(passed.0.lock().unwrap().len(), 1, "not twice");
         // And it's shown here, as that machine's.
         let recent = b.recent_notices();
-        assert!(recent.iter().any(|r| r.title.contains("Claude Code wants a sandbox")), "{recent:?}");
+        assert!(recent.iter().any(|r| r.title.contains("A build is done")), "{recent:?}");
     }
 
     #[test]
@@ -252,7 +252,7 @@ mod tests {
             machine: Some("Studio".into()),
             id: Some("abc".into()),
             level: wad_proto::Level::Info,
-            title: "An agent is done".into(),
+            title: "A build is done".into(),
             body: None,
             icon: None,
         };
@@ -260,6 +260,6 @@ mod tests {
         b.adopt(n.clone());
         assert_eq!(b.recent_notices().len(), 1);
         // Its title says where it came from.
-        assert_eq!(b.recent_notices()[0].title, "Studio: An agent is done");
+        assert_eq!(b.recent_notices()[0].title, "Studio: A build is done");
     }
 }

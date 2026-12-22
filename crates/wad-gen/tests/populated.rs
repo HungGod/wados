@@ -21,7 +21,6 @@ fn machine() -> Machine {
     Machine {
         state_dir: "/var/lib/wados".into(),
         signins_dir: "/var/lib/wados/keys".into(),
-        agents_dir: "/run/wados/agents".into(),
         tz: "Australia/Melbourne".into(),
         secrets: vec!["github_token".into()],
         userns_base: Some(units::USERNS_BASE),
@@ -279,7 +278,6 @@ fn rootless_on_a_laptop() {
     let m = Machine {
         state_dir: "/home/sam/.local/state/wados".into(),
         signins_dir: "/home/sam/.local/state/wados/keys".into(),
-        agents_dir: "/run/wados/agents".into(),
         rootless_uid: Some(1000),
         screen_dir: Some("/run/user/1000/wados/screen".into()),
         pulse_dir: Some("/run/user/1000/pulse".into()),

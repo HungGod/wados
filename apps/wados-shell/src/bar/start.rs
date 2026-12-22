@@ -24,13 +24,12 @@ const MAX: usize = 8;
 /// A cell's width: a quarter of the menu.
 const CELL: i32 = 97;
 
-/// The machine's own apps in the menu, with what else finds one ("ai" finds Agents).
-const APPS: [(&str, &str, &[&str]); 7] = [
+/// The machine's own apps in the menu, with what else finds one ("web" finds WadBrowser).
+const APPS: [(&str, &str, &[&str]); 6] = [
     ("files", "Files", &[]),
     ("browser", "WadBrowser", &["browser", "web"]),
     ("terminal", "Terminal", &["shell", "console"]),
     ("settings", "Settings", &[]),
-    ("agents", "Agents", &["ai agents", "claude code", "claude"]),
     ("updates", "Updates", &[]),
     ("builder", "Builder", &[]),
 ];
@@ -345,7 +344,6 @@ impl Start {
                     b.present();
                 }
             }
-            "agents" => crate::peers::open_app(s, &["wados-agents"]),
             // Settings' System ▸ Updates.
             "updates" => crate::peers::open_app(s, &["wados-settings", "--page", "updates"]),
             _ => {}
@@ -359,7 +357,6 @@ fn icon_of(key: &str) -> &'static str {
         "browser" => "globe",
         "terminal" => "square-terminal",
         "settings" => "settings",
-        "agents" => "bot",
         "updates" => "download",
         _ => "blocks",
     }

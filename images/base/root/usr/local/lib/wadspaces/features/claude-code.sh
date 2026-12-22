@@ -1,6 +1,5 @@
 # Claude Code's command line, Anthropic's native build (claude.ai/install.sh,
-# no Node.js): what the Agents app runs in a wadspace, and a tool of its own
-# in a terminal. The installer sets it up in a home of its own; only the
+# no Node.js): a tool of its own in a terminal. The installer sets it up in a home of its own; only the
 # binary is kept, at /usr/local/bin/claude. It's updated as a package (CI
 # builds it again), so it doesn't update itself: managed settings say so.
 # It signs in with its key; nothing about an account is in the image.
