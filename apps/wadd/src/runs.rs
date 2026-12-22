@@ -136,6 +136,24 @@ pub const MOVES_LABEL: &str = "io.wadspaces.display";
 
 /// There when NVIDIA's own kernel driver runs the machine's card.
 const NVIDIA_DRIVER: &str = "/proc/driver/nvidia/version";
+/// What a container needs to use NVIDIA's driver (its device nodes, and the
+/// driver's own libraries, which must match it): a CDI spec, written at each
+/// start by NVIDIA's container toolkit (host/Containerfile.nvidia).
+const NVIDIA_SPEC: &str = "/run/cdi/nvidia.yaml";
+/// The spec's name for every NVIDIA card, as podman's `--device` takes it.
+const NVIDIA_DEVICES: &str = "nvidia.com/gpu=all";
+
+/// The graphics devices every wadspace gets.
+fn devices(dri: bool, nvidia: bool) -> Vec<String> {
+    let mut d = vec![];
+    if dri {
+        d.push("/dev/dri".to_string());
+    }
+    if nvidia {
+        d.push(NVIDIA_DEVICES.to_string());
+    }
+    d
+}
 /// The machine's DRM devices (its render nodes: `renderD*`).
 const DRM_CLASS: &str = "/sys/class/drm";
 /// A wallpaper's picture, at most.
@@ -161,6 +179,12 @@ impl Settings {
     pub fn new(config: &wad_config::Config, profile: wad_config::Profile) -> Self {
         let d = &config.daemon;
         let root = nix::unistd::geteuid().is_root();
+        // wadd starts after the service that writes the spec (wadd.service).
+        let nvidia = Path::new(NVIDIA_DRIVER).exists();
+        let gpu_spec = nvidia && Path::new(NVIDIA_SPEC).exists();
+        if nvidia && !gpu_spec {
+            tracing::warn!("no {NVIDIA_SPEC}: wadspaces draw in software (nvidia-cdi-refresh.service says why)");
+        }
         let machine = Machine {
             state_dir: d.state_dir.to_string_lossy().into_owned(),
             signins_dir: d.signins_dir.to_string_lossy().into_owned(),
@@ -170,12 +194,12 @@ impl Settings {
             rootless_uid: (!root).then_some(d.projects_uid),
             // Root inside a machine's wadspace isn't root on it.
             userns_base: (root && profile == wad_config::Profile::System).then_some(units::USERNS_BASE),
-            devices: if Path::new("/dev/dri").exists() { vec!["/dev/dri".into()] } else { vec![] },
+            devices: devices(Path::new("/dev/dri").exists(), gpu_spec),
             device_rules: vec![],
             screen_dir: config.display.enabled.then(|| d.screen_dir.to_string_lossy().into_owned()),
             pulse_dir: None,
             screens: 1,
-            software_render: Path::new(NVIDIA_DRIVER).exists() || no_3d(Path::new(DRM_CLASS)),
+            software_render: (nvidia && !gpu_spec) || no_3d(Path::new(DRM_CLASS)),
         };
         let home = match profile {
             wad_config::Profile::User => std::env::var_os("HOME").map(PathBuf::from),

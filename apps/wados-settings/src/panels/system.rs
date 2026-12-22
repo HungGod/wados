@@ -7,6 +7,8 @@
 //! - **Software Updates**: the Updates agent's page (`updates.rs`'s
 //!   [`updates_page`](super::updates::updates_page)), which System hands
 //!   wadd's events to; its row says where the update is.
+//! - **Graphics Driver** (with an NVIDIA card): the open one or NVIDIA's
+//!   own, each an image of WadOS, so it's changed as an update is.
 //! - **Date & Time**: timedated, over D-Bus (automatic time, the time
 //!   zone; polkit may say no, and the page says so), and the clock's
 //!   format (the settings).
@@ -17,12 +19,13 @@ use std::rc::{Rc, Weak};
 
 use gtk::{glib, prelude::*};
 use wad_desk::settings::Settings;
-use wad_gtk::form::{Choice, Segmented, Toggle, opt};
+use wad_gtk::form::{Choice, Dialog, Segmented, Toggle, opt};
 use wad_gtk::kit::{self, Group, Row, Tone, Variant};
-use wad_proto::{Event, MachineInfo, Updates};
+use wad_proto::{DriverAnswer, DriverSwitch, Event, Graphics, MachineInfo, Updates};
 use wad_wadd_client::Incoming;
 
 use super::updates::{UpdatesPage, updates_page};
+use crate::link::Link;
 use crate::panel::{Ctx, Panel, dump_labels};
 use crate::parts;
 
@@ -93,6 +96,16 @@ pub fn update_line(u: &Updates, now_ms: i64) -> String {
     match u.checked_at {
         Some(at) => format!("Up to date · checked {}", kit::ago(now_ms, at)),
         None => "Up to date".into(),
+    }
+}
+
+/// Which driver, and which from the next start.
+pub fn driver_line(g: &Graphics) -> String {
+    let name = |nvidia: bool| if nvidia { "NVIDIA’s driver" } else { "The open driver (nouveau)" };
+    match (&g.blocked, g.next != g.nvidia) {
+        (_, true) => format!("{}, then {} from the next restart", name(g.nvidia), name(g.next)),
+        (Some(why), _) if !g.nvidia => format!("{}. {why}", name(false)),
+        _ => name(g.nvidia).to_string(),
     }
 }
 
@@ -287,12 +300,20 @@ pub fn others(passwd: &str, login: &str) -> Vec<(String, String)> {
 
 pub fn make(ctx: &Ctx) -> Rc<dyn Panel> {
     let updates = updates_page(ctx);
-    Rc::new_cyclic(|me| System { me: me.clone(), updates, machine: RefCell::default(), ui: RefCell::default() })
+    Rc::new_cyclic(|me| System {
+        me: me.clone(),
+        updates,
+        link: ctx.link.clone(),
+        window: ctx.window.clone(),
+        machine: RefCell::default(),
+        ui: RefCell::default(),
+    })
 }
 
 struct Ui {
     stack: gtk::Stack,
     about_row: Row,
+    driver_row: Row,
     updates_row: Row,
     time_row: Row,
     device: gtk::Label,
@@ -309,6 +330,8 @@ struct Ui {
 pub struct System {
     me: Weak<System>,
     updates: Rc<UpdatesPage>,
+    link: Link,
+    window: gtk::ApplicationWindow,
     machine: RefCell<Option<MachineInfo>>,
     ui: RefCell<Option<Rc<Ui>>>,
 }
@@ -363,6 +386,130 @@ impl System {
             ui.big_time.set_label(&clock(n, s.clock.h24));
             ui.date.set_label(&n.format("%A %-d %B %Y").map(|s| s.to_string()).unwrap_or_default());
         }
+    }
+
+    fn read_driver(&self) {
+        let w = self.me.clone();
+        self.link.call(
+            |c| async move { c.graphics().await },
+            move |r| {
+                if let (Some(me), Ok(g)) = (w.upgrade(), r) {
+                    me.show_driver(&g);
+                }
+            },
+        );
+    }
+
+    fn show_driver(&self, g: &Graphics) {
+        let Some(ui) = self.ui() else { return };
+        let row = &ui.driver_row;
+        row.root.set_visible(g.nvidia_card || g.nvidia);
+        parts::set_subtitle(row, &driver_line(g));
+        while let Some(c) = row.ctl.first_child() {
+            row.ctl.remove(&c);
+        }
+        let waiting = g.next != g.nvidia;
+        let (label, id) = match (waiting, g.nvidia) {
+            (true, _) => ("Don’t switch", "driver-keep"),
+            (_, true) => ("Use the open driver…", "driver-open"),
+            (_, false) => ("Use NVIDIA’s…", "driver-nvidia"),
+        };
+        let b = kit::button(label, Variant::Secondary, None, true);
+        b.set_widget_name(id);
+        let busy = self.updates.state.borrow().updates.as_ref().is_some_and(|u| u.job.is_some());
+        b.set_sensitive(!busy && (waiting || g.nvidia || g.blocked.is_none()));
+        let (w, to) = (self.me.clone(), !g.nvidia);
+        b.connect_clicked(move |_| {
+            let Some(me) = w.upgrade() else { return };
+            if waiting { me.keep_driver() } else { me.ask_driver(to) }
+        });
+        row.ctl.append(&b);
+    }
+
+    fn driver_failed(&self, why: &str) {
+        if let Some(ui) = self.ui() {
+            parts::set_subtitle(&ui.driver_row, why);
+        }
+    }
+
+    fn keep_driver(&self) {
+        let w = self.me.clone();
+        self.link.call(
+            |c| async move { c.update_cancel().await },
+            move |r| {
+                let Some(me) = w.upgrade() else { return };
+                match r {
+                    Ok(_) => me.read_driver(),
+                    Err(e) => me.driver_failed(&e.message),
+                }
+            },
+        );
+    }
+
+    fn ask_driver(&self, nvidia: bool) {
+        let (title, text) = if nvidia {
+            (
+                "Use NVIDIA’s driver?",
+                "WadSpaces with NVIDIA’s own driver is downloaded now and starts when you next restart. If \
+                 something’s wrong with it, Software Updates goes back to the version before.",
+            )
+        } else {
+            (
+                "Use the open driver?",
+                "WadSpaces with the open driver (nouveau) is downloaded now and starts when you next restart.",
+            )
+        };
+        let w = self.me.clone();
+        Dialog::new(title)
+            .icon("cpu", Tone::Accent)
+            .text(text)
+            .button("cancel", "Cancel", Variant::Ghost)
+            .button("switch", "Download", Variant::Primary)
+            .cancel("cancel")
+            .named("driver-dialog")
+            .open(&self.window, move |_, id| {
+                if let (Some(me), "switch") = (w.upgrade(), id) {
+                    me.switch_driver(DriverSwitch { nvidia, older: false });
+                }
+            });
+    }
+
+    fn switch_driver(&self, to: DriverSwitch) {
+        let w = self.me.clone();
+        self.driver_failed("Looking for it…");
+        self.link.call(
+            move |c| async move { c.graphics_driver(to).await },
+            move |r| {
+                let Some(me) = w.upgrade() else { return };
+                match r {
+                    Ok(DriverAnswer::Started(_)) => me.read_driver(),
+                    Ok(DriverAnswer::Older(v)) => me.ask_older(to, &v.version),
+                    Err(e) => me.driver_failed(&e.message),
+                }
+            },
+        );
+    }
+
+    /// The image with that driver is older than what's running.
+    fn ask_older(&self, to: DriverSwitch, version: &str) {
+        self.read_driver();
+        let w = self.me.clone();
+        Dialog::new("That’s an older version")
+            .icon("rotate-ccw", Tone::Warn)
+            .text(&format!(
+                "The newest WadSpaces with that driver is {version}, older than the {} you’re on. Switching goes \
+                 back to it until a newer one is out.",
+                self.version()
+            ))
+            .button("cancel", "Cancel", Variant::Ghost)
+            .button("switch", "Switch anyway", Variant::Secondary)
+            .cancel("cancel")
+            .named("driver-older-dialog")
+            .open(&self.window, move |_, id| {
+                if let (Some(me), "switch") = (w.upgrade(), id) {
+                    me.switch_driver(DriverSwitch { older: true, ..to });
+                }
+            });
     }
 
     fn read_time(&self) {
@@ -468,6 +615,10 @@ impl Panel for System {
             });
             g.add(&r.root);
         }
+        // Only on a machine with an NVIDIA card (wadd says).
+        let driver_row = Row::new(Some("cpu"), Tone::Plain, "Graphics Driver", "").named("sys-driver");
+        driver_row.root.set_visible(false);
+        g.add(&driver_row.root);
         main.add(&g.root);
         stack.add_named(&main.root, Some("main"));
 
@@ -635,6 +786,7 @@ impl Panel for System {
         *self.ui.borrow_mut() = Some(Rc::new(Ui {
             stack: stack.clone(),
             about_row,
+            driver_row,
             updates_row,
             time_row,
             device,
@@ -648,6 +800,7 @@ impl Panel for System {
             time_note,
         }));
         self.lines();
+        self.read_driver();
         let w = self.me.clone();
         glib::timeout_add_seconds_local(5, move || {
             let Some(me) = w.upgrade() else { return glib::ControlFlow::Break };
@@ -663,6 +816,9 @@ impl Panel for System {
         self.updates.on_event(event);
         if let Incoming::Event(Event::Machine(m)) = event {
             *self.machine.borrow_mut() = Some(m.clone());
+        }
+        if matches!(event, Incoming::Event(Event::Updates(_))) {
+            self.read_driver();
         }
         if matches!(event, Incoming::Event(Event::Machine(_) | Event::Updates(_))) {
             self.lines();
@@ -725,6 +881,16 @@ mod tests {
         assert_eq!(pci_name(ids, "8086", "ffff"), Some("Intel Corporation".into()));
         let pw = "root:x:0:0:root:/root:/bin/bash\nsam:x:1000:1000:Sam Wad:/home/sam:/bin/bash\nkid:x:1001:1001::/home/kid:/bin/bash\nsvc:x:1002:1002::/:/sbin/nologin\n";
         assert_eq!(others(pw, "sam"), [("kid".to_string(), "kid".to_string())]);
+    }
+
+    #[test]
+    fn the_driver_line() {
+        let g = Graphics { nvidia_card: true, ..Graphics::default() };
+        assert_eq!(driver_line(&g), "The open driver (nouveau)");
+        let to = Graphics { next: true, ..g.clone() };
+        assert_eq!(driver_line(&to), "The open driver (nouveau), then NVIDIA’s driver from the next restart");
+        let no = Graphics { blocked: Some("Secure Boot is on".into()), ..g };
+        assert_eq!(driver_line(&no), "The open driver (nouveau). Secure Boot is on");
     }
 
     #[test]

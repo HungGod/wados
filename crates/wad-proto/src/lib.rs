@@ -42,7 +42,7 @@ pub use tailnet::{
     Answer, DeviceKind, DriveState, RemoteHello, RemoteMachine, RemoteNotice, RemoteTrust, Tailnet, TailnetAsk,
     TailnetDevice, TailnetState, TrustAnswer, TrustBook,
 };
-pub use updates::{Base, Bases, UpdateProgress, UpdateSource, Updates, Version};
+pub use updates::{Base, Bases, DriverAnswer, DriverSwitch, Graphics, UpdateProgress, UpdateSource, Updates, Version};
 
 /// The edits themselves (wad_model's), for callers that only depend on wad-proto.
 pub mod wad_model_op {

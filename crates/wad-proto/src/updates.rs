@@ -12,6 +12,8 @@
 //! | `POST /v1/update/cancel` | drops what's staged (it stays on `booted`) → [`Updates`] |
 //! | `POST /v1/update/rollback` | stages `rollback` → [`Updates`] |
 //! | `POST /v1/update/source` ([`UpdateSource`]) | where a newer WadOS comes from → [`Updates`] |
+//! | `GET /v1/graphics` | which graphics driver it runs ([`Graphics`]) |
+//! | `POST /v1/graphics` ([`DriverSwitch`]) | moves to the image with the other driver, from the next start → [`DriverAnswer`] |
 //! | `GET /v1/bases` | the base images here ([`Bases`]) |
 //! | `POST /v1/bases/refresh` | pulls them again now: a Pull job, a stage per base → `JobInfo` |
 //!
@@ -84,6 +86,42 @@ pub struct Updates {
     /// look there).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pushed: Option<Version>,
+}
+
+/// `GET /v1/graphics`: which graphics driver this machine runs. NVIDIA's own
+/// comes in an image of its own, beside the one with the open drivers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Graphics {
+    /// There's an NVIDIA card: a choice to make.
+    pub nvidia_card: bool,
+    /// It runs the image with NVIDIA's driver now.
+    pub nvidia: bool,
+    /// ... and from its next start.
+    pub next: bool,
+    /// Why it can't move to NVIDIA's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+}
+
+/// `POST /v1/graphics`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriverSwitch {
+    /// NVIDIA's own driver, or the open one.
+    pub nvidia: bool,
+    /// Even to an image older than the one it runs.
+    #[serde(default)]
+    pub older: bool,
+}
+
+/// What came of it: the Update job, or that the image there is older than
+/// what's running, which is the person's to say yes to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DriverAnswer {
+    Started(Box<crate::JobInfo>),
+    Older(Version),
 }
 
 /// One of WadOS's images (bootc's deployment).

@@ -131,7 +131,8 @@ pub struct Machine {
     pub rootless_uid: Option<u32>,
     /// Rootful podman: the first of the machine's ids for wadspaces ([`USERNS_BASE`]).
     pub userns_base: Option<u32>,
-    /// Devices every wadspace gets (`/dev/dri`, when there is one).
+    /// Devices every wadspace gets (`/dev/dri`, when there is one; NVIDIA's
+    /// by their CDI name, `nvidia.com/gpu=all`).
     pub devices: Vec<String>,
     /// Device cgroup rules for devices wadd hands over while one runs on the screen.
     pub device_rules: Vec<String>,
@@ -141,7 +142,7 @@ pub struct Machine {
     pub pulse_dir: Option<String>,
     /// The machine's screens: its compositor draws one window per screen.
     pub screens: u32,
-    /// Draw in software: NVIDIA's own driver (the images haven't its libraries), or a GPU
+    /// Draw in software: NVIDIA's own driver with no CDI spec to share it by, or a GPU
     /// with no 3D (a VM's virtio GPU without virgl), where wlroots won't fall back by itself.
     pub software_render: bool,
 }

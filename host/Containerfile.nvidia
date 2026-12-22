@@ -46,7 +46,8 @@ RUN --mount=type=secret,id=mok_key --mount=type=secret,id=mok_der \
     ls -l /kmods
 
 FROM ${BASE}
-# "test": signed with host/build.sh --test-key's throwaway key.
+# "test": signed with host/build.sh --test-key's throwaway key; "local":
+# with the key it made on this machine.
 ARG MOK=wados
 LABEL org.opencontainers.image.title="WadOS host (NVIDIA)" \
       io.wados.variant="nvidia"
@@ -60,7 +61,7 @@ RUN dnf -y install --setopt=install_weak_deps=False \
       "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm" \
     && dnf -y install --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
       /tmp/kmods/kmod-nvidia-*.rpm xorg-x11-drv-nvidia xorg-x11-drv-nvidia-libs \
-      xorg-x11-drv-nvidia-cuda-libs libva-nvidia-driver egl-wayland egl-gbm \
+      xorg-x11-drv-nvidia-cuda-libs xorg-x11-drv-nvidia-cuda libva-nvidia-driver egl-wayland egl-gbm \
     && dnf -y remove rpmfusion-free-release rpmfusion-nonfree-release \
     && dnf clean all \
     && kver="$(ls /usr/lib/modules)" && depmod "${kver}" \
@@ -72,6 +73,22 @@ RUN dnf -y install --setopt=install_weak_deps=False \
     && install -D -m 0644 /tmp/kmods/wados-mok.der /usr/share/wados/mok/wados-mok.der \
     && rm -rf /tmp/kmods
 
+# The card in wadspaces: NVIDIA's container toolkit (its base package: no
+# container runtime of its own) writes at each start what a container needs
+# of the driver (/run/cdi/nvidia.yaml), and wadd hands it to each wadspace.
+# 1.20.2's specs stop containers with ids of their own, as wadspaces have,
+# from starting. Its repository's signed, its packages aren't checked on
+# their own (NVIDIA's own .repo file says so too).
+RUN curl -fsSL https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo \
+      -o /etc/yum.repos.d/nvidia-container-toolkit.repo \
+    && dnf -y install --setopt=install_weak_deps=False 'nvidia-container-toolkit-base >= 1.20.3' \
+    && rm /etc/yum.repos.d/nvidia-container-toolkit.repo && dnf clean all \
+    && command -v nvidia-smi nvidia-ctk nvidia-cdi-hook \
+    && systemctl enable nvidia-cdi-refresh.service nvidia-cdi-refresh.path
+# SELinux: wadspaces may use the card's device nodes.
+COPY usr/share/selinux/packages/wados/wados-nvidia.cil /usr/share/selinux/packages/wados/wados-nvidia.cil
+RUN semodule -i /usr/share/selinux/packages/wados/wados-nvidia.cil && semodule -l | grep -qx wados-nvidia
+
 # nouveau kept away (in the initramfs too), NVIDIA's own driving the screen.
 RUN printf '%s\n' \
       '# NVIDIA'"'"'s own driver instead of nouveau (host/Containerfile.nvidia).' \
@@ -80,6 +97,6 @@ RUN printf '%s\n' \
     && python3 -c 'import os; [os.setxattr(p, "user.component", b"wados") for p in ("/usr/lib/bootc/kargs.d/20-wados-nvidia.toml", "/usr/share/wados/mok/wados-mok.der")]' \
     && rm -rf /var/log/dnf5.log* /var/lib/dnf /var/cache/libdnf5 /run/dnf
 
-# Which key signed it: "test" (host/build.sh --test-key) is never pushed.
+# Which key signed it: "test" and "local" are never pushed (host/build.sh).
 LABEL io.wados.mok="${MOK}"
 RUN bootc container lint

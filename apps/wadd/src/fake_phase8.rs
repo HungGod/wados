@@ -755,8 +755,12 @@ impl Updates for Sample {
         me.info(&job)
     }
 
-    async fn use_nvidia(&self) -> Result<JobInfo, ApiError> {
-        self.apply().await
+    async fn graphics(&self) -> Result<proto::Graphics, ApiError> {
+        Ok(proto::Graphics { nvidia_card: true, ..Default::default() })
+    }
+
+    async fn driver(&self, _: proto::DriverSwitch) -> Result<proto::DriverAnswer, ApiError> {
+        self.apply().await.map(|j| proto::DriverAnswer::Started(Box::new(j)))
     }
 }
 

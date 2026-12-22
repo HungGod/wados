@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::json;
 use wad_model::JobStatus;
-use wad_proto::MachineInfo;
+use wad_proto::{DriverAnswer, DriverSwitch, MachineInfo};
 
 use super::*;
 use crate::api_phase8::Updates as _;
@@ -264,7 +264,7 @@ impl Bootc for FakeBootc {
                     _ => return Err(format!("no such command: {line}")),
                 };
                 let found = if transport == "registry" {
-                    m.remote.clone().filter(|r| r.image == image)
+                    m.remote.clone().filter(|r| r.image == image).or_else(|| m.switchable.get(&image).cloned())
                 } else {
                     m.switchable.get(&image).cloned()
                 };
@@ -440,6 +440,8 @@ fn up_with(m: Machine, images: FakeImages, f: impl FnOnce(&mut FakeBootc, &mut S
         first: Duration::from_secs(3600),
         tick: Duration::from_millis(5),
         schedule: true,
+        nvidia_card: false,
+        secure_boot: false,
         bases: vec![
             BaseImage::new("Fedora 44 base", "localhost/wados-base:44"),
             BaseImage::new("Stream sidecar", "localhost/wados-stream:44"),
@@ -1011,15 +1013,81 @@ async fn the_daily_look_is_quiet_unless_a_newer_base_is_published() {
     assert_eq!(up.images.here.lock().unwrap()["localhost/wados-base:44"].0, "sha256:base-published");
 }
 
-#[test]
-fn the_nvidia_image_is_beside_the_plain_one() {
-    assert_eq!(
-        nvidia_image("ghcr.io/hunggod/wados-host:latest").as_deref(),
-        Some("ghcr.io/hunggod/wados-host-nvidia:latest")
-    );
-    // On it already, or not one of ours: nothing to move to.
-    assert_eq!(nvidia_image("ghcr.io/hunggod/wados-host-nvidia:latest"), None);
-    assert_eq!(nvidia_image("quay.io/fedora/fedora-bootc:44"), None);
+/// An NVIDIA machine on the plain image, with both images on the registry.
+fn with_a_card(images: FakeImages) -> Up {
+    images.registry.lock().unwrap().extend([
+        (NV.to_string(), Version { image: NV.into(), ..v("44.20261104.0", "nv") }),
+        (PLAIN.to_string(), Version { image: PLAIN.into(), ..v("44.20261105.0", "next") }),
+    ]);
+    let mut m = machine();
+    m.switchable.insert(NV.into(), Version { image: NV.into(), ..v("44.20261104.0", "nv") });
+    m.switchable.insert("localhost/wados-host-nvidia@mine".into(), v("44.20261106.0", "mine"));
+    up_with(m, images, |_, s| s.nvidia_card = true)
+}
+
+const NV: &str = "ghcr.io/hunggod/wados-host-nvidia:latest";
+const PLAIN: &str = "ghcr.io/hunggod/wados-host:latest";
+const NVIDIA: DriverSwitch = DriverSwitch { nvidia: true, older: false };
+
+fn started(a: DriverAnswer) -> JobInfo {
+    match a {
+        DriverAnswer::Started(j) => *j,
+        DriverAnswer::Older(v) => panic!("older: {v:?}"),
+    }
+}
+
+#[tokio::test]
+async fn to_nvidias_driver_and_back() {
+    let up = with_a_card(FakeImages::default());
+    let g = up.u.graphics().await.unwrap();
+    assert!(g.nvidia_card && !g.nvidia && !g.next && g.blocked.is_none(), "{g:?}");
+    let j = up.ended(&started(up.u.driver(NVIDIA).await.unwrap())).await;
+    assert_eq!(j.job.status, JobStatus::Done, "{:?}", j.job);
+    assert!(up.calls().contains(&format!("bootc switch {NV}")), "{:?}", up.calls());
+    let g = up.u.graphics().await.unwrap();
+    assert!(!g.nvidia && g.next, "from the next start: {g:?}");
+    assert!(up.u.driver(NVIDIA).await.is_err(), "it's on its way already");
+    // The plain image's update isn't found over it while it waits.
+    up.until(|u| u.job.is_none()).await;
+    assert_eq!(up.u.status().await.unwrap().available, None);
+}
+
+#[tokio::test]
+async fn an_older_image_is_asked_about_first() {
+    let up = with_a_card(FakeImages::default());
+    up.bootc.m.lock().unwrap().booted = v("44.20261109.0", "newer");
+    let DriverAnswer::Older(old) = up.u.driver(NVIDIA).await.unwrap() else { panic!("not asked") };
+    assert_eq!(old.version, "44.20261104.0");
+    assert!(!up.calls().iter().any(|c| c.starts_with("bootc switch")));
+    let j = started(up.u.driver(DriverSwitch { older: true, ..NVIDIA }).await.unwrap());
+    assert_eq!(up.ended(&j).await.job.status, JobStatus::Done);
+}
+
+#[tokio::test]
+async fn nvidias_driver_from_this_machines_builds() {
+    let up = with_a_card(FakeImages::default());
+    up.u.source(UpdateSource::Local).await.unwrap();
+    let e = up.u.driver(NVIDIA).await.unwrap_err();
+    assert!(e.message.contains("--variant nvidia"), "{}", e.message);
+    up.images.in_wadspaces.lock().unwrap().push((
+        "wad-w".into(),
+        "localhost/wados-host-nvidia:latest".into(),
+        "mine".into(),
+        "44.20261106.0".into(),
+    ));
+    let j = up.ended(&started(up.u.driver(NVIDIA).await.unwrap())).await;
+    assert_eq!(j.job.status, JobStatus::Done, "{:?}", j.job);
+    assert_eq!(up.images.imports.lock().unwrap().len(), 1, "copied out of the wadspace");
+    let to = "bootc switch --transport containers-storage localhost/wados-host-nvidia@mine";
+    assert!(up.calls().iter().any(|c| c == to), "{:?}", up.calls());
+}
+
+#[tokio::test]
+async fn no_nvidia_driver_where_it_wouldnt_load() {
+    let up = up_with(machine(), FakeImages::default(), |_, _| {});
+    assert!(up.u.driver(NVIDIA).await.unwrap_err().message.contains("no NVIDIA card"));
+    let up = up_with(machine(), FakeImages::default(), |_, s| (s.nvidia_card, s.secure_boot) = (true, true));
+    assert!(up.u.driver(NVIDIA).await.unwrap_err().message.contains("Secure Boot"));
 }
 
 /// The machine's case (phase 13): the image was private, so a check signed in; then it was made

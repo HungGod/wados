@@ -136,6 +136,16 @@ impl Wadd {
         self.post("/v1/update/source", &source).await
     }
 
+    /// Which graphics driver it runs (`GET /v1/graphics`).
+    pub async fn graphics(&self) -> Result<wad_proto::Graphics, Failure> {
+        self.get("/v1/graphics").await
+    }
+
+    /// Moves to the image with the other driver (`POST /v1/graphics`).
+    pub async fn graphics_driver(&self, to: wad_proto::DriverSwitch) -> Result<wad_proto::DriverAnswer, Failure> {
+        self.post("/v1/graphics", &to).await
+    }
+
     /// The base images here (`GET /v1/bases`).
     pub async fn bases(&self) -> Result<Bases, Failure> {
         self.get("/v1/bases").await

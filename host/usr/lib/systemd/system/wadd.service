@@ -5,7 +5,9 @@
 [Unit]
 Description=WadSpaces machine daemon (wadd)
 Requires=wadd.socket
-After=wadd.socket podman.socket network-online.target
+# nvidia-cdi-refresh: only in the image with NVIDIA's driver. What wadspaces
+# get of the card is in the spec it writes.
+After=wadd.socket podman.socket network-online.target nvidia-cdi-refresh.service
 Wants=podman.socket network-online.target
 
 [Service]

@@ -58,7 +58,8 @@
 //!
 //! **Where a newer WadOS comes from** ([`UpdateSource`]). Each source names
 //! an image in the machine's own family (`wados-host`, or
-//! `wados-host-nvidia` on an NVIDIA machine):
+//! `wados-host-nvidia` with NVIDIA's driver, chosen in Settings ▸ System:
+//! `POST /v1/graphics`, staged from the same source as an update):
 //!
 //! - **GitHub's** (and **pushed**, the WadOS wadspace's push to the same
 //!   tag): `ghcr.io/hunggod/<family>:latest`. While bootc follows it, the
@@ -128,20 +129,27 @@ const NVIDIA_IMAGE: &str = "wados-host-nvidia";
 /// This machine's own builds of it (`host/build.sh image`), and the NVIDIA one's.
 const LOCAL_HOST_IMAGE: &str = "localhost/wados-host";
 
-/// Which host image `host` runs: NVIDIA's (`wados-host-nvidia`), else the
-/// plain one. A machine stays in its family whatever the source.
+/// Which host image `host` runs from its next start: NVIDIA's
+/// (`wados-host-nvidia`), else the plain one. It's what bootc follows, which
+/// a driver chosen but not started yet is already; what's booted when that's
+/// no image of ours. Updates stay in it, whatever their source.
 fn family(host: &Host) -> &'static str {
-    let nvidia = |i: &str| i.contains(NVIDIA_IMAGE);
-    if nvidia(&host.image) || host.booted.as_ref().is_some_and(|b| nvidia(&b.image)) {
-        NVIDIA_IMAGE
-    } else {
-        HOST_IMAGE
-    }
+    let booted = host.booted.as_ref().map_or("", |b| b.image.as_str());
+    family_of(if host.image.contains(HOST_IMAGE) { &host.image } else { booted })
+}
+
+fn family_of(image: &str) -> &'static str {
+    if image.contains(NVIDIA_IMAGE) { NVIDIA_IMAGE } else { HOST_IMAGE }
+}
+
+/// The registry's image of `family`.
+fn published_host(family: &str) -> String {
+    format!("{PUBLISHED}{family}:latest")
 }
 
 /// Where GitHub's CI (and the WadOS wadspace's push) publishes `host`'s image.
 fn registry_target(host: &Host) -> String {
-    format!("{PUBLISHED}{}:latest", family(host))
+    published_host(family(host))
 }
 
 /// bootc follows `target` from its registry (so `bootc upgrade` updates it),
@@ -205,15 +213,6 @@ fn newer(a: &Version, b: &Version) -> bool {
     } else {
         true
     }
-}
-
-/// The host image with NVIDIA's driver beside `booted` (same registry and
-/// tag), if `booted` is the plain one.
-pub fn nvidia_image(booted: &str) -> Option<String> {
-    if booted.contains(NVIDIA_IMAGE) || !booted.contains(HOST_IMAGE) {
-        return None;
-    }
-    Some(booted.replacen(HOST_IMAGE, NVIDIA_IMAGE, 1))
 }
 
 /// Drops a staged deployment (bootc has no verb for it): ostree's index 0 is the staged one.
@@ -918,6 +917,18 @@ pub fn published(local: &str) -> String {
     }
 }
 
+/// Secure Boot, as the firmware says it (its variable's value follows four
+/// bytes of attributes).
+fn secure_boot(efivars: &Path) -> bool {
+    std::fs::read_dir(efivars)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("SecureBoot-"))
+        .and_then(|e| std::fs::read(e.path()).ok())
+        .is_some_and(|b| b.get(4) == Some(&1))
+}
+
 // ------------------------------------------------------------ the service
 
 /// What the updates are told of, beyond their own state.
@@ -934,6 +945,10 @@ pub struct Settings {
     pub tick: Duration,
     /// Check and refresh by themselves (a machine's wadd; not a laptop's).
     pub schedule: bool,
+    /// There's an NVIDIA card (so a driver to choose).
+    pub nvidia_card: bool,
+    /// Secure Boot is on: a driver it doesn't trust the key of won't load.
+    pub secure_boot: bool,
     pub bases: Vec<BaseImage>,
 }
 
@@ -948,6 +963,8 @@ impl Settings {
             // Well under EVERY, so a due check runs close to when it's due.
             tick: Duration::from_secs(60),
             schedule: profile == wad_config::Profile::System,
+            nvidia_card: crate::remote::gpu(Path::new("/sys/class/drm")).as_deref() == Some("NVIDIA"),
+            secure_boot: secure_boot(Path::new("/sys/firmware/efi/efivars")),
             bases: vec![
                 BaseImage::new("Fedora 44 base", wad_gen::BASE_IMAGE),
                 BaseImage::new("Stream sidecar", &config.streaming.image),
@@ -1218,22 +1235,19 @@ impl HostUpdates {
         me.info(&job)
     }
 
-    /// Moves to the image with NVIDIA's driver: staged for the next start,
-    /// as an update is, and later updates come from it.
-    fn nvidia_job(&self, image: String) -> Result<JobInfo, ApiError> {
+    /// Moves to the image with the other graphics driver: staged for the
+    /// next start, as an update is, and later updates come from it.
+    /// `local`: this machine built it, and who has it ([`St::local_in`]).
+    fn driver_job(&self, nvidia: bool, to: Version, local: Option<Option<String>>) -> Result<JobInfo, ApiError> {
         let me = &self.0;
-        me.can_update()?;
+        let what = if nvidia { "NVIDIA’s graphics driver" } else { "The open graphics driver" };
         let job = {
             let mut st = me.st.lock().unwrap();
             if let Some(j) = &st.job {
                 return Err(busy("An update", j));
             }
-            let job = me.jobs.create(
-                JobKind::Update,
-                "Installing NVIDIA's graphics image",
-                "wados",
-                &labelled(proto::updates::APPLY),
-            );
+            let title = format!("{what}: WadSpaces {}", to.version);
+            let job = me.jobs.create(JobKind::Update, &title, "wados", &labelled(proto::updates::APPLY));
             st.job = Some(job.clone());
             job
         };
@@ -1248,13 +1262,24 @@ impl HostUpdates {
                 }))
             };
             inner.jobs.running(&id);
-            let r = inner.switch(&id, &image).await;
+            let r = {
+                let _one = inner.lock.lock().await;
+                match local {
+                    Some(from) => inner.switch_to_build(&id, &to, from).await,
+                    None => inner.switch_locked(&id, &to.image, false).await,
+                }
+            };
+            if r.is_ok() {
+                // What was found was the other image's.
+                inner.st.lock().unwrap().found = None;
+                inner.look_local(None).await;
+            }
             drop(gone);
             inner.jobs.finish(&id, r.clone());
             if r.is_ok() {
                 inner.notice(
                     Level::Ok,
-                    "NVIDIA's graphics image is ready".to_string(),
+                    format!("{what} is ready"),
                     "Restart to start it.",
                     "download",
                     Some(NoticeAction::new("Restart", "power.restart", &[])),
@@ -1530,6 +1555,19 @@ impl Inner {
     /// machine's store, and the wadspaces' own podman), kept for the page.
     async fn look_local(&self, job: Option<&str>) {
         let family = family(&self.st.lock().unwrap().host.clone().unwrap_or_default());
+        let (local, from) = self.newest_build(family).await.map_or((None, None), |(v, c)| (Some(v), c));
+        if let (Some(job), Some(v)) = (job, &local) {
+            let where_ = from.as_deref().map_or("this machine's store".to_string(), |c| format!("{c}'s podman"));
+            self.jobs.line(job, &format!("» this machine's newest build: {} ({where_})", v.version));
+        }
+        let mut st = self.st.lock().unwrap();
+        st.local = local;
+        st.local_in = from;
+    }
+
+    /// The newest this machine built of `family`, and the wadspace whose own
+    /// podman has it (none: the machine's store).
+    async fn newest_build(&self, family: &str) -> Option<(Version, Option<String>)> {
         let mut images: Vec<(Option<String>, ImageInfo)> = match self.images.all().await {
             Ok(all) => all.into_iter().map(|i| (None, i)).collect(),
             Err(e) => {
@@ -1541,14 +1579,17 @@ impl Inner {
             Ok(built) => images.extend(built.into_iter().map(|(c, i)| (Some(c), i))),
             Err(e) => tracing::info!("updates: the wadspaces' images: {e}"),
         }
-        let (local, from) = newest_local(family, &images).map_or((None, None), |(v, c)| (Some(v), c));
-        if let (Some(job), Some(v)) = (job, &local) {
-            let where_ = from.as_deref().map_or("this machine's store".to_string(), |c| format!("{c}'s podman"));
-            self.jobs.line(job, &format!("» this machine's newest build: {} ({where_})", v.version));
+        newest_local(family, &images)
+    }
+
+    /// What `target`'s registry has.
+    async fn on_registry(&self, target: &str) -> Res<Version> {
+        let token = if target.starts_with(&format!("{GHCR}/")) { self.images.token().await } else { None };
+        // Without a login first (a public image needs none), then with one if refused.
+        match self.images.remote(target, None).await {
+            Err(e) if refused(&e) && token.is_some() => self.images.remote(target, token).await,
+            r => r,
         }
-        let mut st = self.st.lock().unwrap();
-        st.local = local;
-        st.local_in = from;
     }
 
     /// The check, but by wadd itself: this machine's own build, or GitHub's
@@ -1560,13 +1601,7 @@ impl Inner {
             UpdateSource::Local => (self.st.lock().unwrap().local.clone(), None),
             UpdateSource::Github | UpdateSource::Pushed => {
                 self.jobs.line(job, &format!("» {target}, from its registry"));
-                let token = if target.starts_with(&format!("{GHCR}/")) { self.images.token().await } else { None };
-                // Without a login first (a public image needs none), then with one if refused.
-                let r = match self.images.remote(target, None).await {
-                    Err(e) if refused(&e) && token.is_some() => self.images.remote(target, token).await,
-                    r => r,
-                };
-                match r {
+                match self.on_registry(target).await {
                     Ok(v) => {
                         self.jobs.line(job, &format!("» it has {}", v.version));
                         (Some(v), None)
@@ -1616,15 +1651,8 @@ impl Inner {
         Ok(self.publish())
     }
 
-    /// `bootc switch` to an image on a registry: its download and staging
-    /// (it says no progress).
-    async fn switch(self: &Arc<Self>, job: &str, image: &str) -> Res<()> {
-        let _one = self.lock.lock().await;
-        self.switch_locked(job, image, false).await
-    }
-
-    /// `switch`, with the lock already held (apply has it). `local`: the
-    /// image is in the machine's podman store (this machine's build), not
+    /// `bootc switch`: its download and staging (it says no progress). The
+    /// caller holds the lock. `local`: the image is in the machine's podman store (this machine's build), not
     /// on a registry.
     async fn switch_locked(self: &Arc<Self>, job: &str, image: &str, local: bool) -> Res<()> {
         self.jobs.stage(job, "download", PartState::Working, None);
@@ -1663,6 +1691,36 @@ impl Inner {
         Ok(())
     }
 
+    /// `bootc switch` to one of this machine's builds, copied out of the
+    /// wadspace that built it first (`from`). The caller holds the lock.
+    async fn switch_to_build(self: &Arc<Self>, job: &str, next: &Version, from: Option<String>) -> Res<()> {
+        let id = next.digest.clone().ok_or("this machine's build has no image id")?;
+        let id = id.trim_start_matches("sha256:").to_string();
+        self.jobs.line(job, &format!("» from this machine's builds: {}", next.version));
+        if let Some(container) = from {
+            self.jobs.stage(job, "download", PartState::Working, None);
+            self.jobs.line(job, &format!("» copying it out of {container}'s podman"));
+            let (jobs, id_) = (self.jobs.clone(), job.to_string());
+            let on: OnLine = Box::new(move |l| {
+                if !l.trim().is_empty() {
+                    jobs.line(&id_, l);
+                }
+            });
+            if let Err(e) = self.images.import(&container, &id, &next.image, on).await {
+                let e = format!("couldn't copy it out of {container}: {e}");
+                self.failed(&e);
+                self.publish();
+                return Err(e);
+            }
+            // In the machine's store now: a later apply needs no copy.
+            self.st.lock().unwrap().local_in = None;
+        }
+        // `name@<image id>` (containers-storage's own form): the id pins
+        // it, so a build made after the check can't be a surprise.
+        let image = format!("{}@{id}", repo_of(&next.image));
+        self.switch_locked(job, &image, true).await
+    }
+
     /// What bootc staged, once a switch is done.
     async fn staged(&self, job: &str) -> Res<Version> {
         let u = self.refresh().await?;
@@ -1684,31 +1742,7 @@ impl Inner {
         // it), nothing downloaded.
         if source == UpdateSource::Local {
             let next = next.ok_or("Nothing to apply: this machine has built nothing newer")?;
-            let id = next.digest.clone().ok_or("this machine's build has no image id")?;
-            let id = id.trim_start_matches("sha256:").to_string();
-            self.jobs.line(job, &format!("» from this machine's builds: {}", next.version));
-            if let Some(container) = local_in {
-                self.jobs.stage(job, "download", PartState::Working, None);
-                self.jobs.line(job, &format!("» copying it out of {container}'s podman"));
-                let (jobs, id_) = (self.jobs.clone(), job.to_string());
-                let on: OnLine = Box::new(move |l| {
-                    if !l.trim().is_empty() {
-                        jobs.line(&id_, l);
-                    }
-                });
-                if let Err(e) = self.images.import(&container, &id, &next.image, on).await {
-                    let e = format!("couldn't copy it out of {container}: {e}");
-                    self.failed(&e);
-                    self.publish();
-                    return Err(e);
-                }
-                // In the machine's store now: a later apply needs no copy.
-                self.st.lock().unwrap().local_in = None;
-            }
-            // `name@<image id>` (containers-storage's own form): the id pins
-            // it, so a build made after the check can't be a surprise.
-            let image = format!("{}@{id}", repo_of(&next.image));
-            self.switch_locked(job, &image, true).await?;
+            self.switch_to_build(job, &next, local_in).await?;
             return self.staged(job).await;
         }
         // GitHub's (or the pushed) image, while bootc follows another (this
@@ -1913,11 +1947,73 @@ impl crate::api_phase8::Updates for HostUpdates {
         self.apply_job()
     }
 
-    async fn use_nvidia(&self) -> Result<JobInfo, ApiError> {
-        let booted = self.status().await?.booted.image;
-        let image = nvidia_image(&booted)
-            .ok_or_else(|| ApiError::conflict(format!("{booted} has no NVIDIA image beside it")))?;
-        self.nvidia_job(image)
+    async fn graphics(&self) -> Result<proto::Graphics, ApiError> {
+        let me = &self.0;
+        if me.bootc.here() {
+            self.status().await?;
+        }
+        let host = me.st.lock().unwrap().host.clone().unwrap_or_default();
+        let nvidia = host.booted.as_ref().is_some_and(|b| family_of(&b.image) == NVIDIA_IMAGE);
+        let blocked = if !me.bootc.here() {
+            Some("This machine doesn’t update itself, so its driver can’t be changed here")
+        } else if me.settings.secure_boot {
+            Some("Secure Boot is on, and won’t load NVIDIA’s driver. Turn it off in the computer’s firmware first")
+        } else {
+            None
+        };
+        Ok(proto::Graphics {
+            nvidia_card: me.settings.nvidia_card,
+            nvidia,
+            next: family(&host) == NVIDIA_IMAGE,
+            blocked: blocked.map(String::from),
+        })
+    }
+
+    async fn driver(&self, to: proto::DriverSwitch) -> Result<proto::DriverAnswer, ApiError> {
+        let me = &self.0;
+        me.can_update()?;
+        let g = self.graphics().await?;
+        if to.nvidia == g.next {
+            return Err(ApiError::conflict("It’s on that driver already, or will be from the next start"));
+        }
+        if to.nvidia {
+            if !g.nvidia_card {
+                return Err(ApiError::conflict("There’s no NVIDIA card in this machine"));
+            }
+            if let Some(why) = g.blocked {
+                return Err(ApiError::conflict(why));
+            }
+        }
+        let family = if to.nvidia { NVIDIA_IMAGE } else { HOST_IMAGE };
+        let (source, booted) = {
+            let st = me.st.lock().unwrap();
+            if let Some(j) = &st.job {
+                return Err(busy("An update", j));
+            }
+            (st.saved.source, st.host.as_ref().and_then(|h| h.booted.clone()).unwrap_or_default())
+        };
+        let (found, local) = if source == UpdateSource::Local {
+            let (v, from) = me.newest_build(family).await.ok_or_else(|| {
+                let variant = if to.nvidia { " --variant nvidia" } else { "" };
+                ApiError::conflict(format!(
+                    "This machine hasn’t built that one yet. In the WadOS wadspace: host/build.sh image{variant}"
+                ))
+            })?;
+            (v, Some(from))
+        } else {
+            let target = published_host(family);
+            let found = me
+                .on_registry(&target)
+                .await
+                .map_err(|e| ApiError::conflict(format!("Couldn’t find WadSpaces with that driver ({target}): {e}")))?;
+            // The tag, not what it has now: later updates follow it.
+            (Version { image: target, ..found }, None)
+        };
+        // Never back in time without being told to.
+        if !to.older && !booted.version.is_empty() && newer(&booted, &found) && found.version != booted.version {
+            return Ok(proto::DriverAnswer::Older(found));
+        }
+        self.driver_job(to.nvidia, found, local).map(|j| proto::DriverAnswer::Started(Box::new(j)))
     }
 
     async fn source(&self, source: UpdateSource) -> Result<proto::Updates, ApiError> {

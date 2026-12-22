@@ -74,8 +74,9 @@
 # the same for everyone. The one this script uses is NVIDIA's module signing
 # key, from ${SECRETS}/mok/: host/secrets, or WADOS_SECRETS (wadspaces.priv and
 # wadspaces.der, or one .priv and one .der): it's handed to podman as build
-# secrets, which only the stage that signs the modules sees. Without it the
-# nvidia variant is skipped. The stick's `installer` reads cloudflare.toml
+# secrets, which only the stage that signs the modules sees. Without it, a key
+# made on this machine signs them (.build/mok-local/): for this machine alone,
+# with Secure Boot off, and never pushed. The stick's `installer` reads cloudflare.toml
 # and firebase.toml (the WadSpaces account's web app) from the same folder,
 # onto the stick only: the image is public, and neither is ever in it.
 # Nothing else here reads that folder.
@@ -187,10 +188,11 @@ build_bins() {
 # ------------------------------------------------------------ the MOK key
 MOK_KEY=""
 MOK_DER=""
+MOK_KIND=wados
 
 # The key that signs NVIDIA's modules: the secrets folder's, or with
-# --test-key a throwaway one. Only file names are looked at here; podman
-# reads the files, as build secrets. Returns 1 when there's none.
+# --test-key a throwaway one, or this machine's own. Only file names are looked at here; podman
+# reads the files, as build secrets.
 find_mok() {
     if ${TEST_KEY}; then
         local dir="${ROOT}/.build/mok-test"
@@ -205,6 +207,7 @@ find_mok() {
         echo "  !!  (.build/mok-test/). The image, $(image_of nvidia), is only for"
         echo "  !!  trying the signing path: never push it, never install it."
         echo
+        MOK_KIND=test
         MOK_KEY="${dir}/test.priv"
         MOK_DER="${dir}/test.der"
         return 0
@@ -225,7 +228,19 @@ find_mok() {
         MOK_DER="${ders[0]}"
         return 0
     fi
-    return 1
+    dir="${ROOT}/.build/mok-local"
+    if [[ ! -s "${dir}/local.priv" || ! -s "${dir}/local.der" ]]; then
+        (umask 077 && mkdir -p "${dir}" && openssl req -new -x509 -newkey rsa:2048 -nodes -days 3650 \
+            -subj "/CN=WadOS local module key (never push)/" \
+            -addext "keyUsage=digitalSignature" -addext "extendedKeyUsage=codeSigning" \
+            -keyout "${dir}/local.priv" -outform DER -out "${dir}/local.der" 2> /dev/null) \
+            || die "couldn't make a key to sign NVIDIA's modules with"
+    fi
+    echo ">> no MOK key in ${SECRETS}/mok/: NVIDIA's modules are signed with this machine's own"
+    echo ">>   (.build/mok-local/). The image is for a machine with Secure Boot off, and is never pushed."
+    MOK_KEY="${dir}/local.priv"
+    MOK_DER="${dir}/local.der"
+    MOK_KIND=local
 }
 
 # ------------------------------------------------------------ images
@@ -278,23 +293,17 @@ build_images() {
     log "${IMAGE_BASE}: version ${VERSION}"
     local built=(host)
     if wants nvidia; then
-        if find_mok; then
-            log "building ${IMAGE_BASE}-nvidia (host/Containerfile.nvidia: NVIDIA's modules are compiled, a while)"
-            # The key and its certificate as build secrets: in /run/secrets
-            # for the signing step only, never in a layer.
-            podman build --jobs 1 -f "${HERE}/Containerfile.nvidia" \
-                --build-arg "BASE=${IMAGE_BASE}:unchunked" \
-                --build-arg "MOK=$(${TEST_KEY} && echo test || echo wados)" \
-                --secret "id=mok_key,src=${MOK_KEY}" \
-                --secret "id=mok_der,src=${MOK_DER}" \
-                -t "${IMAGE_BASE}-nvidia:unchunked" "${HERE}"
-            built+=(nvidia)
-        else
-            echo ">> SKIPPING the nvidia variant: no MOK key in ${SECRETS}/mok/"
-            echo ">>   (wadspaces.priv and wadspaces.der, or one .priv and one .der)."
-            echo ">>   NVIDIA's modules are signed with it; this script never makes one."
-            echo ">>   To try the signing path: host/build.sh image --variant nvidia --test-key"
-        fi
+        find_mok
+        log "building ${IMAGE_BASE}-nvidia (host/Containerfile.nvidia: NVIDIA's modules are compiled, a while)"
+        # The key and its certificate as build secrets: in /run/secrets
+        # for the signing step only, never in a layer.
+        podman build --jobs 1 -f "${HERE}/Containerfile.nvidia" \
+            --build-arg "BASE=${IMAGE_BASE}:unchunked" \
+            --build-arg "MOK=${MOK_KIND}" \
+            --secret "id=mok_key,src=${MOK_KEY}" \
+            --secret "id=mok_der,src=${MOK_DER}" \
+            -t "${IMAGE_BASE}-nvidia:unchunked" "${HERE}"
+        built+=(nvidia)
     fi
     local v
     for v in "${built[@]}"; do
@@ -363,15 +372,16 @@ disk_image() {
 
 # ------------------------------------------------------------ push
 # Every image is checked before anything is sent: built, and not signed
-# with a test key (--test-key's images are refused by name and by label).
+# with a test key or this machine's own (refused by label).
 push() {
     ${TEST_KEY} && die "a test-key image is never pushed" 2
     local tag v src dest
     for v in ${VARIANTS}; do
         src="$(image_of "${v}")"
         podman image exists "${src}" || die "${src} isn't built"
-        [[ "$(podman image inspect --format '{{index .Labels "io.wados.mok"}}' "${src}")" != test ]] \
-            || die "${src} is signed with a test key: never pushed" 2
+        case "$(podman image inspect --format '{{index .Labels "io.wados.mok"}}' "${src}")" in
+            test|local) die "${src} is signed with a key only this machine has: never pushed" 2 ;;
+        esac
     done
     skopeo login --get-login ghcr.io > /dev/null 2>&1 || die "not signed in to ghcr.io: sign in to GitHub in Settings, or podman login ghcr.io" 2
     tag="$(date +%Y%m%d)-$(git -C "${ROOT}" rev-parse --short HEAD 2> /dev/null || echo nogit)"

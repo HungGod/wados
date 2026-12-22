@@ -1,0 +1,7 @@
+; For the image with NVIDIA's own driver (host/Containerfile.nvidia loads it):
+; a wadspace, and a stream's sidecar, use the card through /dev/nvidia*
+; (xserver_misc_device_t), which containers may not by default. /dev/dri
+; they may already. container_engine_t: a wadspace that runs containers
+; itself (wados.cil).
+(allow container_t xserver_misc_device_t (chr_file (append getattr ioctl lock map open read write)))
+(allow container_engine_t xserver_misc_device_t (chr_file (append getattr ioctl lock map open read write)))

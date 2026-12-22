@@ -25,6 +25,7 @@
 //! | `POST /v1/update/apply` | an Update job (download, stage) → [`JobInfo`] |
 //! | `POST /v1/update/cancel` | drops what's staged → [`proto::Updates`] |
 //! | `POST /v1/update/rollback` | stages the one before → [`proto::Updates`] |
+//! | `GET /v1/graphics`, `POST /v1/graphics` ([`proto::DriverSwitch`]) | the graphics driver → [`proto::Graphics`], [`proto::DriverAnswer`] |
 //! | `POST /v1/update/source` ([`proto::UpdateSource`]) | where a newer WadOS comes from → [`proto::Updates`] |
 //! | `GET /v1/bases` | [`Bases`] |
 //! | `POST /v1/bases/refresh` | a Pull job → [`JobInfo`] |
@@ -93,9 +94,10 @@ pub trait Updates: Send + Sync + 'static {
     async fn bases(&self) -> Result<Bases, ApiError>;
     /// A Pull job, a stage per base.
     async fn refresh_bases(&self) -> Result<JobInfo, ApiError>;
+    async fn graphics(&self) -> Result<proto::Graphics, ApiError>;
     /// An Update job ([`proto::updates::APPLY`]): this machine moves to the
-    /// host image with NVIDIA's driver, from its next start.
-    async fn use_nvidia(&self) -> Result<JobInfo, ApiError>;
+    /// host image with the other graphics driver, from its next start.
+    async fn driver(&self, to: proto::DriverSwitch) -> Result<proto::DriverAnswer, ApiError>;
 }
 
 /// The disk (owner: the storage agent).
@@ -192,8 +194,11 @@ impl Updates for NotYet {
     async fn refresh_bases(&self) -> Result<JobInfo, ApiError> {
         not_yet("Refreshing the base images")
     }
-    async fn use_nvidia(&self) -> Result<JobInfo, ApiError> {
-        not_yet("the NVIDIA image")
+    async fn graphics(&self) -> Result<proto::Graphics, ApiError> {
+        not_yet("The graphics driver")
+    }
+    async fn driver(&self, _: proto::DriverSwitch) -> Result<proto::DriverAnswer, ApiError> {
+        not_yet("Choosing the graphics driver")
     }
 }
 
@@ -228,6 +233,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/update/cancel", post(update_cancel))
         .route("/v1/update/rollback", post(update_rollback))
         .route("/v1/update/source", post(update_source))
+        .route("/v1/graphics", get(graphics).post(driver))
         .route("/v1/bases", get(bases))
         .route("/v1/bases/refresh", post(bases_refresh))
         .route("/v1/storage", get(storage))
@@ -317,6 +323,14 @@ async fn update_cancel(State(app): App) -> Answer<proto::Updates> {
 
 async fn update_rollback(State(app): App) -> Answer<proto::Updates> {
     Ok(Json(app.updates.rollback().await?))
+}
+
+async fn graphics(State(app): App) -> Answer<proto::Graphics> {
+    Ok(Json(app.updates.graphics().await?))
+}
+
+async fn driver(State(app): App, Json(to): Json<proto::DriverSwitch>) -> Answer<proto::DriverAnswer> {
+    Ok(Json(app.updates.driver(to).await?))
 }
 
 async fn bases(State(app): App) -> Answer<Bases> {

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use wad_proto::{ApiError, Setup, SetupDesign, SetupStep};
+use wad_proto::{ApiError, DriverSwitch, Setup, SetupDesign, SetupStep};
 
 use crate::api_phase8::Updates;
 use crate::library::Docs;
@@ -72,7 +72,7 @@ impl SetupState {
             tracing::warn!("the base images didn't start downloading: {}", e.message);
         }
         if req.nvidia
-            && let Err(e) = self.updates.use_nvidia().await
+            && let Err(e) = self.updates.driver(DriverSwitch { nvidia: true, older: true }).await
         {
             tracing::warn!("NVIDIA's host image didn't start downloading: {}", e.message);
         }

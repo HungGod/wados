@@ -64,6 +64,8 @@ struct Setup {
     panels: RefCell<Vec<Rc<dyn Panel>>>,
     starter: wad_gtk::form::Toggle,
     nvidia: wad_gtk::form::Toggle,
+    /// Only on a machine with an NVIDIA card.
+    nvidia_row: gtk::Box,
 }
 
 fn title_page(title: &str, body: &str) -> gtk::Box {
@@ -177,7 +179,7 @@ impl Setup {
         let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(true).build();
         col.append(&kit::label("NVIDIA graphics", &["setup-title"]));
         let about = kit::label(
-            "The host image with NVIDIA's own drivers, for a machine with an NVIDIA card. It downloads now and starts at the next restart.",
+            "This computer has an NVIDIA card. Its own driver downloads now and starts at the next restart. Settings ▸ System changes it later.",
             &["setup-body"],
         );
         about.set_wrap(true);
@@ -185,7 +187,9 @@ impl Setup {
         row.append(&col);
         let nvidia = wad_gtk::form::Toggle::new(false, |_| {});
         row.append(&nvidia.root);
+        row.set_visible(false);
         design.append(&row);
+        let nvidia_row = row;
         stack.add_named(&design, Some("WadOS"));
 
         let done = title_page("All done", "Enjoy WadSpaces!");
@@ -205,6 +209,7 @@ impl Setup {
             panels: RefCell::new(vec![wifi_panel, accounts_panel]),
             starter,
             nvidia,
+            nvidia_row,
         });
         let m = Rc::downgrade(&s);
         s.next.connect_clicked(move |_| {
@@ -239,6 +244,7 @@ impl Setup {
                 let Some(m) = m.upgrade() else { return };
                 if let Ok(s) = &r {
                     m.nvidia.set(s.nvidia_card);
+                    m.nvidia_row.set_visible(s.nvidia_card);
                 }
                 m.show(r.map_or(SetupStep::Welcome, |s| s.step));
             },
