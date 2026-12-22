@@ -1,14 +1,10 @@
-//! The machine's windows as the bar's tasks (`MachineApps.svelte`,
-//! `RunningItems.svelte`): Settings, Files, WadBrowser and the Builder each
-//! its own task once open, as KDE's icons-only task manager does (their
-//! windows group under them, never a second button), then the machine's
-//! other windows.
-//! A wadspace's windows aren't tasks: the running wadspaces stand for them.
-//! Pure: the bar draws it.
+//! The machine's windows, for the bar (`windows.rs`): its own apps, what
+//! starts each and which windows are theirs, a window's name and glyph, and
+//! which was in front most lately. Pure: the bar draws it.
 
 use crate::wm::Top;
 
-/// One of the machine's own apps the bar has a launcher for.
+/// One of the machine's own apps (the logo's menu starts them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MachineApp {
     Settings,
@@ -22,21 +18,15 @@ impl MachineApp {
     pub const ALL: [MachineApp; 4] =
         [MachineApp::Settings, MachineApp::Files, MachineApp::Browser, MachineApp::Builder];
 
+    /// Always in the bar, open or not.
+    pub const PINNED: [MachineApp; 3] = [MachineApp::Settings, MachineApp::Browser, MachineApp::Files];
+
     pub fn name(self) -> &'static str {
         match self {
             MachineApp::Settings => "Settings",
             MachineApp::Files => "Files",
             MachineApp::Browser => "WadBrowser",
             MachineApp::Builder => "Builder",
-        }
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            MachineApp::Settings => "settings",
-            MachineApp::Files => "files",
-            MachineApp::Browser => "browser",
-            MachineApp::Builder => "builder",
         }
     }
 
@@ -89,30 +79,6 @@ pub fn app_of(app_id: &str) -> Option<MachineApp> {
     MachineApp::ALL.into_iter().find(|a| a.app_ids().contains(&app_id))
 }
 
-/// The windows, as the bar shows them.
-#[derive(Debug, Default, PartialEq)]
-pub struct Tasks {
-    /// Each machine app, with its windows (most recently in front first).
-    pub apps: Vec<(MachineApp, Vec<Top>)>,
-    /// The machine's other windows (the terminal, a picture, the Builder…), in the order they opened.
-    pub others: Vec<Top>,
-}
-
-/// `windows` grouped, each app's windows in `recent`'s order.
-pub fn group(windows: &[Top], recent: &Recency) -> Tasks {
-    let apps = MachineApp::ALL
-        .into_iter()
-        .map(|a| {
-            let mut mine: Vec<Top> =
-                windows.iter().filter(|t| app_of(&t.app_id) == Some(a) && t.wadspace().is_none()).cloned().collect();
-            mine.sort_by_key(|t| recent.rank(t.id));
-            (a, mine)
-        })
-        .collect();
-    let others = windows.iter().filter(|t| t.wadspace().is_none() && app_of(&t.app_id).is_none()).cloned().collect();
-    Tasks { apps, others }
-}
-
 /// Which windows were in front most lately (foreign-toplevel doesn't say
 /// how they're stacked): the one activated goes first.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -140,32 +106,9 @@ impl Recency {
     }
 }
 
-/// What a click on a task does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Click {
-    /// Nothing open: start it.
-    Launch,
-    Activate(u32),
-    /// In front already: put it down.
-    Minimize(u32),
-}
-
 /// A window in front: activated and not minimized.
 pub fn in_front(t: &Top) -> bool {
     t.activated && !t.minimized
-}
-
-/// A click on a task whose windows are `mine` (most recently in front
-/// first): open it; bring its window up; or, in front already, put it down.
-/// With more than one, go round them (the one in front longest ago next).
-pub fn click(mine: &[Top]) -> Click {
-    match mine {
-        [] => Click::Launch,
-        [one] if in_front(one) => Click::Minimize(one.id),
-        [one] => Click::Activate(one.id),
-        many if many.iter().any(in_front) => Click::Activate(many[many.len() - 1].id),
-        many => Click::Activate(many[0].id),
-    }
 }
 
 /// A window's glyph, by its app id.
@@ -207,31 +150,6 @@ mod tests {
     }
 
     #[test]
-    fn the_machine_apps_take_their_windows() {
-        let windows = vec![
-            top(1, "io.wados.Files", false),
-            top(2, "io.wadspaces.studio", true),
-            top(3, "io.wados.Terminal", false),
-            top(4, "io.wados.Browser", false),
-            top(5, "io.wados.Files", false),
-            top(6, "io.wados.Shell", false),
-            top(7, "io.wados.Builder", false),
-        ];
-        let mut r = Recency::default();
-        r.update(&windows);
-        let t = group(&windows, &r);
-        let ids = |a: MachineApp| -> Vec<u32> {
-            t.apps.iter().find(|(x, _)| *x == a).unwrap().1.iter().map(|w| w.id).collect()
-        };
-        assert_eq!(ids(MachineApp::Settings), Vec::<u32>::new());
-        assert_eq!(ids(MachineApp::Files), [1, 5]);
-        assert_eq!(ids(MachineApp::Browser), [4]);
-        assert_eq!(ids(MachineApp::Builder), [7]);
-        // The wadspace's window isn't a task; the terminal and the shell's other window are the others.
-        assert_eq!(t.others.iter().map(|w| w.id).collect::<Vec<_>>(), [3, 6]);
-    }
-
-    #[test]
     fn web_apps_open_in_a_wadbrowser_window_of_their_own() {
         let mut a = wad_model::BrowserApp {
             id: "webapp-3".into(),
@@ -269,40 +187,6 @@ mod tests {
         min.minimized = true;
         r.update(&[top(1, "a", false), top(3, "a", false), min]);
         assert_eq!(r.order, [3, 1, 4]);
-    }
-
-    #[test]
-    fn a_click_opens_raises_lowers_or_goes_round() {
-        assert_eq!(click(&[]), Click::Launch);
-        assert_eq!(click(&[top(1, "a", false)]), Click::Activate(1));
-        assert_eq!(click(&[top(1, "a", true)]), Click::Minimize(1));
-        let mut min = top(1, "a", true);
-        min.minimized = true;
-        assert_eq!(click(&[min]), Click::Activate(1));
-        // Several, one in front: the one in front longest ago next, so clicks go round all of them.
-        assert_eq!(click(&[top(1, "a", true), top(2, "a", false), top(3, "a", false)]), Click::Activate(3));
-        // Several, none in front: the last one in front.
-        assert_eq!(click(&[top(2, "a", false), top(3, "a", false)]), Click::Activate(2));
-    }
-
-    #[test]
-    fn going_round_three_windows_visits_each() {
-        let mut r = Recency::default();
-        let mut windows =
-            vec![top(1, "io.wados.Files", true), top(2, "io.wados.Files", false), top(3, "io.wados.Files", false)];
-        r.update(&windows);
-        let mut seen = vec![];
-        for _ in 0..3 {
-            let mine = group(&windows, &r).apps.into_iter().find(|(a, _)| *a == MachineApp::Files).unwrap().1;
-            let Click::Activate(id) = click(&mine) else { panic!("not activate") };
-            seen.push(id);
-            for w in &mut windows {
-                w.activated = w.id == id;
-            }
-            r.update(&windows);
-        }
-        seen.sort();
-        assert_eq!(seen, [1, 2, 3]);
     }
 
     #[test]

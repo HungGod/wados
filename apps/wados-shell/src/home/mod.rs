@@ -1,20 +1,14 @@
-//! The launcher (`shell/home/Home.svelte`), where WadSpaces starts, all of
-//! it by the arrow keys. Along the top, its bar: the machine, a divider,
-//! Running, Recent (the five launched most lately) and the tags (Work,
-//! Gaming, and yours). It opens on Running; with nothing running, on Recent;
-//! with nothing launched yet, on Work. Under it, a console-style carousel of
-//! square cards of that tab's wadspaces (what's running first), the one in
-//! focus big in the middle with its picture behind everything (blurred and
-//! shaded). Select it (a click, or Enter) to open it. Under it, its round
-//! buttons: Launch (or Show), Focus, the two streams (Stream: publicly,
-//! Private: on the tailnet; the stream sheet, or its link when it streams),
-//! an update check (or a build), the Trash (Undo's in the toast). A
-//! right-click on a card is its menu: Open (Show), Open in window, Stream ▸
-//! (its modes: streams.rs's menu), Edit in the Builder (on the desktop,
-//! with its group), Duplicate, Move to Trash. A card that streams says so
-//! (`LIVE · n`, Starting stream).
+//! The launcher, over the desktop: under the bar, its tabs in the middle
+//! (the machine whose wadspaces these are, Recent, All, Running, and yours),
+//! what's typed to find one (just type), then a row of square covers, the
+//! one in focus big in the middle, and under it the ways to open it: Open
+//! (or Show), In a window, Split, Display 2 with two, Focus, Stream. Click
+//! the cover in focus, or Enter, to open it; a click on nothing, or Esc,
+//! closes the launcher. A right-click on a cover is its menu, with the rest:
+//! an update check (or a build), Edit in the Builder, Duplicate, Move to
+//! Trash. One that streams says so (`LIVE · n`, Starting stream).
 //!
-//! The machine at the bar's start picks whose wadspaces show: this one's,
+//! The machine at the tabs' start picks whose wadspaces show: this one's,
 //! or another of mine that's online (`peers.rs`; they come from it, over the
 //! tailnet). Another machine's cards say whose they are, and their buttons
 //! are Launch ("Stream from {machine}": a private stream there, opened here
@@ -22,29 +16,24 @@
 //! first) and Copy here; their menu has Stream from {machine}, Stream in a
 //! window, and copies it too.
 //!
-//! The keys (nav.rs): ←/→ the cards; ↑ the bar (←/→ along it, a tab shows
-//! at once; ← past the first is the machine); ↓ the buttons, ↓ again the
-//! desktop; Tab/⇧Tab the next or last tab; PageDown (machine.rs's) the
-//! desktop.
+//! The keys (nav.rs): ←/→ the cards; ↑ the tabs (←/→ along them, a tab shows
+//! at once; ← past the first is the machine); ↓ the buttons; Tab/⇧Tab the
+//! next or last tab; letters find one, on any tab. The wheel goes along the
+//! cards.
 //!
 //! The interface machine.rs uses: `new`, `widget` (sized by machine.rs to
-//! the screen above the dock, and slid/faded by it; the backdrop reaches
-//! under the dock too), `key` (the chrome's keys, before machine.rs's own),
+//! the screen, and faded by it), `key` (the chrome's keys, before machine.rs's own),
 //! `shown` (each time the page is entered: the keys go back on the cards,
 //! and the launcher takes the chrome's keyboard focus, so Enter and Space
-//! are its own and not a dock button's).
+//! are its own).
 //!
-//! `wadsctl home` says where things are (and `moving=` while the row or the
-//! picture behind is still moving); `wadsctl home key <key>…`, `tab <id>`,
+//! `wadsctl home` says where things are (and `moving=` while the row is still
+//! moving); `wadsctl home key <key>…`, `tab <id>`,
 //! `focus <id>`, `menu <id>` (a card's, as a right-click; `menu sub <row>`
 //! opens the open menu's submenu: `menu sub Stream`), `machine` (its
-//! list) and `machine <id>` drive it; `wadsctl home layout` gives its
-//! pieces' bounds, in points.
-//!
-//! Not here yet: Focus (later), whose button shows, dimmed, its tooltip
-//! saying when; drops on a card.
+//! list) and `machine <id>` drive it; `wadsctl home find <letters>` types; `wadsctl home
+//! layout` gives its pieces' bounds, in points.
 
-pub mod backdrop;
 mod bar;
 mod buttons;
 mod card;
@@ -62,7 +51,7 @@ use std::time::{Duration, Instant};
 
 use gtk::{gdk, glib, prelude::*};
 use wad_model::edit::Op;
-use wad_model::{Built, SessionDisplay, Wadspace, Wallpaper};
+use wad_model::{Built, SessionDisplay, Wadspace};
 use wad_proto::Level;
 
 use crate::machine::Page;
@@ -70,13 +59,11 @@ use crate::peers::{self, Choice};
 use crate::shell::Shell;
 use crate::store::{Change, Store};
 use crate::streams;
-use wad_model::StreamMode;
 
-use self::backdrop::Backdrop;
 use self::bar::{Bar, TabView};
 use self::buttons::Buttons;
 use self::card::{Card, CardData, StreamBadge, apps_of};
-use self::layout::{BAR_H, Layout};
+use self::layout::{BAR_H, FIND_H, Layout};
 use self::menu::{Item, Row};
 use self::model::{ActId, Action, Space, Tab};
 use self::nav::{Do, Have, Key, Nav, Zone};
@@ -89,18 +76,16 @@ const MOVE: Duration = Duration::from_millis(450);
 /// How long after wadd first sends its library the launcher picks the tab
 /// it opens on (what's running comes just after the library).
 const SETTLE: Duration = Duration::from_millis(400);
-type OnPicture = Box<dyn Fn(&wad_model::Wallpaper)>;
 
-/// A sideways scroll moves one card at most this often (the spike's 380 ms).
-const WHEEL_GAP: Duration = Duration::from_millis(380);
+/// The wheel moves one card at most this often.
+const WHEEL_GAP: Duration = Duration::from_millis(110);
 
 pub struct Launcher {
     shell: Rc<Shell>,
     me: OnceCell<Weak<Launcher>>,
     stage: Stage,
-    backdrop: Backdrop,
-    /// Told when the picture behind changes (the other displays show it too).
-    on_picture: RefCell<Vec<OnPicture>>,
+    find: gtk::Box,
+    find_text: gtk::Label,
     bar: Bar,
     buttons: Buttons,
     empty: Empty,
@@ -125,10 +110,12 @@ struct State {
     /// The card in focus, and its place (kept when it goes: the next one takes it).
     focus: Option<String>,
     focus_at: usize,
+    /// What's typed to find one (nothing: the tab's).
+    query: String,
     nav: Nav,
     /// What the last refresh showed.
     shown: Shown,
-    /// A sideways scroll: how far, and when it last moved the row.
+    /// The wheel: how far, and when it last moved the row.
     wheel: (f64, Option<Instant>),
 }
 
@@ -165,8 +152,11 @@ impl Launcher {
         // It holds the chrome's keyboard focus (hold_focus), so Enter and
         // Space are the launcher's, not a dock button's.
         stage.set_focusable(true);
-        let backdrop = Backdrop::new();
-        stage.put(&backdrop, Place::at(0.0, 0.0));
+        let find = gtk::Box::builder().spacing(9).css_classes(["home-find"]).build();
+        find.append(&wad_gtk::Icon::new("search", 15));
+        let find_text = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Start).build();
+        find.append(&find_text);
+        stage.put(&find, Place::at(0.0, 0.0));
         let empty = Empty::new();
         stage.put(&empty.root, Place::at(0.0, 0.0));
         let buttons = Buttons::new();
@@ -178,8 +168,8 @@ impl Launcher {
             shell: shell.clone(),
             me: OnceCell::new(),
             stage,
-            backdrop,
-            on_picture: RefCell::default(),
+            find,
+            find_text,
             bar,
             buttons,
             empty,
@@ -210,16 +200,6 @@ impl Launcher {
         self.stage.clone().upcast()
     }
 
-    /// The picture behind it now.
-    pub fn picture(&self) -> Option<wad_model::Wallpaper> {
-        self.backdrop.wallpaper()
-    }
-
-    /// `f` is told each time the picture behind it changes.
-    pub fn on_picture(&self, f: impl Fn(&wad_model::Wallpaper) + 'static) {
-        self.on_picture.borrow_mut().push(Box::new(f));
-    }
-
     /// One of the chrome's keys: true if the launcher took it.
     pub fn key(&self, key: gdk::Key, mods: gdk::ModifierType) -> bool {
         if mods.intersects(
@@ -229,6 +209,9 @@ impl Launcher {
                 | gdk::ModifierType::META_MASK,
         ) {
             return false;
+        }
+        if self.typed(key) {
+            return true;
         }
         let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
         let k = match key {
@@ -252,10 +235,40 @@ impl Launcher {
         self.press(k)
     }
 
+    /// A letter (or Backspace, or Esc with something typed): true if it was
+    /// for finding one.
+    fn typed(&self, key: gdk::Key) -> bool {
+        {
+            let mut st = self.st.borrow_mut();
+            match key {
+                gdk::Key::BackSpace if !st.query.is_empty() => {
+                    st.query.pop();
+                }
+                gdk::Key::Escape if !st.query.is_empty() => st.query.clear(),
+                _ => match key.to_unicode() {
+                    // A space only between words: it isn't the first letter of one.
+                    Some(' ') if st.query.is_empty() => return false,
+                    Some(c) if !c.is_control() => st.query.push(c),
+                    _ => return false,
+                },
+            }
+            st.focus = None;
+            st.focus_at = 0;
+            st.nav.zone = Zone::Cards;
+            st.nav.act = 0;
+        }
+        self.refresh();
+        true
+    }
+
     /// Each time the page is entered: the keys are on the cards (another
     /// machine's wadspaces are asked for again, if they're old).
     pub fn shown(&self) {
-        self.st.borrow_mut().nav.shown();
+        {
+            let mut st = self.st.borrow_mut();
+            st.nav.shown();
+            st.query.clear();
+        }
         self.hold_focus();
         self.refresh();
         let peer = self.peer_shown();
@@ -272,7 +285,7 @@ impl Launcher {
     }
 
     /// The chrome's keyboard focus on the launcher, and back on it whenever
-    /// something else takes it (a click on a dock button): the window gives
+    /// something else takes it (a click): the window gives
     /// it to its first button otherwise, and Enter and Space would press it
     /// before the launcher saw them.
     fn hold_focus(&self) {
@@ -344,20 +357,28 @@ impl Launcher {
         });
         self.empty.recent.add_controller(click);
 
-        // A sideways scroll moves along the cards (down is machine.rs's: the desktop).
+        // The wheel moves along the cards, either way.
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
         let w = Rc::downgrade(self);
         scroll.connect_scroll(move |c, dx, dy| {
             let Some(m) = w.upgrade() else { return glib::Propagation::Proceed };
-            let shift = c.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
-            if dx.abs() <= dy.abs() && !shift {
-                return glib::Propagation::Proceed;
-            }
             let pixels = c.unit() == gdk::ScrollUnit::Surface;
-            m.wheel(if dx != 0.0 { dx } else { dy }, if pixels { 24.0 } else { 1.0 });
+            m.wheel(if dx.abs() > dy.abs() { dx } else { dy }, if pixels { 24.0 } else { 1.0 });
             glib::Propagation::Stop
         });
         self.stage.add_controller(scroll);
+
+        // A click on nothing closes it.
+        let click = gtk::GestureClick::new();
+        let w = Rc::downgrade(self);
+        click.connect_released(move |_, _, x, y| {
+            let Some(m) = w.upgrade() else { return };
+            let on = m.stage.pick(x, y, gtk::PickFlags::DEFAULT);
+            if on.is_none_or(|p| p == *m.stage.upcast_ref::<gtk::Widget>()) {
+                m.shell.go(Page::Desktop);
+            }
+        });
+        self.stage.add_controller(click);
 
         // wadsctl home …
         let w = Rc::downgrade(self);
@@ -419,7 +440,11 @@ impl Launcher {
         let (was, shown, nav) = {
             let mut st = self.st.borrow_mut();
             let view = model::shown(st.view.as_ref().unwrap_or(&model::opens_on(&spaces)), &tabs);
-            let list: Vec<String> = model::spaces_of(&view, &spaces).iter().map(|x| x.id.clone()).collect();
+            let found = match st.query.trim() {
+                "" => model::spaces_of(&view, &spaces),
+                q => model::find(q, &spaces),
+            };
+            let list: Vec<String> = found.iter().map(|x| x.id.clone()).collect();
             let at = st
                 .focus
                 .as_ref()
@@ -433,14 +458,7 @@ impl Launcher {
                 .and_then(|f| live.iter().find(|x| &x.id == f))
                 .map(|x| {
                     if choice.here {
-                        let (live, avail) = (store.stream(&x.id), store.stream_modes());
-                        model::actions(
-                            &x.name,
-                            store.is_running(&x.id),
-                            store.build(&x.id).map(|b| b.state.built),
-                            streams::card_button(StreamMode::Public, live.as_ref(), avail.as_ref()),
-                            streams::card_button(StreamMode::Private, live.as_ref(), avail.as_ref()),
-                        )
+                        model::actions(x, store.is_running(&x.id), self.shell.others.len() + 1)
                     } else {
                         model::peer_actions(&x.name, &choice.name)
                     }
@@ -480,29 +498,32 @@ impl Launcher {
         self.bar.set_machine(&shown.machine, choice.icon, machines.len() > 1);
         self.bar.set(&views, &view, (nav.zone == Zone::Top).then_some(nav.top), &self.on_tab());
 
-        // The cards, the buttons, the picture behind.
+        let query = self.st.borrow().query.clone();
+        self.find_text.set_label(if query.is_empty() { "Type to find one" } else { &query });
+        if query.is_empty() {
+            self.find.remove_css_class("on");
+        } else {
+            self.find.add_css_class("on");
+        }
+
+        // The cards, the buttons.
         let badge = (!choice.here).then(|| {
             let kind = store.peer(&choice.id).map(|p| p.peer.kind).unwrap_or(wad_model::PeerKind::Desktop);
             (peers::kind_icon(kind), choice.name.clone())
         });
         self.sync_cards(&was, &shown, &live, nav, badge);
         self.buttons.set(&shown.actions, (nav.zone == Zone::Actions).then_some(nav.act), &self.on_act());
-        let focused = shown.list.get(shown.at).and_then(|id| live.iter().find(|x| &x.id == id));
-        let picture = focused.map(|x| x.look.wallpaper.clone()).unwrap_or_else(wad_model::wallpapers::default_desktop);
-        let changed = self.backdrop.wallpaper().as_ref() != Some(&picture);
-        self.backdrop.set(&picture, layout.w, layout.h);
-        if changed {
-            for f in self.on_picture.borrow().iter() {
-                f(&picture);
-            }
-        }
         let on = (!choice.here).then_some(choice.name.as_str());
+        let waiting = match query.trim() {
+            "" => waiting,
+            q => Some((format!("Nothing called \u{201c}{q}\u{201d}"), "Esc clears it.".into())),
+        };
         self.empty.set(&view, &tags, shown.list.is_empty(), on, waiting);
 
         // Where the pieces go.
         let l = layout;
-        self.stage.place(&self.backdrop, Place::at(0.0, 0.0).sized(l.w as i32, l.h as i32));
-        self.stage.place(&self.bar.root, Place::anchored(l.pad - 14.0, l.bar_top + BAR_H / 2.0, 0.0, 0.5));
+        self.stage.place(&self.bar.root, Place::anchored(l.w / 2.0, l.bar_top + BAR_H / 2.0, 0.5, 0.5));
+        self.stage.place(&self.find, Place::anchored(l.w / 2.0, l.find_top + FIND_H / 2.0, 0.5, 0.5));
         self.stage.place(&self.buttons.root, Place::anchored(l.w / 2.0, l.acts_top(), 0.5, 0.0));
         self.stage.place(&self.empty.root, Place::anchored(l.w / 2.0, l.row_top + l.side / 2.0, 0.5, 0.5));
 
@@ -510,7 +531,11 @@ impl Launcher {
         let spring = self.pos.borrow().clone();
         if let Some(s) = spring {
             let at = shown.at as f64;
-            if was.view != shown.view || was.layout != shown.layout || was.machine_id != shown.machine_id {
+            if was.view != shown.view
+                || was.list != shown.list
+                || was.layout != shown.layout
+                || was.machine_id != shown.machine_id
+            {
                 s.jump(at);
             } else if s.target() != at {
                 s.to(at);
@@ -689,7 +714,6 @@ impl Launcher {
                 }
             }
             Do::Act(i) => self.act(i),
-            Do::Desktop => self.shell.go(Page::Desktop),
         }
         true
     }
@@ -724,6 +748,7 @@ impl Launcher {
                 st.focus_at = 0;
                 st.nav.act = 0;
             }
+            st.query.clear();
             st.view = Some(tab);
         }
         self.refresh();
@@ -751,34 +776,35 @@ impl Launcher {
         self.st.borrow().focus.clone()
     }
 
-    /// Opens it full screen (built first, if it has to be); one running is
-    /// shown so. Another machine's streams from there ("Stream from
+    /// Opens it as it's set to (built first, if it has to be); one running
+    /// is shown. Another machine's streams from there ("Stream from
     /// {machine}": privately, into a window of WadBrowser's here).
     fn open(&self, id: &str) {
         if self.peer_shown().is_some() {
             return streams::stream_from(id, false);
         }
-        self.shell.open(id, SessionDisplay::Screen);
+        self.shell.launch(id);
     }
 
     /// The card in focus's button `i`.
     fn act(&self, i: usize) {
         let Some(a) = self.st.borrow().shown.actions.get(i).cloned() else { return };
         let Some(id) = self.focused() else { return };
-        if !a.enabled {
-            return;
-        }
+        let at = self.buttons.widgets().get(i).cloned();
         match a.id {
             ActId::Launch => self.open(&id),
-            ActId::Update => {
-                let built = self.shell.store.build(&id).is_none_or(|b| b.state.built == Built::Built);
-                if built {
-                    self.check_for_updates(&id);
-                } else {
-                    self.shell.build(&id);
+            ActId::Screen => self.shell.open(&id, SessionDisplay::Screen),
+            ActId::Window => self.shell.open(&id, SessionDisplay::Window),
+            ActId::Split => {
+                if let Some(at) = at {
+                    crate::bar::arrange(&self.shell, &id, at.upcast_ref());
                 }
             }
-            ActId::Trash => self.shell.op(Op::Trash { ws: id }, |_| {}),
+            ActId::Display => {
+                if let Some(d) = self.shell.displays().get(1) {
+                    self.shell.open_on(&id, &d.connector);
+                }
+            }
             // Another machine's cards are its wadspaces' keys (`<peer>:<id>`).
             ActId::Copy => {
                 if self.peer_shown().is_some() {
@@ -789,11 +815,11 @@ impl Launcher {
                 Some(p) => self.focus_elsewhere(&p, &id),
                 None => self.shell.focus_ui(|f| f.setup(&id)),
             },
-            ActId::Stream | ActId::Private => {
-                let mode = if a.id == ActId::Stream { StreamMode::Public } else { StreamMode::Private };
-                let store = &self.shell.store;
-                let b = streams::card_button(mode, store.stream(&id).as_ref(), store.stream_modes().as_ref());
-                streams::pick(&id, b.pick);
+            ActId::Stream => {
+                let Some(at) = at else { return };
+                let rect = gdk::Rectangle::new(0, 0, at.width(), at.height());
+                let rows = menu::popover(&at, stream_rows(&self.shell.store, &id));
+                self.show_menu(rows, rect, || {});
             }
         }
     }
@@ -886,7 +912,7 @@ impl Launcher {
         let shell = &self.shell;
         let open = {
             let (shell, id) = (shell.clone(), id.to_string());
-            move || shell.open(&id, SessionDisplay::Screen)
+            move || shell.launch(&id)
         };
         let window = {
             let (shell, id) = (shell.clone(), id.to_string());
@@ -932,6 +958,21 @@ impl Launcher {
         if here {
             items.push(Item::Row(Row::new("blocks", "Edit in the Builder", edit).hint("What's in it, to change")));
         }
+        let built = shell.store.build(id).map(|b| b.state.built);
+        let (label, icon) = match built {
+            Some(Built::Never) => ("Build it", "hammer"),
+            Some(Built::Update) => ("Rebuild it (it\u{2019}s out of date)", "hammer"),
+            _ => ("Check for updates", "refresh-cw"),
+        };
+        let (w, i) = (self.weak(), id.to_string());
+        items.push(Item::Row(Row::new(icon, label, move || {
+            if let Some(m) = w.upgrade() {
+                match built {
+                    Some(Built::Never | Built::Update) => m.shell.build(&i),
+                    _ => m.check_for_updates(&i),
+                }
+            }
+        })));
         items.extend([
             Item::Row(Row::new("copy-plus", "Duplicate", duplicate).hint("A copy beside it, to change")),
             Item::Line,
@@ -1064,6 +1105,16 @@ impl Launcher {
                     None => format!("error {id:?} isn't on this tab"),
                 }
             }
+            ["find", words @ ..] => {
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.query = words.join(" ");
+                    st.focus = None;
+                    st.focus_at = 0;
+                }
+                self.refresh();
+                self.state()
+            }
             ["layout"] => self.layout(),
             ["menu", "sub", label @ ..] if !label.is_empty() => {
                 if menu::open_sub(&label.join(" ")) {
@@ -1117,7 +1168,7 @@ impl Launcher {
                 }
                 _ => format!("error no button {n}"),
             },
-            _ => "error home [state] | key <left|right|up|down|enter|space|esc|tab|backtab>… | tab <id> | focus <id> | layout | menu [<id>: its card's, as a right-click | sub <row> | close] | machine [<id>] | act <n>".into(),
+            _ => "error home [state] | key <left|right|up|down|enter|space|esc|tab|backtab>… | tab <id> | find <letters> | focus <id> | layout | menu [<id>: its card's, as a right-click | sub <row> | close] | machine [<id>] | act <n>".into(),
         }
     }
 
@@ -1126,20 +1177,9 @@ impl Launcher {
         let st = self.st.borrow();
         let s = &st.shown;
         let tabs: Vec<String> = s.tabs.iter().zip(&s.counts).map(|(t, c)| format!("{}:{c}", t.id())).collect();
-        let actions: Vec<String> = s
-            .actions
-            .iter()
-            .map(|a| a.label.to_lowercase().replace(' ', "-"))
-            .zip(s.actions.iter())
-            .map(|(l, a)| if a.enabled { l } else { format!("{l}(off)") })
-            .collect();
-        let backdrop = match self.backdrop.wallpaper() {
-            Some(Wallpaper::Image { value }) => value,
-            Some(Wallpaper::Color { value }) => value,
-            _ => "none".into(),
-        };
+        let actions: Vec<String> = s.actions.iter().map(|a| a.label.to_lowercase().replace(' ', "-")).collect();
         format!(
-            "ok tab={} zone={} top={} act={} at={} focus={} busy={} machine={:?} machine_id={} machines={} tabs={} cards={} actions={} backdrop={} moving={}",
+            "ok tab={} zone={} top={} act={} at={} focus={} busy={} machine={:?} machine_id={} machines={} tabs={} cards={} actions={} find={:?} moving={}",
             s.view.as_ref().map(|v| v.id()).unwrap_or_default(),
             st.nav.zone.id(),
             st.nav.top,
@@ -1158,8 +1198,8 @@ impl Launcher {
             tabs.join(","),
             s.list.join(","),
             actions.join(","),
-            backdrop,
-            self.pos.borrow().as_ref().is_some_and(|t| t.moving()) || self.backdrop.fading(),
+            st.query,
+            self.pos.borrow().as_ref().is_some_and(|t| t.moving()),
         )
     }
 
@@ -1197,6 +1237,7 @@ fn space_of(store: &Store, x: &Wadspace, tags: &[wad_model::Tag], here: bool) ->
     let since = store.run(&x.id).filter(|_| running).map(|r| r.state.since).unwrap_or(0);
     Space {
         id: x.id.clone(),
+        name: x.name.clone(),
         category: x.category_or_default(),
         tag: wad_model::tags::tag_of(tags, x).to_string(),
         launched: x.last_launched.unwrap_or(0).max(since),

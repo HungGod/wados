@@ -1,4 +1,4 @@
-/* The launcher (home/): the spike's Home.svelte, in points. The tabs' and
+/* The launcher (home/), over the desktop, in points. The tabs' and
    the machine's text size follows the screen (mod.rs adds it). */
 
 /* It holds the keyboard focus, unseen (the keys show where they are themselves). */
@@ -28,14 +28,15 @@ home-stage:focus-visible {
   background: rgb(255 255 255 / 0.08);
 }
 .home-tab {
-  color: rgb(255 255 255 / 0.42);
+  color: rgb(255 255 255 / 0.66);
   transition: color 200ms;
 }
 .home-tab:hover {
-  color: rgb(255 255 255 / 0.75);
+  color: #fff;
 }
 .home-tab.on {
   color: #fff;
+  background: rgb(255 255 255 / 0.1);
 }
 .home-count {
   font-family: Inter, sans-serif;
@@ -50,7 +51,6 @@ home-stage:focus-visible {
   margin: 0 14px;
   border-radius: 2px;
   background: var(--accent);
-  box-shadow: 0 0 12px var(--accent);
 }
 /* Between the machine and the tabs; a small one after Recent. */
 .home-divider {
@@ -230,59 +230,48 @@ popover.home-menu > contents {
   background: color-mix(in srgb, var(--surface-3) 80%, white);
 }
 
-/* ---------------------------------------------------------- its buttons, under it */
-.home-acts {
-  padding: 8px;
-  border-radius: 99px;
-  background: rgb(10 6 20 / 0.45);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
-}
-/* Each button its round icon (its name in its tooltip), like a pad's. */
+/* ---------------------------------------------------------- the ways to open it, under it */
 .home-act {
-  min-width: 52px;
-  min-height: 52px;
-  border-radius: 99px;
-  background: rgb(255 255 255 / 0.08);
-  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.22);
   color: #fff;
-  transition: background 150ms, box-shadow 150ms, transform 150ms;
 }
-.home-act:hover {
-  background: rgb(255 255 255 / 0.16);
+.home-act-round {
+  border-radius: 99px;
+  background: rgb(20 13 34 / 0.85);
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.28);
+  transition: background 150ms, box-shadow 150ms;
 }
-.home-act.primary {
+.home-act:hover .home-act-round {
+  background: var(--surface-3);
+}
+.home-act.primary .home-act-round {
   background: var(--accent);
   color: var(--accent-fg);
   box-shadow: none;
 }
-.home-act.danger {
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--danger) 70%, transparent);
-  color: var(--danger);
+.home-act.primary:hover .home-act-round {
+  background: #ddd8e6;
 }
-/* Not here yet (Focus), or can't be now (a stream that can't start): dimmed, its tooltip saying why. */
-.home-act.off {
-  color: rgb(255 255 255 / 0.38);
-  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.12);
+.home-act.keys .home-act-round {
+  box-shadow: 0 0 0 3px rgb(10 6 20), 0 0 0 6px #fff;
 }
-.home-act.off:hover {
-  background: rgb(255 255 255 / 0.08);
+.home-act-name {
+  font-size: 13px;
+  font-weight: 500;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 0.8);
 }
-.home-act.keys {
-  transform: scale(1.08);
-  background: #fff;
-  color: #0a0614;
-  box-shadow:
-    0 0 0 3px var(--accent),
-    0 0 22px -4px var(--accent);
+
+/* What's typed to find one. */
+.home-find {
+  min-width: 270px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: rgb(10 6 20 / 0.6);
+  border: 1px solid var(--line-strong);
+  font-size: 14px;
+  color: var(--muted);
 }
-.home-act.keys.primary {
-  background: var(--accent);
-  color: var(--accent-fg);
-}
-.home-act.keys.danger {
-  color: var(--danger);
-}
-.home-act.keys.off {
-  background: rgb(255 255 255 / 0.5);
-  color: rgb(10 6 20 / 0.6);
+.home-find.on {
+  color: var(--fg);
+  border-color: rgb(255 255 255 / 0.6);
 }

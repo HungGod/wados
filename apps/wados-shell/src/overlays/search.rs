@@ -16,7 +16,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer};
 use wad_gtk::Icon;
 use wad_model::catalog::app_name;
 use wad_model::variants::{self, VariantKind};
-use wad_model::{AppId, SessionDisplay, Wadspace};
+use wad_model::{AppId, Wadspace};
 
 use crate::shell::Shell;
 use crate::surface::{self, Anchor, Spec};
@@ -343,11 +343,7 @@ impl Search {
         if let Some(f) = self.on_open.borrow().as_ref() {
             f(&r);
         }
-        if self.shell.store.is_running(&r.ws) {
-            self.shell.show(&r.ws);
-        } else {
-            self.shell.open(&r.ws, SessionDisplay::Screen);
-        }
+        self.shell.launch(&r.ws);
     }
 
     fn keys(self: &Rc<Self>) {

@@ -1,14 +1,14 @@
 //! Where the arrow keys are in the launcher, and what each key does (no
 //! GTK): the bar along the top (the machine, then the tabs), the cards, or
-//! the buttons under the card in focus. The spike's `keys()` in Home.svelte.
+//! the buttons under the card in focus. Letters are for finding one (mod.rs).
 //!
-//! - ←/→ along the cards; ↑ to the bar, on the tab shown; ↓ to the buttons,
-//!   ↓ again for the desktop; Enter opens the card in focus.
+//! - ←/→ along the cards; ↑ to the bar, on the tab shown; ↓ to the buttons;
+//!   Enter opens the card in focus.
 //! - In the bar, ←/→ along it, and a tab shows at once; ← past the first
 //!   tab is the machine (Enter there for the next machine); ↓ or Enter back
 //!   to the cards.
 //! - In the buttons, ←/→ along them, Enter does the one it's on, ↑ (or Esc)
-//!   back to the cards, ↓ the desktop.
+//!   back to the cards. Esc on the cards closes the launcher (machine.rs).
 //! - Tab and ⇧Tab: the next or last tab, from anywhere.
 
 /// Which part the keys are in.
@@ -90,8 +90,6 @@ pub enum Do {
     Act(usize),
     /// The next machine's wadspaces.
     NextMachine,
-    /// Down to the desktop.
-    Desktop,
 }
 
 /// Where the keys are.
@@ -145,7 +143,7 @@ impl Nav {
                     self.zone = Zone::Cards;
                     Some(Do::Moved)
                 }
-                Key::Down => Some(Do::Desktop),
+                Key::Down => Some(Do::Moved),
                 Key::Enter => Some(if self.act < h.actions { Do::Act(self.act) } else { Do::Moved }),
                 _ => None,
             },
@@ -162,7 +160,7 @@ impl Nav {
                     self.act = self.act.min(h.actions - 1);
                     Some(Do::Moved)
                 }
-                Key::Down => Some(Do::Desktop),
+                Key::Down => Some(Do::Moved),
                 Key::Enter => Some(if h.cards > 0 { Do::Open } else { Do::Moved }),
                 _ => None,
             },
@@ -246,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn down_goes_to_the_buttons_then_the_desktop() {
+    fn down_goes_to_the_buttons_and_no_further() {
         let mut n = Nav::default();
         assert_eq!(n.key(Key::Down, &have()), Some(Do::Moved));
         assert_eq!((n.zone, n.act), (Zone::Actions, 0));
@@ -257,7 +255,7 @@ mod tests {
             n.key(Key::Right, &have());
         }
         assert_eq!(n.act, 5);
-        assert_eq!(n.key(Key::Down, &have()), Some(Do::Desktop));
+        assert_eq!(n.key(Key::Down, &have()), Some(Do::Moved));
         assert_eq!(n.key(Key::Up, &have()), Some(Do::Moved));
         assert_eq!(n.zone, Zone::Cards);
         // Back down: on the button it was on.
@@ -265,8 +263,8 @@ mod tests {
         assert_eq!(n.act, 5);
         assert_eq!(n.key(Key::Escape, &have()), Some(Do::Moved));
         assert_eq!(n.zone, Zone::Cards);
-        // No card, no buttons: ↓ is the desktop.
-        assert_eq!(n.key(Key::Down, &Have { cards: 0, at: 0, actions: 0, ..have() }), Some(Do::Desktop));
+        // No card, no buttons: ↓ goes nowhere.
+        assert_eq!(n.key(Key::Down, &Have { cards: 0, at: 0, actions: 0, ..have() }), Some(Do::Moved));
     }
 
     #[test]

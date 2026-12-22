@@ -156,38 +156,6 @@ pub fn parse_mode(s: &str) -> Option<StreamMode> {
     MODES.into_iter().find(|m| mode_id(*m) == s)
 }
 
-/// The launcher card's Stream (public) or Private button: what it does,
-/// its tooltip, and whether it's on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Button {
-    pub hint: String,
-    pub enabled: bool,
-    pub pick: Pick,
-}
-
-/// The card's button for `mode` (Public or Private): the sheet, or the
-/// stream's link when it streams so; off (why, as its tooltip) when it
-/// can't start, or another stream of it has to stop first.
-pub fn card_button(mode: StreamMode, live: Option<&StreamInfo>, avail: Option<&StreamsAvailability>) -> Button {
-    let hint = if mode.is_public() { "Stream it publicly" } else { "Stream it privately, on your tailnet" };
-    match live {
-        Some(s) if s.mode.is_public() == mode.is_public() => Button {
-            hint: if s.live { "Streaming now: show its link".into() } else { "Starting its stream…".into() },
-            enabled: true,
-            pick: Pick::Share,
-        },
-        Some(s) => Button {
-            hint: format!("{hint} (stop its {} stream first)", mode_label(s.mode).to_lowercase()),
-            enabled: false,
-            pick: Pick::Sheet(mode),
-        },
-        None => match why_not(avail, mode) {
-            Some(why) => Button { hint: format!("{hint}: {why}"), enabled: false, pick: Pick::Sheet(mode) },
-            None => Button { hint: hint.into(), enabled: true, pick: Pick::Sheet(mode) },
-        },
-    }
-}
-
 // ------------------------------------------------------------ the sheets
 
 pub fn sheet_title(name: &str, started: bool) -> String {
@@ -489,23 +457,6 @@ mod tests {
         let m = stream_menu(Some(&secure), Some(&sample()));
         assert_eq!(ids(&m), ["stream-private", "stream-private-secure", "stream-public"]);
         assert!(m[1].checked);
-    }
-
-    #[test]
-    fn the_cards_buttons_stream_publicly_and_privately() {
-        let b = card_button(StreamMode::Public, None, Some(&sample()));
-        assert_eq!((b.hint.as_str(), b.enabled, b.pick), ("Stream it publicly", true, Pick::Sheet(StreamMode::Public)));
-        let b = card_button(StreamMode::Private, None, Some(&StreamsAvailability::of(false, true, false)));
-        assert_eq!(b.hint, format!("Stream it privately, on your tailnet: {PRIVATE_NEEDS_TAILNET}"));
-        assert!(!b.enabled);
-        let live = stream("w", StreamMode::Public, true);
-        let b = card_button(StreamMode::Public, Some(&live), Some(&sample()));
-        assert_eq!((b.hint.as_str(), b.pick, b.enabled), ("Streaming now: show its link", Pick::Share, true));
-        let b = card_button(StreamMode::Private, Some(&live), Some(&sample()));
-        assert_eq!(
-            (b.hint.as_str(), b.enabled),
-            ("Stream it privately, on your tailnet (stop its public stream first)", false)
-        );
     }
 
     #[test]

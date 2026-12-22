@@ -1,49 +1,41 @@
-//! The machine's screens: the launcher and, a scroll down, the desktop
-//! (`shell/Machine.svelte`). One spring, `progress` (0 the launcher, 1 the
-//! desktop), fades one into the other on every display, where they are:
+//! The machine's screens: the desktop, which is home, and the launcher over
+//! it. One spring, `progress` (0 the launcher, 1 the desktop), fades the
+//! launcher in and out; the desktop stays where it is, dimmed under it:
 //!
-//! - **chrome** (TOP layer, the whole primary, above windows): the launcher
-//!   page with its dock, fading as one. Under it, the desktop page is drawn
-//!   whole, so the fade blends the two pages, windows and all.
 //! - **desktop** (BOTTOM layer, under windows): desktop::Desktop, over the
 //!   **wallpaper** (BACKGROUND, every display).
-//! - **bar** (TOP layer, along the top, above chrome): bar::Halves at the
-//!   corners and bar::Middle between them, fading in as chrome fades out.
+//! - **bar** (TOP layer, along the top): bar::Bar. While the launcher's up
+//!   it's in the OVERLAY layer, so it's over that too.
+//! - **chrome** (TOP layer, the whole primary, above windows): the launcher,
+//!   on a dimmed see-through glass. A click on nothing, or Esc, closes it.
 //! - **reserve** (TOP, transparent, always there): the bar's room, kept from
-//!   windows on both pages, so nothing reflows when the page changes.
-//! - **Every other display** ([`Other`]) has a desktop of its own, with no
-//!   bar, and a **sheet** (TOP) with the launcher's picture on it: they
-//!   fade as the primary's do. A full-screen window on a display keeps it:
-//!   labwc hides the TOP layer there.
+//!   windows.
+//! - **Every other display** ([`Other`]) has a desktop of its own, with no bar.
+//! - **hover** (OVERLAY): the bar over a wadspace, which has the screen to
+//!   itself (labwc hides the TOP layer there): bar::Hover.
 //!
-//! Windows stay where they are, and fade with the desktop page: chrome and
-//! the sheets fade off them. A full-screen one is drawn above the TOP layer,
-//! so it doesn't fade (it isn't under the launcher either).
-//!
-//! This module owns the surfaces, the spring and the page keys; what's on
-//! each page is its module's.
+//! This module owns the surfaces, the spring and the launcher's keys; what's
+//! on each is its module's. Which wadspace the screen is at is stops.rs's.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gtk::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 use wad_gtk::{Params, Spring};
 
-use crate::bar::{Halves, Middle};
+use crate::bar::{Bar, Hover};
 use crate::desktop::Desktop;
 use crate::home::Launcher;
-use crate::home::backdrop::Backdrop;
 use crate::shell::Shell;
 use crate::surface::{self, Anchor, Spec};
 
-/// The bar's height, and the room windows leave for it.
-pub const BAR: i32 = 78;
-const DOCK_BOTTOM: f64 = 12.0;
-const EDGE: f64 = 10.0;
-const TOP: f64 = 8.0;
-/// The room between a half and what's between them on the bar.
-const GAP: f64 = 10.0;
+/// The bar's height with the room round it, which windows leave for it.
+pub const BAR: i32 = 72;
+/// A window coming to the front because of what was under the launcher as it
+/// came up isn't one to go down to.
+const RISING: Duration = Duration::from_millis(800);
 const PAGE: Params = Params::new(260.0, 30.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,50 +47,35 @@ pub enum Page {
 pub struct Machine {
     shell: Rc<Shell>,
     chrome: gtk::ApplicationWindow,
-    chrome_fixed: gtk::Fixed,
-    backdrop: gtk::Box,
+    glass: gtk::Box,
     launcher: Rc<Launcher>,
-    chrome_halves: Rc<Halves>,
     desktop_win: gtk::ApplicationWindow,
-    _desktop_fixed: gtk::Fixed,
     desktop: Rc<Desktop>,
-    bar: gtk::ApplicationWindow,
-    bar_fixed: gtk::Fixed,
-    bar_halves: Rc<Halves>,
-    middle: Rc<Middle>,
+    bar_win: gtk::ApplicationWindow,
+    bar: Rc<Bar>,
+    hover: Rc<Hover>,
     _reserve: gtk::ApplicationWindow,
     /// Each display's wallpaper, made again as displays come and go.
     wallpapers: RefCell<Vec<(gdk::Monitor, gtk::ApplicationWindow)>>,
     /// The displays that aren't the primary, likewise.
     others: RefCell<Vec<Other>>,
     page: Cell<Page>,
+    /// When the launcher last came up.
+    rose: Cell<Option<Instant>>,
     spring: RefCell<Option<Spring>>,
 }
 
-/// A display that isn't the primary: its desktop, and its launcher page's sheet.
+/// A display that isn't the primary: its desktop.
 struct Other {
     monitor: gdk::Monitor,
     desk_win: gtk::ApplicationWindow,
-    _desk_fixed: gtk::Fixed,
     desktop: Rc<Desktop>,
-    sheet: gtk::ApplicationWindow,
-    _sheet_fixed: gtk::Fixed,
-    backdrop: Backdrop,
 }
 
 impl Other {
-    fn size(&self) -> (i32, i32) {
+    fn size_now(&self) {
         let g = self.monitor.geometry();
-        (g.width(), g.height())
-    }
-
-    /// Everything at `p`.
-    fn lay_out(&self, p: f64) {
-        let (w, h) = self.size();
-        self.backdrop.set_size_request(w, h);
-        self.desktop.widget().set_size_request(w, h);
-        // The sheet over this display's windows and desktop, as chrome over the primary's.
-        self.backdrop.set_opacity(1.0 - shown(p));
+        self.desktop.widget().set_size_request(g.width(), g.height());
     }
 }
 
@@ -139,24 +116,9 @@ impl Machine {
         fill.set_size_request(-1, BAR);
         reserve.set_child(Some(&fill));
 
-        let desktop_win = surface::make(
-            app,
-            monitor,
-            &Spec {
-                namespace: "wados-desktop",
-                layer: Layer::Bottom,
-                anchor: Anchor::Fill,
-                exclusive: 0,
-                keyboard: KeyboardMode::OnDemand,
-                height: 0,
-            },
-        );
-        let _desktop_fixed = gtk::Fixed::new();
-        let desktop = Desktop::new(shell, None);
-        _desktop_fixed.put(&desktop.widget(), 0.0, 0.0);
-        desktop_win.set_child(Some(&_desktop_fixed));
+        let (desktop_win, desktop) = desktop_on(shell, monitor, None);
 
-        let bar = surface::make(
+        let bar_win = surface::make(
             app,
             monitor,
             &Spec {
@@ -171,13 +133,8 @@ impl Machine {
                 height: BAR,
             },
         );
-        let bar_fixed = gtk::Fixed::new();
-        let bar_halves = Halves::new(shell, true);
-        let middle = Middle::new(shell);
-        bar_fixed.put(&bar_halves.left(), 0.0, 0.0);
-        bar_fixed.put(&middle.widget(), 0.0, 0.0);
-        bar_fixed.put(&bar_halves.right(), 0.0, 0.0);
-        bar.set_child(Some(&bar_fixed));
+        let bar = Bar::new(shell);
+        bar_win.set_child(Some(&bar.widget()));
 
         let chrome = surface::make(
             app,
@@ -191,34 +148,26 @@ impl Machine {
                 height: 0,
             },
         );
-        let chrome_fixed = gtk::Fixed::new();
-        let backdrop = gtk::Box::builder().css_classes(["backdrop"]).build();
-        chrome_fixed.put(&backdrop, 0.0, 0.0);
         let launcher = Launcher::new(shell);
-        chrome_fixed.put(&launcher.widget(), 0.0, 0.0);
-        let chrome_halves = Halves::new(shell, false);
-        chrome_fixed.put(&chrome_halves.left(), 0.0, 0.0);
-        chrome_fixed.put(&chrome_halves.right(), 0.0, 0.0);
-        chrome.set_child(Some(&chrome_fixed));
+        let glass = gtk::Box::builder().css_classes(["launcher-glass"]).build();
+        glass.append(&launcher.widget());
+        chrome.set_child(Some(&glass));
 
         let me = Rc::new(Machine {
             shell: shell.clone(),
             chrome,
-            chrome_fixed,
-            backdrop,
+            glass,
             launcher,
-            chrome_halves,
             desktop_win,
-            _desktop_fixed,
             desktop,
+            bar_win,
             bar,
-            bar_fixed,
-            bar_halves,
-            middle,
+            hover: Hover::new(shell),
             _reserve: reserve,
             wallpapers: RefCell::new(wallpapers),
             others: RefCell::default(),
-            page: Cell::new(Page::Launcher),
+            page: Cell::new(Page::Desktop),
+            rose: Cell::new(None),
             spring: RefCell::new(None),
         });
         shell.set_machine(&me);
@@ -226,35 +175,17 @@ impl Machine {
         me.follow_windows(shell);
 
         let weak = Rc::downgrade(&me);
-        let spring = Spring::new(&me.chrome, PAGE, 0.0, move |p| {
+        let spring = Spring::new(&me.bar_win, PAGE, 1.0, move |p| {
             if let Some(m) = weak.upgrade() {
-                m.lay_out(p);
+                m.at(p);
             }
         });
         *me.spring.borrow_mut() = Some(spring);
-        // A half that changes size (a task, the jobs' ring, the clock) is laid out again.
-        for h in [&me.chrome_halves, &me.bar_halves] {
-            let w = Rc::downgrade(&me);
-            h.on_resize(move || {
-                if let Some(m) = w.upgrade() {
-                    m.lay_out(m.progress());
-                }
-            });
-        }
 
         for (_, w) in me.wallpapers.borrow().iter() {
             w.present();
         }
         me.others_now();
-        let w = Rc::downgrade(&me);
-        me.launcher.on_picture(move |picture| {
-            if let Some(m) = w.upgrade() {
-                for o in m.others.borrow().iter() {
-                    let (dw, dh) = o.size();
-                    o.backdrop.set(picture, dw as f64, dh as f64);
-                }
-            }
-        });
         let w = Rc::downgrade(&me);
         shell.on_monitors(move || {
             if let Some(m) = w.upgrade() {
@@ -271,9 +202,10 @@ impl Machine {
         });
         me._reserve.present();
         me.desktop_win.present();
-        me.chrome.present();
-        me.lay_out(0.0);
-        me.launcher.shown();
+        me.bar_win.present();
+        me.sizes();
+        me.desktop.shown();
+        me.desktop_keys();
         me
     }
 
@@ -303,16 +235,11 @@ impl Machine {
         }
         drop(walls);
         self.others_now();
-        self.lay_out(self.progress());
+        self.sizes();
         // A surface remapped on another display is drawn again from nothing.
-        for w in [&self.chrome, &self.bar, &self.desktop_win] {
+        for w in [&self.chrome, &self.bar_win, &self.desktop_win] {
             w.queue_resize();
         }
-    }
-
-    fn size(&self) -> (f64, f64) {
-        let (w, h) = self.shell.size();
-        (w as f64, h as f64)
     }
 
     /// The displays that aren't the primary as they are now: those gone
@@ -324,7 +251,6 @@ impl Machine {
             let keep = now.contains(&o.monitor);
             if !keep {
                 o.desk_win.destroy();
-                o.sheet.destroy();
             }
             keep
         });
@@ -338,145 +264,46 @@ impl Machine {
     }
 
     fn other(self: &Rc<Self>, monitor: &gdk::Monitor) -> Other {
-        let app = &self.shell.app;
-        let desk_win = surface::make(
-            app,
-            monitor,
-            &Spec {
-                namespace: "wados-desktop",
-                layer: Layer::Bottom,
-                anchor: Anchor::Fill,
-                exclusive: 0,
-                keyboard: KeyboardMode::OnDemand,
-                height: 0,
-            },
-        );
+        let (desk_win, desktop) = desktop_on(&self.shell, monitor, Some(monitor));
         surface::stay(&desk_win);
-        let _desk_fixed = gtk::Fixed::new();
-        let desktop = Desktop::new(&self.shell, Some(monitor));
-        _desk_fixed.put(&desktop.widget(), 0.0, 0.0);
-        desk_win.set_child(Some(&_desk_fixed));
         self.desktop_keys_on(&desk_win, &desktop);
-
-        let sheet = surface::make(
-            app,
-            monitor,
-            &Spec {
-                namespace: "wados-sheet",
-                layer: Layer::Top,
-                anchor: Anchor::Fill,
-                exclusive: -1,
-                keyboard: KeyboardMode::None,
-                height: 0,
-            },
-        );
-        surface::stay(&sheet);
-        let _sheet_fixed = gtk::Fixed::new();
-        let backdrop = Backdrop::new();
-        _sheet_fixed.put(&backdrop, 0.0, 0.0);
-        sheet.set_child(Some(&_sheet_fixed));
-        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-        let w = Rc::downgrade(self);
-        scroll.connect_scroll(move |_, _, dy| {
-            if let Some(m) = w.upgrade()
-                && dy > 0.0
-            {
-                m.go(Page::Desktop);
-            }
-            glib::Propagation::Stop
-        });
-        sheet.add_controller(scroll);
-
-        let o = Other { monitor: monitor.clone(), desk_win, _desk_fixed, desktop, sheet, _sheet_fixed, backdrop };
-        o.lay_out(self.progress());
-        if let Some(picture) = self.launcher.picture() {
-            let (w, h) = o.size();
-            o.backdrop.set(&picture, w as f64, h as f64);
-        }
+        let o = Other { monitor: monitor.clone(), desk_win, desktop };
+        o.size_now();
         o.desk_win.present();
-        if self.progress() < 1.0 {
-            o.sheet.present();
-        }
+        o.desktop.shown();
         o
     }
 
-    /// Where the dock's halves sit on the launcher page: (left x, right x, y).
-    fn dock_at(&self) -> (f64, f64, f64) {
-        let (w, h) = self.size();
-        let (lw, lh) = natural(&self.chrome_halves.left());
-        let (rw, _) = natural(&self.chrome_halves.right());
-        let left = ((w - (lw + rw)) / 2.0).round();
-        (left, left + lw, h - lh - DOCK_BOTTOM)
-    }
-
-    /// Where the bar's halves sit on it: (left x, right x, y).
-    fn corners(&self) -> (f64, f64, f64) {
-        let (w, _) = self.size();
-        let (rw, _) = natural(&self.bar_halves.right());
-        (EDGE, w - rw - EDGE, TOP)
-    }
-
-    /// Everything at `p`.
-    fn lay_out(&self, p: f64) {
-        let (w, h) = self.size();
-        let (_, lh) = natural(&self.chrome_halves.left());
-        if self.backdrop.width_request() != w as i32 || self.backdrop.height_request() != h as i32 {
-            self.backdrop.set_size_request(w as i32, h as i32);
-            // The launcher has the screen above the dock.
-            let room = (h - lh - DOCK_BOTTOM * 2.0).max(0.0) as i32;
-            self.launcher.widget().set_size_request(w as i32, room);
-            self.desktop.widget().set_size_request(w as i32, (h as i32 - BAR).max(0));
-        }
-        // The launcher page fades as one, over the desktop page drawn whole
-        // beneath it (its windows, desktop and wallpaper): each frame is the
-        // two blended, windows and all. The bar is above chrome, so it fades
-        // in by itself, as much.
-        let desk = shown(p);
-        self.chrome_fixed.set_opacity(1.0 - desk);
-        let (lx, rx, y) = self.dock_at();
-        self.chrome_fixed.move_(&self.chrome_halves.left(), lx, y);
-        self.chrome_fixed.move_(&self.chrome_halves.right(), rx, y);
-        self.bar_fixed.set_opacity(desk);
-        if desk > 0.0 {
-            if !self.bar.is_visible() {
-                self.bar.present();
-            }
-        } else if self.bar.is_visible() {
-            self.bar.set_visible(false);
-        }
+    /// Everything as big as its display.
+    fn sizes(&self) {
+        let (w, h) = self.shell.size();
+        self.launcher.widget().set_size_request(w, h);
+        self.desktop.widget().set_size_request(w, (h - BAR).max(0));
+        self.bar.set_width(w);
         for o in self.others.borrow().iter() {
-            o.lay_out(p);
+            o.size_now();
         }
+    }
 
-        // What's on the bar.
-        let (lx, rx, y) = self.corners();
-        let (lw, _) = natural(&self.bar_halves.left());
-        self.bar_fixed.move_(&self.bar_halves.left(), lx, y);
-        self.bar_fixed.move_(&self.bar_halves.right(), rx, y);
-        let room = ((rx - GAP) - (lx + lw + GAP)).max(0.0);
-        let mid = self.middle.widget();
-        mid.set_size_request(room as i32, -1);
-        self.bar_fixed.move_(&mid, lx + lw + GAP, y);
-
-        let to_desktop = self.spring.borrow().as_ref().is_some_and(|s| s.target() == 1.0);
-        if to_desktop && p >= 1.0 && self.chrome.is_visible() {
-            // Landed: nothing's left to see on chrome or the sheets, and
-            // they'd keep the pointer from what's under them.
-            let chrome = self.chrome.downgrade();
-            let sheets: Vec<_> = self.others.borrow().iter().map(|o| o.sheet.downgrade()).collect();
+    /// The launcher as much there as `p` says.
+    fn at(&self, p: f64) {
+        self.glass.set_opacity(1.0 - shown(p));
+        if self.page.get() == Page::Desktop && p >= 1.0 && self.chrome.is_visible() {
+            // Gone: it would keep the pointer from what's under it.
+            let (chrome, bar) = (self.chrome.downgrade(), self.bar_win.downgrade());
+            let me = self.shell.clone();
             glib::idle_add_local_once(move || {
+                if me.page() == Page::Launcher {
+                    return;
+                }
                 if let Some(c) = chrome.upgrade() {
                     c.set_visible(false);
                 }
-                for s in sheets.iter().filter_map(|s| s.upgrade()) {
-                    s.set_visible(false);
+                if let Some(b) = bar.upgrade() {
+                    b.set_layer(Layer::Top);
                 }
+                me.keys_back();
             });
-            self.desktop.shown();
-            for o in self.others.borrow().iter() {
-                o.desktop.shown();
-            }
-            self.desktop_keys();
         }
     }
 
@@ -516,31 +343,34 @@ impl Machine {
             return;
         }
         let Some(spring) = self.spring.borrow().clone() else { return };
+        self.bar.launcher_up(page == Page::Launcher);
         match page {
             Page::Desktop => {
                 self.chrome.set_keyboard_mode(KeyboardMode::None);
                 spring.to(1.0);
             }
             Page::Launcher => {
+                self.rose.set(Some(Instant::now()));
                 self.chrome.set_keyboard_mode(KeyboardMode::Exclusive);
-                self.lay_out(spring.value());
+                self.at(spring.value());
+                self.bar_win.set_layer(Layer::Overlay);
                 self.chrome.present();
-                for o in self.others.borrow().iter() {
-                    o.sheet.present();
-                }
                 spring.to(0.0);
                 self.launcher.shown();
             }
         }
+        self.hover.now();
     }
 
     pub fn toggle(&self) {
-        self.go(if self.page.get() == Page::Launcher { Page::Desktop } else { Page::Launcher });
+        match self.page.get() {
+            Page::Launcher => self.go(Page::Desktop),
+            Page::Desktop => self.shell.launcher(),
+        }
     }
 
     /// A window coming forward (opened, or brought up) is on the desktop, so
-    /// the launcher goes down to it, as the spike's Machine.svelte does: the
-    /// launcher would cover it otherwise (WadBrowser opened from a link, a
+    /// the launcher goes: it would cover it otherwise (WadBrowser opened from a link, a
     /// second launch handing over to the first).
     fn follow_windows(self: &Rc<Self>, shell: &Rc<Shell>) {
         let seen: RefCell<Option<Forward>> = RefCell::new(None);
@@ -548,7 +378,10 @@ impl Machine {
         shell.placer.on_windows(move |list| {
             let Some(m) = w.upgrade() else { return };
             let mut seen = seen.borrow_mut();
-            let came = seen.as_ref().is_some_and(|before| before.came_forward(list));
+            // Only one that opened, while the launcher's just come up: labwc
+            // gives the keys to a window as the wadspace over it goes.
+            let rising = m.rose.get().is_some_and(|t| t.elapsed() < RISING);
+            let came = seen.as_ref().is_some_and(|before| before.came_forward(list, !rising));
             *seen = Some(Forward::of(list));
             if came && m.page() == Page::Launcher {
                 m.go(Page::Desktop);
@@ -557,8 +390,7 @@ impl Machine {
     }
 
     fn keys(self: &Rc<Self>) {
-        // The launcher: its own keys first (home::Launcher::key), then
-        // PageDown for the desktop; a scroll down too.
+        // The launcher's own keys (home::Launcher::key); Esc and PageDown close it.
         let keys = gtk::EventControllerKey::new();
         let w = Rc::downgrade(self);
         keys.connect_key_pressed(move |_, key, _, mods| {
@@ -566,33 +398,20 @@ impl Machine {
             if m.launcher.key(key, mods) {
                 return glib::Propagation::Stop;
             }
-            if key == gdk::Key::Page_Down {
+            if matches!(key, gdk::Key::Escape | gdk::Key::Page_Down) {
                 m.go(Page::Desktop);
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         });
         self.chrome.add_controller(keys);
-        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-        let w = Rc::downgrade(self);
-        scroll.connect_scroll(move |_, _, dy| {
-            if let Some(m) = w.upgrade() {
-                if dy > 0.0 && m.page() == Page::Launcher {
-                    m.go(Page::Desktop);
-                } else if dy < 0.0 && m.page() == Page::Desktop {
-                    m.go(Page::Launcher);
-                }
-            }
-            glib::Propagation::Stop
-        });
-        self.chrome.add_controller(scroll);
 
         let (win, desktop) = (self.desktop_win.clone(), self.desktop.clone());
         self.desktop_keys_on(&win, &desktop);
     }
 
-    /// A desktop's own keys first (desktop::Desktop::key), then PageUp back
-    /// up; a scroll up too.
+    /// A desktop's own keys first (desktop::Desktop::key), then PageUp for
+    /// the launcher.
     fn desktop_keys_on(self: &Rc<Self>, win: &gtk::ApplicationWindow, desktop: &Rc<Desktop>) {
         let keys = gtk::EventControllerKey::new();
         let (w, d) = (Rc::downgrade(self), Rc::downgrade(desktop));
@@ -602,30 +421,38 @@ impl Machine {
                 return glib::Propagation::Stop;
             }
             if key == gdk::Key::Page_Up {
-                m.go(Page::Launcher);
+                m.shell.launcher();
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         });
         win.add_controller(keys);
-        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-        let w = Rc::downgrade(self);
-        scroll.connect_scroll(move |_, _, dy| {
-            if let Some(m) = w.upgrade()
-                && dy < 0.0
-            {
-                m.go(Page::Launcher);
-            }
-            glib::Propagation::Stop
-        });
-        win.add_controller(scroll);
     }
 }
 
-pub fn natural(w: &impl IsA<gtk::Widget>) -> (f64, f64) {
-    let (_, nw, _, _) = w.measure(gtk::Orientation::Horizontal, -1);
-    let (_, nh, _, _) = w.measure(gtk::Orientation::Vertical, nw);
-    (nw as f64, nh as f64)
+/// A desktop and its surface on `monitor` (`of`: whose icons, if it isn't the primary's).
+fn desktop_on(
+    shell: &Rc<Shell>,
+    monitor: &gdk::Monitor,
+    of: Option<&gdk::Monitor>,
+) -> (gtk::ApplicationWindow, Rc<Desktop>) {
+    let win = surface::make(
+        &shell.app,
+        monitor,
+        &Spec {
+            namespace: "wados-desktop",
+            layer: Layer::Bottom,
+            anchor: Anchor::Fill,
+            exclusive: 0,
+            keyboard: KeyboardMode::OnDemand,
+            height: 0,
+        },
+    );
+    let fixed = gtk::Fixed::new();
+    let desktop = Desktop::new(shell, of);
+    fixed.put(&desktop.widget(), 0.0, 0.0);
+    win.set_child(Some(&fixed));
+    (win, desktop)
 }
 
 /// The windows as they were, to tell when one comes forward.
@@ -643,10 +470,11 @@ impl Forward {
     }
 
     /// A window opened (not minimized), or another one is in front now.
-    fn came_forward(&self, list: &[crate::wm::Top]) -> bool {
+    /// (`brought`: that counts too.)
+    fn came_forward(&self, list: &[crate::wm::Top], brought: bool) -> bool {
         let opened = list.iter().any(|t| !t.minimized && !self.ids.contains(&t.id));
         let front = list.iter().find(|t| t.activated && !t.minimized).map(|t| t.id);
-        opened || (front.is_some() && front != self.front)
+        opened || (brought && front.is_some() && front != self.front)
     }
 }
 
@@ -681,14 +509,16 @@ mod tests {
     fn a_window_coming_forward_is_seen() {
         let before = Forward::of(&[top(1, true, false)]);
         // Nothing changed, or the one in front went into the background.
-        assert!(!before.came_forward(&[top(1, true, false)]));
-        assert!(!before.came_forward(&[top(1, false, true)]));
+        assert!(!before.came_forward(&[top(1, true, false)], true));
+        assert!(!before.came_forward(&[top(1, false, true)], true));
         // A window opened (in front or not), or another one brought up.
-        assert!(before.came_forward(&[top(1, false, false), top(2, true, false)]));
-        assert!(before.came_forward(&[top(1, true, false), top(2, false, false)]));
+        assert!(before.came_forward(&[top(1, false, false), top(2, true, false)], true));
+        assert!(before.came_forward(&[top(1, true, false), top(2, false, false)], true));
+        // As the launcher comes up, only the one that opened.
         let two = Forward::of(&[top(1, true, false), top(2, false, false)]);
-        assert!(two.came_forward(&[top(1, false, false), top(2, true, false)]));
+        assert!(!two.came_forward(&[top(1, false, false), top(2, true, false)], false));
+        assert!(two.came_forward(&[top(1, false, false), top(2, true, false)], true));
         // One opened minimized (a wadspace in the background) isn't.
-        assert!(!before.came_forward(&[top(1, true, false), top(3, false, true)]));
+        assert!(!before.came_forward(&[top(1, true, false), top(3, false, true)], true));
     }
 }

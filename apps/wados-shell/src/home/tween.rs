@@ -17,8 +17,6 @@ pub struct Bezier(pub f64, pub f64, pub f64, pub f64);
 
 /// The row's: cubic-bezier(0.2, 0.85, 0.25, 1).
 pub const MOVE: Bezier = Bezier(0.2, 0.85, 0.25, 1.0);
-/// CSS's `ease`.
-pub const EASE: Bezier = Bezier(0.25, 0.1, 0.25, 1.0);
 
 impl Bezier {
     fn axis(a: f64, b: f64, t: f64) -> f64 {
@@ -152,6 +150,9 @@ impl Tween {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CSS's `ease`.
+    const EASE: Bezier = Bezier(0.25, 0.1, 0.25, 1.0);
 
     #[test]
     fn the_curves_run_from_nothing_to_all_of_it() {

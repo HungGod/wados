@@ -753,7 +753,7 @@ impl Desktop {
             Hit::Inside(id) if n >= 2 => {
                 self.s.borrow_mut().open_tag = None;
                 self.lay_panel();
-                self.open_space_as(&id, SessionDisplay::Window);
+                self.shell.launch(&id);
             }
             Hit::Inside(_) | Hit::Panel => {}
             Hit::Background => {
@@ -1452,12 +1452,12 @@ impl Desktop {
     // ------------------------------------------------------------ doing things
 
     /// Opened (double-click, Enter): a wadspace, building it first if it has
-    /// to be (in a window), a folder shown, a folder of
+    /// to be (as it's set to open), a folder shown, a folder of
     /// files in Files, a file with the app that opened its kind last (in a
     /// space that has it), else in Files' viewer (the spike's `shell.open`).
     fn open_key(&self, key: &str) {
         if let Some(id) = key.strip_prefix("ws:") {
-            self.open_space_as(id, SessionDisplay::Window);
+            self.shell.launch(id);
         } else if let Some(tag) = key.strip_prefix("folder:") {
             self.open_folder(tag);
         } else if let Some(e) = self.entry(key) {
@@ -1524,8 +1524,7 @@ impl Desktop {
         self.show_menu(x, y, entries, keys.first().cloned(), true);
     }
 
-    /// Up as `display` (shown, if it's running): its menu's Open and Open in
-    /// window. A double-click on the desktop opens it in a window too.
+    /// Up as `display` (shown, if it's running): its menu's Open in window.
     fn open_space_as(&self, id: &str, display: SessionDisplay) {
         if self.shell.store.is_running(id) {
             self.shell.show(id);
@@ -1855,7 +1854,7 @@ impl Desktop {
         out.push(
             MenuItem::new("open", if running { "Show" } else { "Open" }, "monitor-play", {
                 let i = i.clone();
-                self.on(move |m| m.open_space_as(&i, SessionDisplay::Screen))
+                self.on(move |m| m.shell.launch(&i))
             })
             .entry(),
         );

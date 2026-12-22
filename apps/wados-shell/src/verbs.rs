@@ -4,8 +4,6 @@
 
 use std::rc::Rc;
 
-use wad_model::SessionDisplay;
-
 use crate::session::Power;
 use crate::shell::Shell;
 
@@ -48,7 +46,7 @@ pub fn run(shell: &Rc<Shell>, verb: &str, args: &[String]) {
                 crate::peers::open_app(shell, &argv);
             }
         }
-        "wadspace.open" if !first.is_empty() => shell.open(first, SessionDisplay::Screen),
+        "wadspace.open" if !first.is_empty() => shell.launch(first),
         crate::portal::VERB => crate::portal::open(shell),
         _ => tracing::info!("a notice's verb {verb:?} isn't the shell's"),
     }

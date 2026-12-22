@@ -1,207 +1,182 @@
-//! The bar (`shell/bar/*`): on the launcher a dock at the bottom; on the
-//! desktop two halves, the logo's at the top left and the tray's at the top
-//! right, with what's running and the machine's apps between them.
+//! The desktop's bar: one row in the middle of the screen's top, in pods:
 //!
-//! The interface machine.rs uses:
-//! - `Halves::new(shell, on_desktop)`: the two halves (built twice: in the
-//!   launcher's surface, where they fly between their two places, and in
-//!   the bar's, where they stay); `left`, `right`, `set_on_desktop`, and
-//!   `on_resize` (a half changed size: lay them out again).
-//! - `Middle::new(shell)`: what's between the halves on the desktop (sized
-//!   by machine.rs to the room between them); `widget`.
+//! - **the logo's**: the logo (its menu: `start.rs`), the launcher, and Show
+//!   desktop;
+//! - **the windows** (`windows.rs`): Settings, WadBrowser and Files, always
+//!   there, and what's open in a window;
+//! - **the open wadspaces** (`spaces.rs`), each its artwork, always in the
+//!   very middle of the screen;
+//! - **the tray** (`tray.rs`): More, what's building or streaming, the
+//!   battery, the clipboard, Bluetooth, brightness, sound, the network,
+//!   notifications and the time.
 //!
-//!
-//! - **The logo's half** (`Panel.svelte`): the logo (its menu: `start.rs`),
-//!   the way between the pages, search (Alt+Space's), and on the dock a
-//!   button per window.
-//! - **The tray's half** (`tray.rs`).
-//! - **Between them** (`running.rs`, `apps.rs`): the running wadspaces, then
-//!   Settings, Files and WadBrowser, then the machine's other windows.
-//!
-//! Both instances of the halves are fed the same, so they're the same size
-//! at the same place and the hand-off between the surfaces is seamless.
+//! A pod with nothing in it isn't there. A scroll goes along the wadspaces.
+//! In a wadspace only its line at the top is there (`hover.rs`).
 
-mod apps;
+mod arranging;
+mod hover;
 mod levels;
 mod notices;
-mod running;
 pub mod shared;
+mod spaces;
 mod start;
 mod style;
 mod system;
 mod tasks;
 mod tray;
 mod ui;
+mod windows;
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gtk::{glib, prelude::*};
-use wad_gtk::{Icon, Svg};
+use wad_gtk::Svg;
 
+pub use arranging::open as arrange;
+pub use hover::Hover;
 pub use notices::{level_class, level_icon};
 pub use system::Volume;
 pub use tasks::in_front;
 
 use crate::machine::Page;
 use crate::shell::Shell;
-use crate::wm::{Cmd, Top, Which};
-use shared::Topic;
+use crate::wm::Cmd;
 
-static LOGO: &[u8] = include_bytes!("../../../../assets/brand/wadspaces-logo-dark.svg");
+/// WadOS's mark.
+static MARK: &[u8] = include_bytes!("../../../../assets/brand/wadspaces-icon-dark-transparent.svg");
 
-pub struct Halves {
-    shell: Rc<Shell>,
-    left: gtk::Box,
-    right: gtk::Box,
+/// The launcher's: the covers it's a row of.
+static LAUNCHER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#f5f2fa"><rect x="6.5" y="4.5" width="11" height="15" rx="2.6"/><path d="M4.7 7v10a1.6 1.6 0 0 1-3.2-.4V7.4A1.6 1.6 0 0 1 4.7 7zM19.3 7v10a1.6 1.6 0 0 0 3.2-.4V7.4A1.6 1.6 0 0 0 19.3 7z" opacity=".55"/></svg>"##;
+
+/// Show desktop, as Fedora's has it: a screen with its panel, on whole pixels.
+static DESKTOP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="#f5f2fa" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M0 0h16v16H0zM1 1v14h14V1zM2 13h12v1H2z"/></svg>"##;
+
+/// The room at the screen's sides, and between two pods.
+const EDGE: i32 = 10;
+const GAP: i32 = 8;
+
+pub struct Bar {
+    root: gtk::CenterBox,
+    main: gtk::Box,
+    launcher: gtk::Button,
+    desktop: gtk::Button,
     start: Rc<start::Start>,
-    page_button: gtk::Button,
-    page_icon: Icon,
-    sep: gtk::Box,
-    tasks: gtk::Box,
-    tasks_sig: RefCell<Vec<String>>,
+    logo: gtk::Button,
+    spaces: Rc<spaces::Spaces>,
+    windows: Rc<windows::Windows>,
+    tray_pod: gtk::Box,
     tray: Rc<tray::Tray>,
-    on_desktop: Cell<bool>,
-    resize: RefCell<Vec<Rc<dyn Fn()>>>,
-    resize_queued: Rc<Cell<bool>>,
+    width: Cell<i32>,
 }
 
-impl Halves {
-    pub fn new(shell: &Rc<Shell>, on_desktop: bool) -> Rc<Self> {
+fn icon_button(icon: &'static [u8], size: i32, tip: &str) -> gtk::Button {
+    gtk::Button::builder()
+        .child(&Svg::new(icon, size, size))
+        .css_classes(["wb-tb", "wb-main"])
+        .tooltip_text(tip)
+        .valign(gtk::Align::Center)
+        .build()
+}
+
+impl Bar {
+    pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
         style::install();
         let shared = shared::get(shell);
-        let left = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(2)
-            .css_classes(["wb-half", "wb-left"])
-            .build();
-        let logo = Svg::trimmed(LOGO, 109, 42);
-        let start_button = gtk::Button::builder()
-            .child(&logo)
-            .css_classes(["wb-start"])
-            .tooltip_text("WadSpaces: your wadspaces, this machine's apps, and power")
-            .valign(gtk::Align::Center)
-            .build();
-        left.append(&start_button);
-        let (page_button, page_icon) = ui::tb("arrow-down", 17, "The desktop (scroll down)");
-        page_button.set_valign(gtk::Align::Center);
-        let s = shell.clone();
-        page_button
-            .connect_clicked(move |_| s.go(if s.page() == Page::Launcher { Page::Desktop } else { Page::Launcher }));
-        left.append(&page_button);
-        let (search, _) = ui::tb("search", 17, "Search apps and their variants (Alt+Space)");
-        search.set_valign(gtk::Align::Center);
-        let s = shell.clone();
-        search.connect_clicked(move |_| {
-            let _ = s.ctl(&["search"]);
-        });
-        left.append(&search);
-        let sep = gtk::Box::builder().css_classes(["wb-sep"]).valign(gtk::Align::Center).visible(false).build();
-        left.append(&sep);
-        let tasks = gtk::Box::builder().spacing(2).valign(gtk::Align::Center).visible(false).build();
-        left.append(&tasks);
-
-        let right =
-            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).css_classes(["wb-half", "wb-right"]).build();
-        let tray = tray::Tray::new(shell, &shared, on_desktop);
-        right.append(&tray.root);
-
-        let start = start::Start::new(shell, &start_button, on_desktop);
-        let me = Rc::new(Self {
-            shell: shell.clone(),
-            left,
-            right,
-            start,
-            page_button,
-            page_icon,
-            sep,
-            tasks,
-            tasks_sig: RefCell::default(),
-            tray,
-            on_desktop: Cell::new(!on_desktop),
-            resize: RefCell::default(),
-            resize_queued: Rc::default(),
-        });
-        shared.add_halves(on_desktop, &me);
-        let w = Rc::downgrade(&me);
-        me.tray.on_resize(Rc::new(move || {
-            if let Some(m) = w.upgrade() {
-                m.resized();
-            }
-        }));
-        let w = Rc::downgrade(&me);
-        shared.on(Topic::Windows, move || {
-            if let Some(m) = w.upgrade() {
-                m.fill_tasks();
-            }
-        });
-        let w = Rc::downgrade(&me);
-        shell.store.watch(move |_| {
-            if let Some(m) = w.upgrade() {
-                m.fill_tasks();
-            }
-        });
-        me.set_on_desktop(on_desktop);
-        // Measured before their styles were there: again once they're on the screen.
-        for h in [&me.left, &me.right] {
-            let w = Rc::downgrade(&me);
-            h.connect_map(move |_| {
-                if let Some(m) = w.upgrade() {
-                    m.resized();
-                }
-            });
+        let (left, right) = (gtk::Box::builder().build(), gtk::Box::builder().build());
+        let main = gtk::Box::builder().spacing(4).css_classes(["wb-pod"]).build();
+        let logo = icon_button(MARK, 32, "WadOS: your wadspaces, this machine's apps, and power");
+        let launcher = icon_button(LAUNCHER, 24, "Launcher");
+        let desktop = icon_button(DESKTOP, 16, "Show desktop");
+        for b in [&logo, &launcher, &desktop] {
+            main.append(b);
         }
+        left.append(&main);
+        let start = start::Start::new(shell, &logo);
+        let windows = windows::Windows::new(shell, &shared);
+        left.append(&windows.root);
+        let spaces = spaces::Spaces::new(shell);
+        let tray_pod = gtk::Box::builder().css_classes(["wb-pod", "wb-tray"]).build();
+        let tray = tray::Tray::new(shell, &shared);
+        tray_pod.append(&tray.root);
+        right.append(&tray_pod);
+        let root = centred(&left, &spaces.root, &right);
+        root.set_valign(gtk::Align::Start);
+        root.set_margin_top(EDGE);
+
+        let me = Rc::new(Self {
+            root,
+            main,
+            launcher,
+            desktop,
+            start,
+            logo,
+            spaces,
+            windows,
+            tray_pod,
+            tray,
+            width: Cell::new(0),
+        });
+        shared.set_bar(&me);
+        let s = shell.clone();
+        me.launcher.connect_clicked(move |_| match s.page() {
+            Page::Launcher => s.go(Page::Desktop),
+            Page::Desktop => s.launcher(),
+        });
+        let (s, w) = (shell.clone(), Rc::downgrade(&me));
+        me.desktop.connect_clicked(move |_| {
+            // The launcher's up: it's what's in the way.
+            if s.page() == Page::Launcher {
+                s.go(Page::Desktop);
+            } else if let Some(m) = w.upgrade() {
+                m.windows.show_desktop();
+            }
+        });
+        scrolls(&me.root, shell);
+
+        // What each pod needs changes with what's in it.
+        for pod in [&me.spaces.root, &me.windows.root, &me.tray_pod] {
+            let w = Rc::downgrade(&me);
+            pod.connect_visible_notify(move |_| fit_soon(&w));
+        }
+        let w = Rc::downgrade(&me);
+        shared.on(shared::Topic::Windows, move || fit_soon(&w));
+        let w = Rc::downgrade(&me);
+        shared.on(shared::Topic::System, move || fit_soon(&w));
+        let w = Rc::downgrade(&me);
+        shell.stops.on_change(move || fit_soon(&w));
         me
     }
 
-    pub fn left(&self) -> gtk::Widget {
-        self.left.clone().upcast()
+    pub fn widget(&self) -> gtk::Widget {
+        self.root.clone().upcast()
     }
 
-    pub fn right(&self) -> gtk::Widget {
-        self.right.clone().upcast()
+    /// The screen is `width` wide.
+    pub fn set_width(&self, width: i32) {
+        self.width.set(width);
+        self.fit();
     }
 
-    /// `f` when a half changes size (machine.rs lays them out again).
-    pub fn on_resize(&self, f: impl Fn() + 'static) {
-        self.resize.borrow_mut().push(Rc::new(f));
+    /// The launcher came up, or went.
+    pub fn launcher_up(&self, up: bool) {
+        ui::set_class(&self.launcher, "wb-on", up);
     }
 
-    /// Tells machine.rs, once a turn of the main loop.
-    fn resized(&self) {
-        if self.resize_queued.replace(true) {
+    /// Neither side wider than the middle leaves it, so the middle is the screen's.
+    fn fit(&self) {
+        let nat = |w: &gtk::Box| if w.is_visible() { w.measure(gtk::Orientation::Horizontal, -1).1 } else { 0 };
+        if self.width.get() <= 0 {
             return;
         }
-        let fs: Vec<Rc<dyn Fn()>> = self.resize.borrow().clone();
-        let queued = self.resize_queued.clone();
-        glib::idle_add_local_once(move || {
-            queued.set(false);
-            for f in fs {
-                f();
-            }
-        });
-    }
-
-    /// The dock on the launcher (false) or the desktop's corners (true): the
-    /// page arrow's way, the flyouts' side, the dock's tasks.
-    pub fn set_on_desktop(&self, on: bool) {
-        if self.on_desktop.replace(on) == on {
-            return;
-        }
-        self.page_icon.set(if on { "arrow-up" } else { "arrow-down" });
-        self.page_button.set_tooltip_text(Some(if on {
-            "The launcher (scroll up)"
-        } else {
-            "The desktop (scroll down)"
-        }));
-        for h in [&self.left, &self.right] {
-            ui::set_class(h, "wb-dock", !on);
-        }
-        self.tray.set_below(on);
-        self.start.set_below(on);
-        self.fill_tasks();
-        // Its new look is another size (the dock's halves meet without a border).
-        self.resized();
+        let screen = self.width.get() - EDGE * 2;
+        let (main, tray) = (nat(&self.main), nat(&self.tray_pod));
+        self.spaces.set_max(screen);
+        let (spaces, windows) = shares(screen, main, tray, nat(&self.spaces.root));
+        // A pod's own padding and edge.
+        self.spaces.set_max(spaces - 10);
+        self.windows.set_max(windows - 10);
     }
 
     pub fn open(&self, name: &str) -> bool {
@@ -219,70 +194,114 @@ impl Halves {
         self.start.close();
     }
 
-    /// On the dock: a button per window (the desktop's bar has them between the halves).
-    fn fill_tasks(&self) {
-        let dock = !self.on_desktop.get();
-        let windows = if dock { self.shell.placer.windows() } else { vec![] };
-        let sig: Vec<String> = windows
-            .iter()
-            .map(|t| format!("{}:{}:{}:{}:{}", t.id, t.app_id, t.title, in_front(t), t.minimized))
-            .collect();
-        if *self.tasks_sig.borrow() == sig {
-            return;
-        }
-        let was = (self.tasks.is_visible(), self.tasks_sig.borrow().len());
-        *self.tasks_sig.borrow_mut() = sig;
-        while let Some(c) = self.tasks.first_child() {
-            self.tasks.remove(&c);
-        }
-        for t in &windows {
-            self.tasks.append(&self.task(t));
-        }
-        let show = dock && !windows.is_empty();
-        self.sep.set_visible(show);
-        self.tasks.set_visible(show);
-        if was != (show, windows.len()) {
-            self.resized();
+    /// The tray's icons, by name.
+    fn tray_shown(&self) -> Vec<&'static str> {
+        self.tray.names()
+    }
+
+    /// What it shows, for `wadsctl bar`.
+    fn describe(&self) -> String {
+        format!("{} {}", self.spaces.describe(), self.windows.describe())
+    }
+
+    fn menu(&self, id: &str) -> bool {
+        self.spaces.menu(id) || self.windows.menu(id)
+    }
+
+    fn named(&self, what: &str) -> Option<&gtk::Button> {
+        match what {
+            "start" => Some(&self.logo),
+            "launcher" => Some(&self.launcher),
+            "desktop" => Some(&self.desktop),
+            _ => None,
         }
     }
 
-    fn task(&self, t: &Top) -> gtk::Button {
-        let over = gtk::Overlay::new();
-        over.set_size_request(42, 42);
-        let icon: gtk::Widget = match t.wadspace().and_then(|ws| self.shell.store.wadspace(ws)) {
-            Some(ws) => {
-                let tile = wad_gtk::WadspaceTile::new(0.42, false);
-                tile.set(&ws, &self.shell.store.tile_state(&ws.id));
-                tile.root.upcast()
-            }
-            None => Icon::new(tasks::glyph(&t.app_id), 20).upcast(),
-        };
-        icon.set_halign(gtk::Align::Center);
-        icon.set_valign(gtk::Align::Center);
-        over.set_child(Some(&icon));
-        let line = gtk::Box::builder()
-            .css_classes(["wb-task-line"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::End)
-            .build();
-        over.add_overlay(&line);
-        let name = match t.wadspace().and_then(|ws| self.shell.store.wadspace(ws)) {
-            Some(ws) => ws.name,
-            None => tasks::title(t),
-        };
-        let b = gtk::Button::builder().child(&over).css_classes(["wb-task"]).tooltip_text(&name).build();
-        ui::set_class(&b, "wb-active", in_front(t));
-        ui::set_class(&b, "wb-dim", t.minimized);
-        let (s, t) = (self.shell.clone(), t.clone());
-        b.connect_clicked(move |_| {
-            s.go(Page::Desktop);
-            match t.wadspace() {
-                Some(ws) => s.show(ws),
-                None => wm(&s, Cmd::Activate(Which(format!("#{}", t.id)))),
-            }
-        });
-        b
+    fn click(&self, what: &str) -> bool {
+        if let Some(b) = self.named(what) {
+            b.emit_clicked();
+            return true;
+        }
+        self.spaces.click(what) || self.windows.click(what)
     }
+
+    /// Where a button, a wadspace's tile or a window's is, on the screen.
+    fn where_(&self, what: &str) -> Option<(f64, f64)> {
+        self.named(what)
+            .and_then(ui::middle_of)
+            .or_else(|| self.spaces.where_(what))
+            .or_else(|| self.windows.where_(what))
+    }
+}
+
+fn fit_soon(w: &std::rc::Weak<Bar>) {
+    let w = w.clone();
+    glib::idle_add_local_once(move || {
+        if let Some(m) = w.upgrade() {
+            m.fit();
+        }
+    });
+}
+
+/// A row as wide as the screen: `middle` in the very middle of it, and what
+/// goes either side held against it.
+pub fn centred(left: &gtk::Box, middle: &gtk::Box, right: &gtk::Box) -> gtk::CenterBox {
+    let row = gtk::CenterBox::builder().hexpand(true).build();
+    for (side, to) in [(left, gtk::Align::End), (right, gtk::Align::Start)] {
+        side.set_spacing(GAP);
+        side.set_halign(to);
+        side.set_hexpand(true);
+    }
+    // Half each, so the sides are a gap apart when there's nothing between them.
+    left.set_margin_end(GAP / 2);
+    right.set_margin_start(GAP / 2);
+    // What's in it may expand: it doesn't.
+    middle.set_hexpand(false);
+    middle.set_margin_start(GAP / 2);
+    middle.set_margin_end(GAP / 2);
+    row.set_start_widget(Some(left));
+    row.set_center_widget(Some(middle));
+    row.set_end_widget(Some(right));
+    row
+}
+
+/// The windows' pod, at the least: its three apps.
+const WINDOWS_LEAST: i32 = 150;
+
+/// How wide the wadspaces' pod and the windows' may be on a screen this wide,
+/// the wadspaces' wanting `spaces` and in the middle.
+fn shares(screen: i32, main: i32, tray: i32, spaces: i32) -> (i32, i32) {
+    let side = tray.max(main + GAP + WINDOWS_LEAST) + GAP;
+    let middle = spaces.min(screen - side * 2).max(60);
+    (middle, ((screen - middle) / 2 - GAP - main - GAP).max(WINDOWS_LEAST))
+}
+
+/// A turn of the wheel moves one along at most this often.
+const TURN: Duration = Duration::from_millis(300);
+
+/// A scroll on `w` goes along the open wadspaces and the desktop: down (or
+/// right) on, up back.
+pub fn scrolls(w: &impl IsA<gtk::Widget>, shell: &Rc<Shell>) {
+    let flags = gtk::EventControllerScrollFlags::BOTH_AXES;
+    let scroll = gtk::EventControllerScroll::new(flags);
+    // Before the strips' own sideways scroll sees it.
+    scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let (s, last, moved) = (shell.clone(), Cell::new(None::<Instant>), Cell::new(0.0));
+    scroll.connect_scroll(move |c, dx, dy| {
+        if last.get().is_some_and(|t| t.elapsed() < TURN) {
+            return glib::Propagation::Stop;
+        }
+        let d = if dx.abs() > dy.abs() { dx } else { dy };
+        moved.set(moved.get() + d);
+        let step = if c.unit() == gtk::gdk::ScrollUnit::Surface { 24.0 } else { 1.0 };
+        if moved.get().abs() >= step {
+            s.step(moved.get() < 0.0);
+            moved.set(0.0);
+            last.set(Some(Instant::now()));
+        }
+        glib::Propagation::Stop
+    });
+    w.add_controller(scroll);
 }
 
 /// The volume as the keys left it (session.rs): the tray shows it.
@@ -302,66 +321,17 @@ pub fn wm(shell: &Shell, cmd: Cmd) {
     }
 }
 
-/// What's between the halves on the desktop: the running wadspaces, then
-/// the machine's apps and its other windows.
-pub struct Middle {
-    root: gtk::Box,
-    running: Rc<running::Running>,
-    apps: Rc<apps::Apps>,
-}
+#[cfg(test)]
+mod tests {
+    use super::shares;
 
-impl Middle {
-    pub fn new(shell: &Rc<Shell>) -> Rc<Self> {
-        style::install();
-        let shared = shared::get(shell);
-        let root = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(10)
-            .halign(gtk::Align::Start)
-            .valign(gtk::Align::Center)
-            .build();
-        let running = running::Running::new(shell, &shared);
-        let apps = apps::Apps::new(shell, &shared);
-        root.append(&running.root);
-        root.append(&apps.root);
-        let me = Rc::new(Self { root, running, apps });
-        shared.set_middle(&me);
-        // machine.rs gives it the room between the halves: the running
-        // wadspaces take what they need (but leave the apps some), the apps the rest.
-        let w = Rc::downgrade(&me);
-        me.root.connect_notify_local(Some("width-request"), move |r, _| {
-            if let Some(m) = w.upgrade() {
-                let room = r.width_request();
-                m.running.set_max(room - 270);
-                m.apps.fit();
-            }
-        });
-        me
-    }
-
-    pub fn widget(&self) -> gtk::Widget {
-        self.root.clone().upcast()
-    }
-
-    /// What it shows, for `wadsctl bar`.
-    fn describe(&self) -> String {
-        format!("{} {}", self.running.describe(), self.apps.describe())
-    }
-
-    fn menu(&self, id: &str) -> bool {
-        self.running.menu(id) || self.apps.menu(id)
-    }
-
-    fn peek(&self, app: &str) -> bool {
-        self.apps.peek(app)
-    }
-
-    fn click(&self, what: &str) -> bool {
-        self.running.click(what) || self.apps.click(what)
-    }
-
-    /// Where a wadspace's, an app's or a window's item is, on the screen.
-    fn where_(&self, what: &str) -> Option<(f64, f64)> {
-        self.running.where_(what).or_else(|| self.apps.where_(what))
+    #[test]
+    fn the_wadspaces_stay_in_the_middle() {
+        // Room for all: the wadspaces have what they want, the windows the rest of their side.
+        assert_eq!(shares(1480, 142, 420, 200), (200, 482));
+        // Many open: they stop at the tray, and the windows keep their three.
+        assert_eq!(shares(1480, 142, 420, 2000), (624, 270));
+        // A small screen: something of each.
+        assert_eq!(shares(800, 142, 420, 300), (60, 212));
     }
 }

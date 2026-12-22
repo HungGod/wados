@@ -1,26 +1,24 @@
 //! The logo's menu (`shell/bar/Launcher.svelte`): search, your wadspaces
-//! (what's running, then the latest launched: two rows; the rest on the
-//! launcher), the machine's own apps (and the Builder) and web apps, and
+//! (what's running, then the latest launched: a row, more as you type; the
+//! rest on the launcher), the machine's own apps (and the Builder) and web apps, and
 //! power (Lock, and in the machine's own session Restart and Power off:
 //! session.rs).
-//! It's the logo's half grown out: over it on the dock, under it on the
-//! desktop.
+//! It's under the logo, from the bar's start.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk::{glib, prelude::*};
 use wad_gtk::Icon;
-use wad_model::{SessionDisplay, Wadspace};
+use wad_model::Wadspace;
 
 use super::tasks::MachineApp;
 use super::ui::{self, label};
-use crate::machine::Page;
 use crate::session;
 use crate::shell::Shell;
 
-/// Two rows of four.
-const MAX: usize = 8;
+/// A row of four; two of what's searched for.
+const ROW: usize = 4;
 /// A cell's width: a quarter of the menu.
 const CELL: i32 = 97;
 
@@ -41,12 +39,11 @@ pub struct Start {
     query: gtk::Text,
     body: gtk::Box,
     closed_at: Cell<Option<std::time::Instant>>,
-    below: Cell<bool>,
 }
 
 impl Start {
-    pub fn new(shell: &Rc<Shell>, button: &gtk::Button, below: bool) -> Rc<Self> {
-        let pop = ui::popover(button, &["wb-start-pop"], below);
+    pub fn new(shell: &Rc<Shell>, button: &gtk::Button) -> Rc<Self> {
+        let pop = ui::popover(button, &["wb-start-pop"], true);
         let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
         col.set_size_request(396, -1);
         let search = gtk::Box::builder().spacing(9).css_classes(["wb-search"]).build();
@@ -64,7 +61,6 @@ impl Start {
             query,
             body,
             closed_at: Cell::new(None),
-            below: Cell::new(below),
         });
         let w = Rc::downgrade(&me);
         me.query.connect_changed(move |_| {
@@ -102,27 +98,19 @@ impl Start {
         me
     }
 
-    pub fn set_below(&self, below: bool) {
-        self.below.set(below);
-        self.close();
-        self.pop.set_position(if below { gtk::PositionType::Bottom } else { gtk::PositionType::Top });
-        self.pop.set_offset(0, if below { 8 } else { -8 });
-    }
-
     pub fn open(self: &Rc<Self>) {
         self.query.set_text("");
         self.fill();
         self.button.add_css_class("wb-on");
-        // The logo's half grown out: from its left edge, over it or under it.
+        // From its pod's left edge, under it.
         if let Some(h) = self.button.parent().and_then(|h| h.compute_bounds(&self.button)) {
-            let below = self.below.get();
             self.pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
                 h.x() as i32,
                 h.y() as i32,
                 422,
                 h.height() as i32,
             )));
-            self.pop.set_offset(0, if below { 8 } else { -8 });
+            self.pop.set_offset(0, 8);
         }
         self.pop.popup();
         self.query.grab_focus();
@@ -181,7 +169,8 @@ impl Start {
         let h = label("WADSPACES", &["wb-h4"]);
         h.set_hexpand(true);
         head.append(&h);
-        if all.len() > MAX {
+        let max = if self.q().is_empty() { ROW } else { ROW * 2 };
+        if all.len() > max {
             let b = gtk::Button::builder()
                 .css_classes(["wb-quiet"])
                 .tooltip_text(format!("All {total} of your wadspaces, on the launcher"))
@@ -194,14 +183,14 @@ impl Start {
             b.connect_clicked(move |_| {
                 if let Some(m) = w.upgrade() {
                     m.close();
-                    m.shell.go(Page::Launcher);
+                    m.shell.launcher();
                 }
             });
             head.append(&b);
         }
         self.body.append(&head);
         let grid = gtk::Grid::builder().column_spacing(2).row_spacing(2).halign(gtk::Align::Start).build();
-        for (i, ws) in all.iter().take(MAX).enumerate() {
+        for (i, ws) in all.iter().take(max).enumerate() {
             let tile = wad_gtk::WadspaceTile::new(1.0, true);
             tile.set(ws, &self.shell.store.tile_state(&ws.id));
             let b = gtk::Button::builder()
@@ -320,20 +309,16 @@ impl Start {
 
     fn open_ws(&self, ws: &Wadspace) {
         self.close();
-        if self.shell.store.is_running(&ws.id) {
-            self.shell.show(&ws.id);
-        } else {
-            self.shell.open(&ws.id, SessionDisplay::Screen);
-        }
+        self.shell.launch(&ws.id);
     }
 
     fn open_app(&self, key: &str) {
         self.close();
         let s = &self.shell;
         match key {
-            "files" => super::apps::launch(s, MachineApp::Files),
-            "browser" => super::apps::launch(s, MachineApp::Browser),
-            "settings" => super::apps::launch(s, MachineApp::Settings),
+            "files" => super::windows::launch(s, MachineApp::Files),
+            "browser" => super::windows::launch(s, MachineApp::Browser),
+            "settings" => super::windows::launch(s, MachineApp::Settings),
             "terminal" => {
                 if !ui::spawn(&["foot", "--app-id", "io.wados.Terminal"]) {
                     s.toast(wad_proto::Level::Warn, "There's no terminal (foot) on this machine", None);

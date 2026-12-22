@@ -254,6 +254,9 @@ pub enum Op {
     /// Which launcher tab it's under.
     #[serde(rename = "builder.category")]
     SetCategory { ws: String, category: Category },
+    /// How it opens: full screen, in a window, or in focus for a time.
+    #[serde(rename = "builder.opens")]
+    SetOpens { ws: String, opens: crate::types::Opens },
     /// WadBrowser's settings in it (its blocker, search engine and blocked sites).
     #[serde(rename = "builder.browser")]
     SetBrowser { ws: String, prefs: crate::browser::BrowserPrefs },
@@ -650,6 +653,11 @@ impl Tx<'_> {
             }
             Op::SetCategory { ws, category } => {
                 self.ws(&ws)?.category = Some(category);
+                self.touched(&ws);
+                Ok(())
+            }
+            Op::SetOpens { ws, opens } => {
+                self.ws(&ws)?.opens = opens.tidied();
                 self.touched(&ws);
                 Ok(())
             }
@@ -1709,6 +1717,31 @@ mod tests {
         assert_eq!(lib, was);
         let r = apply(&mut lib, Op::Rename { ws: "nope".into(), name: "A".into() }, &ctx);
         assert_eq!(r, Err(EditError::NotFound { what: "wadspace", id: "nope".into() }));
+    }
+
+    #[test]
+    fn how_it_opens_is_kept_and_an_old_one_opens_full_screen() {
+        use crate::Opens;
+        let (mut lib, ctx) = (Library::default(), Ctx::new(1, "m"));
+        let id = apply(&mut lib, Op::Create { name: Some("Web".into()), category: None, machine: None }, &ctx)
+            .unwrap()
+            .created
+            .unwrap();
+        let of = |lib: &Library| lib.wadspaces.iter().find(|x| x.id == id).cloned().unwrap();
+        // Nothing in its document until it's something else: as every one made before is.
+        assert_eq!(of(&lib).opens, Opens::Screen);
+        assert!(serde_json::to_value(of(&lib)).unwrap().get("opens").is_none());
+        let set = |lib: &mut Library, text: &str| {
+            let op: Op =
+                serde_json::from_str(&format!(r#"{{"op":"builder.opens","ws":"{id}","opens":{text}}}"#)).unwrap();
+            apply(lib, op, &ctx).unwrap();
+        };
+        set(&mut lib, r#"{"as":"window"}"#);
+        assert_eq!(of(&lib).opens, Opens::Window);
+        set(&mut lib, r#"{"as":"focus","minutes":5000}"#);
+        assert_eq!(of(&lib).opens, Opens::Focus { minutes: Opens::MOST });
+        let back: Wadspace = serde_json::from_value(serde_json::to_value(of(&lib)).unwrap()).unwrap();
+        assert_eq!(back.opens, of(&lib).opens);
     }
 
     /// The phone's Builder sends these (wadspaces-android's core/…/wadd/Ops.kt, OpsTest): each reads as an Op.

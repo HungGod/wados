@@ -17,7 +17,7 @@ use wad_gtk::Icon;
 use wad_proto::Level;
 
 use crate::bar::in_front;
-use crate::machine::{BAR, Page};
+use crate::machine::BAR;
 use crate::shell::Shell;
 use crate::surface::{self, Anchor, Spec};
 
@@ -245,9 +245,8 @@ impl Toasts {
         self.queue.borrow().shown().to_vec()
     }
 
-    /// Where they go: under the bar on the desktop, by the top over a
-    /// full-screen wadspace (its bar is gone: nothing is there to avoid), else
-    /// near the top.
+    /// Where they go: under the bar, or by the top over a full-screen
+    /// wadspace (its bar is gone: nothing is there to avoid).
     fn top(&self) -> i32 {
         let primary = self.shell.primary.connector().map(|c| c.to_string()).unwrap_or_default();
         let full = self
@@ -256,13 +255,7 @@ impl Toasts {
             .windows()
             .iter()
             .any(|t| t.wadspace().is_some() && t.fullscreen && in_front(t) && t.outputs.contains(&primary));
-        if full {
-            44
-        } else if self.shell.page() == Page::Desktop {
-            BAR + 8
-        } else {
-            12
-        }
+        if full { 44 } else { BAR + 8 }
     }
 
     fn draw(self: &Rc<Self>) {

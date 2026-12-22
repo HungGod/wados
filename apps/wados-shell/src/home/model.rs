@@ -1,12 +1,9 @@
 //! What the launcher shows, worked out from what wadd says (no GTK): its tabs
-//! (Running, Recent, Work, Gaming, then the tags), each tab's wadspaces (in
-//! every one, what's running comes first), which tab it opens on, and the
-//! buttons under the card in focus. The spike's `Home.svelte` (its derived
-//! state) and `sim/recent.ts`.
+//! (Recent, All, Running, Work, Gaming, then the tags), each tab's wadspaces
+//! (in every one, what's running comes first), the ones a few letters find,
+//! which tab it opens on, and the ways to open the card in focus.
 
-use wad_model::{Built, Category, Tag};
-
-use crate::streams::Button as StreamButton;
+use wad_model::{Category, Opens, Tag, Wadspace};
 
 /// Recent's length: the five launched most lately.
 pub const RECENT: usize = 5;
@@ -14,10 +11,12 @@ pub const RECENT: usize = 5;
 /// One of the launcher's tabs.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Tab {
-    /// What's running now.
-    Running,
     /// The five launched most lately.
     Recent,
+    /// Every one.
+    All,
+    /// What's running now.
+    Running,
     Work,
     Gaming,
     /// One of the library's tags (its id).
@@ -28,6 +27,7 @@ impl Tab {
     /// Its id, as `wadsctl home` says it (the spike's: `tag:<id>` for a tag).
     pub fn id(&self) -> String {
         match self {
+            Tab::All => "all".into(),
             Tab::Running => "running".into(),
             Tab::Recent => "recent".into(),
             Tab::Work => "work".into(),
@@ -38,6 +38,7 @@ impl Tab {
 
     pub fn parse(s: &str) -> Option<Tab> {
         Some(match s {
+            "all" => Tab::All,
             "running" => Tab::Running,
             "recent" => Tab::Recent,
             "work" => Tab::Work,
@@ -49,6 +50,7 @@ impl Tab {
     /// What it says on the bar.
     pub fn label(&self, tags: &[Tag]) -> String {
         match self {
+            Tab::All => "All".into(),
             Tab::Running => "Running".into(),
             Tab::Recent => "Recent".into(),
             Tab::Work => "Work".into(),
@@ -62,6 +64,7 @@ impl Tab {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Space {
     pub id: String,
+    pub name: String,
     /// Its launcher tab (Work or Gaming).
     pub category: Category,
     /// Its tag's id (General's when it has none).
@@ -71,9 +74,9 @@ pub struct Space {
     pub running: bool,
 }
 
-/// The tabs: Running and Recent, then Work, Gaming and the tags made (General isn't one).
+/// The tabs: Recent, All and Running, then Work, Gaming and the tags made (General isn't one).
 pub fn tabs(tags: &[Tag]) -> Vec<Tab> {
-    let mut out = vec![Tab::Running, Tab::Recent, Tab::Work, Tab::Gaming];
+    let mut out = vec![Tab::Recent, Tab::All, Tab::Running, Tab::Work, Tab::Gaming];
     out.extend(tags.iter().filter(|t| t.id != wad_model::tags::GENERAL_ID).map(|t| Tab::Tag(t.id.clone())));
     out
 }
@@ -109,6 +112,7 @@ pub fn running_first(list: Vec<&Space>) -> Vec<&Space> {
 pub fn spaces_of<'a>(tab: &Tab, spaces: &'a [Space]) -> Vec<&'a Space> {
     match tab {
         Tab::Running => running(spaces),
+        Tab::All => running_first(spaces.iter().collect()),
         Tab::Recent => running_first(recent(spaces)),
         Tab::Work => running_first(spaces.iter().filter(|x| x.category == Category::Work).collect()),
         Tab::Gaming => running_first(spaces.iter().filter(|x| x.category == Category::Gaming).collect()),
@@ -116,63 +120,74 @@ pub fn spaces_of<'a>(tab: &Tab, spaces: &'a [Space]) -> Vec<&'a Space> {
     }
 }
 
-/// Where it opens: on Running; with nothing running, Recent; with nothing launched yet, Work.
-pub fn opens_on(spaces: &[Space]) -> Tab {
-    if spaces.iter().any(|x| x.running) {
-        Tab::Running
-    } else if spaces.iter().any(|x| x.launched > 0) {
-        Tab::Recent
-    } else {
-        Tab::Work
-    }
+/// The ones `words` finds, on any tab: those whose name starts so first,
+/// then a word of it, then any part.
+pub fn find<'a>(words: &str, spaces: &'a [Space]) -> Vec<&'a Space> {
+    let q = words.trim().to_lowercase();
+    let rank = |x: &&Space| {
+        let n = x.name.to_lowercase();
+        if n.starts_with(&q) {
+            Some(0)
+        } else if n.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) {
+            Some(1)
+        } else {
+            n.contains(&q).then_some(2)
+        }
+    };
+    let mut out: Vec<&Space> = spaces.iter().filter(|x| rank(x).is_some()).collect();
+    out.sort_by_key(rank);
+    out
 }
 
-/// The tab shown: `view` while it's still one of `tabs` (a tag deleted: Work).
+/// Where it opens: on Recent; with nothing launched yet, All.
+pub fn opens_on(spaces: &[Space]) -> Tab {
+    if spaces.iter().any(|x| x.launched > 0) { Tab::Recent } else { Tab::All }
+}
+
+/// The tab shown: `view` while it's still one of `tabs` (a tag deleted: All).
 pub fn shown(view: &Tab, tabs: &[Tab]) -> Tab {
-    if tabs.contains(view) { view.clone() } else { Tab::Work }
+    if tabs.contains(view) { view.clone() } else { Tab::All }
 }
 
 // ------------------------------------------------------------ its buttons
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActId {
-    /// Launch (Show, if it's running).
+    /// Open (Show, if it's running): as it's set to.
     Launch,
+    /// The whole screen, when it's set to open another way.
+    Screen,
+    /// In a window on the desktop.
+    Window,
+    /// Sharing the screen with another.
+    Split,
+    /// On the second display.
+    Display,
     Focus,
-    /// Stream it publicly.
+    /// Its streams' menu.
     Stream,
-    /// Stream it privately, on your tailnet.
-    Private,
-    /// Check for updates (or build it).
-    Update,
-    Trash,
     /// Another machine's: copy it to this one.
     Copy,
 }
 
-/// One of the round buttons under the card in focus (named in its tooltip).
+/// One of the round buttons under the card in focus.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Action {
     pub id: ActId,
-    /// Its name ("Show", "Build"…), for wadsctl.
+    /// Its name, under it.
     pub label: &'static str,
     /// Its tooltip.
     pub hint: String,
-    /// A lucide icon, or `tailscale` (Tailscale's mark).
+    /// A lucide icon.
     pub icon: &'static str,
     pub primary: bool,
-    pub danger: bool,
-    /// What isn't here yet (Focus) or can't be now (a stream that can't
-    /// start: its tooltip says why) shows, but does nothing.
-    pub enabled: bool,
 }
 
 /// Another machine's card's buttons (`peer` its name): Launch (it streams
 /// from there, privately, into a window here), Focus (which runs here: it
 /// asks to copy it first) and Copy here.
 pub fn peer_actions(name: &str, peer: &str) -> Vec<Action> {
-    let act =
-        |id, label, hint: String, icon| Action { id, label, hint, icon, primary: false, danger: false, enabled: true };
+    let act = |id, label, hint: String, icon| Action { id, label, hint, icon, primary: false };
     vec![
         Action { primary: true, ..act(ActId::Launch, "Launch", format!("Stream {name} here from {peer}"), "play") },
         act(ActId::Focus, "Focus", format!("Focus runs here: copy {name} to this machine first"), "timer"),
@@ -188,6 +203,8 @@ pub fn empty_text(view: &Tab, tags: &[Tag], on: Option<&str>) -> (String, &'stat
         (Tab::Running, Some(m)) => (format!("Nothing’s running from {m}"), "Launch one from Recent or a tag."),
         (Tab::Recent, None) => ("Nothing launched yet".into(), "The ones you launch show here."),
         (Tab::Recent, Some(m)) => (format!("Nothing launched from {m} yet"), "The ones you launch show here."),
+        (Tab::All, None) => ("No wadspaces yet".into(), "Make one on the desktop: right-click it, or Ctrl+N."),
+        (Tab::All, Some(m)) => (format!("No wadspaces on {m}"), "Pick this machine."),
         (t, None) => {
             (format!("No {} wadspaces yet", t.label(tags)), "Make one on the desktop: right-click it, or Ctrl+N.")
         }
@@ -204,44 +221,39 @@ pub fn peer_wait_text(peer: &str, error: Option<&str>) -> (String, String) {
     }
 }
 
-/// The card's buttons: Launch (or Show), Focus, the two streams (`public`,
-/// `private`: streams.rs's), an update check (or a build) and the Trash.
-/// `built`: its image here (none: not said yet).
-pub fn actions(
-    name: &str,
-    running: bool,
-    built: Option<Built>,
-    public: StreamButton,
-    private: StreamButton,
-) -> Vec<Action> {
-    let act =
-        |id, label, hint: String, icon| Action { id, label, hint, icon, primary: false, danger: false, enabled: true };
-    let update = match built {
-        Some(Built::Never) => act(ActId::Update, "Build", "Build it".into(), "hammer"),
-        Some(Built::Update) => act(ActId::Update, "Build", "Rebuild it (it’s out of date)".into(), "hammer"),
-        Some(Built::Built) | None => act(ActId::Update, "Update", "Check for updates".into(), "refresh-cw"),
+/// The ways to open the card in focus, of `displays` displays: as it's set
+/// to, first, and then the others.
+pub fn actions(x: &Wadspace, running: bool, displays: usize) -> Vec<Action> {
+    let name = &x.name;
+    let act = |id, label, hint: String, icon| Action { id, label, hint, icon, primary: false };
+    let open = if running { "Show" } else { "Open" };
+    let how = match x.opens {
+        _ if running => "bring it up".into(),
+        Opens::Screen => "the whole screen".into(),
+        Opens::Window => "in a window on the desktop".into(),
+        Opens::Focus { minutes } => format!("in focus for {}", crate::overlays::focus::preset_words(minutes)),
     };
-    vec![
-        Action {
-            primary: true,
-            ..act(
-                ActId::Launch,
-                if running { "Show" } else { "Launch" },
-                if running { format!("Show {name}") } else { format!("Open {name}") },
-                "play",
-            )
-        },
+    let mut out = vec![Action { primary: true, ..act(ActId::Launch, open, format!("{open} {name}: {how}"), "play") }];
+    if x.opens != Opens::Screen {
+        out.push(act(ActId::Screen, "Full screen", format!("{open} {name} on the whole screen"), "fullscreen"));
+    }
+    if x.opens != Opens::Window {
+        out.push(act(ActId::Window, "In a window", format!("{open} {name} in a window on the desktop"), "app-window"));
+    }
+    out.push(act(ActId::Split, "Split", format!("{name} and another, sharing the screen"), "columns-2"));
+    if displays > 1 {
+        out.push(act(ActId::Display, "Display 2", format!("{open} {name} on the second display"), "monitor-up"));
+    }
+    out.extend([
         act(
             ActId::Focus,
             "Focus",
             format!("Focus: {name} full screen for a time you set, with no leaving it until then"),
             "timer",
         ),
-        Action { enabled: public.enabled, ..act(ActId::Stream, "Stream", public.hint, "radio") },
-        Action { enabled: private.enabled, ..act(ActId::Private, "Private", private.hint, "tailscale") },
-        update,
-        Action { danger: true, ..act(ActId::Trash, "Trash", "Move it to the Trash".into(), "trash") },
-    ]
+        act(ActId::Stream, "Stream", format!("Watch {name} from another device"), "radio"),
+    ]);
+    out
 }
 
 #[cfg(test)]
@@ -249,7 +261,7 @@ mod tests {
     use super::*;
 
     fn sp(id: &str, category: Category, tag: &str, launched: i64, running: bool) -> Space {
-        Space { id: id.into(), category, tag: tag.into(), launched, running }
+        Space { id: id.into(), name: id.replace('-', " "), category, tag: tag.into(), launched, running }
     }
 
     /// The spike's sample on the Surface, in its library order.
@@ -282,26 +294,26 @@ mod tests {
     }
 
     #[test]
-    fn the_tabs_are_running_recent_work_gaming_then_the_tags() {
+    fn the_tabs_are_recent_all_running_work_gaming_then_the_tags() {
         let t = tabs(&tags());
         let shown: Vec<String> = t.iter().map(|x| x.label(&tags())).collect();
-        assert_eq!(shown, ["Running", "Recent", "Work", "Gaming", "Studio", "Writing", "Play"]);
-        assert_eq!(t[4].id(), "tag:studio");
+        assert_eq!(shown, ["Recent", "All", "Running", "Work", "Gaming", "Studio", "Writing", "Play"]);
+        assert_eq!(t[5].id(), "tag:studio");
         for x in &t {
             assert_eq!(Tab::parse(&x.id()).as_ref(), Some(x));
         }
         // General is never a tab of its own.
         let mut with_general = tags();
         with_general.insert(0, wad_model::tags::general());
-        assert_eq!(tabs(&with_general).len(), 7);
+        assert_eq!(tabs(&with_general).len(), 8);
     }
 
     #[test]
-    fn the_counts_match_the_spikes_launcher() {
+    fn each_tab_counts_its_own() {
         let s = sample();
         let counts: Vec<usize> = tabs(&tags()).iter().map(|t| spaces_of(t, &s).len()).collect();
-        // Running 0, Recent 5, Work 6, Gaming 1, Studio 3, Writing 2, Play 1.
-        assert_eq!(counts, [0, 5, 6, 1, 3, 2, 1]);
+        // Recent 5, All 7, Running 0, Work 6, Gaming 1, Studio 3, Writing 2, Play 1.
+        assert_eq!(counts, [5, 7, 0, 6, 1, 3, 2, 1]);
     }
 
     #[test]
@@ -354,22 +366,29 @@ mod tests {
     }
 
     #[test]
-    fn it_opens_on_running_else_recent_else_work() {
-        let mut s = sample();
-        assert_eq!(opens_on(&s), Tab::Recent);
-        s[6].running = true;
-        assert_eq!(opens_on(&s), Tab::Running);
+    fn it_opens_on_recent_else_all() {
+        assert_eq!(opens_on(&sample()), Tab::Recent);
         let never: Vec<Space> = sample().into_iter().map(|x| Space { launched: 0, ..x }).collect();
-        assert_eq!(opens_on(&never), Tab::Work);
-        assert_eq!(opens_on(&[]), Tab::Work);
+        assert_eq!(opens_on(&never), Tab::All);
+        assert_eq!(opens_on(&[]), Tab::All);
     }
 
     #[test]
-    fn a_tag_thats_gone_shows_work() {
+    fn a_tag_thats_gone_shows_all() {
         let t = tabs(&tags());
         assert_eq!(shown(&Tab::Tag("play".into()), &t), Tab::Tag("play".into()));
-        assert_eq!(shown(&Tab::Tag("gone".into()), &t), Tab::Work);
+        assert_eq!(shown(&Tab::Tag("gone".into()), &t), Tab::All);
         assert_eq!(shown(&Tab::Running, &t), Tab::Running);
+    }
+
+    #[test]
+    fn a_few_letters_find_one_the_closest_first() {
+        let s = sample();
+        assert_eq!(ids(&find("co", &s))[..3], ["cosmic-bodybuilding", "cosmic-bodybuilding-training", "couch-co-op"]);
+        // A word in it, before just any part of it.
+        assert_eq!(ids(&find(" Demo ", &s)), ["vanua-academy-client-demo"]);
+        assert_eq!(ids(&find("quest", &s)), ["intelligencequest"]);
+        assert!(find("zz", &s).is_empty());
     }
 
     #[test]
@@ -378,9 +397,8 @@ mod tests {
         let names = a.iter().map(|x| x.label).collect::<Vec<_>>();
         assert_eq!(names, ["Launch", "Focus", "Copy here"]);
         assert_eq!(a[0].hint, "Stream Pixel Art here from Desk");
-        assert!(a[0].primary && a[0].enabled);
+        assert!(a[0].primary);
         assert_eq!(a[1].hint, "Focus runs here: copy Pixel Art to this machine first");
-        assert!(a[1].enabled && a[2].enabled);
         assert_eq!((a[2].id, a[2].hint.as_str(), a[2].icon), (ActId::Copy, "Copy it to this machine", "download"));
     }
 
@@ -405,34 +423,21 @@ mod tests {
         );
     }
 
-    fn can(mode: wad_model::StreamMode) -> StreamButton {
-        let all = wad_proto::StreamsAvailability::of(true, true, false);
-        crate::streams::card_button(mode, None, Some(&all))
-    }
-
     #[test]
-    fn the_buttons_say_launch_or_show_and_build_or_update() {
-        use wad_model::StreamMode::{Private, Public};
+    fn the_ways_to_open_one() {
         let names = |a: &[Action]| a.iter().map(|x| x.label).collect::<Vec<_>>();
-        let a = actions("WadOS", false, Some(Built::Built), can(Public), can(Private));
-        assert_eq!(names(&a), ["Launch", "Focus", "Stream", "Private", "Update", "Trash"]);
-        assert_eq!(a[0].hint, "Open WadOS");
-        assert!(a[0].primary && a[5].danger);
-        let a = actions("WadOS", true, Some(Built::Never), can(Public), can(Private));
-        assert_eq!(names(&a), ["Show", "Focus", "Stream", "Private", "Build", "Trash"]);
-        assert_eq!((a[0].hint.as_str(), a[4].hint.as_str(), a[4].icon), ("Show WadOS", "Build it", "hammer"));
-        assert_eq!(
-            actions("X", false, Some(Built::Update), can(Public), can(Private))[4].hint,
-            "Rebuild it (it’s out of date)"
-        );
-        assert!(a.iter().all(|x| x.enabled));
-        assert!(a[1].hint.starts_with("Focus: "));
-        // The streams: publicly (radio) and privately (Tailscale's mark).
-        assert_eq!((a[2].hint.as_str(), a[2].icon), ("Stream it publicly", "radio"));
-        assert_eq!((a[3].hint.as_str(), a[3].icon), ("Stream it privately, on your tailnet", "tailscale"));
-        // One that can't start here is off, its tooltip saying why.
-        let none = wad_proto::StreamsAvailability::of(true, false, false);
-        let a = actions("WadOS", false, None, crate::streams::card_button(Public, None, Some(&none)), can(Private));
-        assert!(!a[2].enabled && a[2].hint.contains("Cloudflare tunnel"), "{}", a[2].hint);
+        let mut x = wad_model::ops::blank("wados", "WadOS", "m", 0, 0);
+        let a = actions(&x, false, 1);
+        assert_eq!(names(&a), ["Open", "In a window", "Split", "Focus", "Stream"]);
+        assert_eq!(a[0].hint, "Open WadOS: the whole screen");
+        assert!(a[0].primary && a[1..].iter().all(|x| !x.primary));
+        let a = actions(&x, true, 2);
+        assert_eq!(names(&a), ["Show", "In a window", "Split", "Display 2", "Focus", "Stream"]);
+        // One set to open another way: that's Open, and the whole screen is still there.
+        x.opens = Opens::Window;
+        let a = actions(&x, false, 1);
+        assert_eq!(names(&a), ["Open", "Full screen", "Split", "Focus", "Stream"]);
+        x.opens = Opens::Focus { minutes: 90 };
+        assert_eq!(actions(&x, false, 1)[0].hint, "Open WadOS: in focus for 1 h 30");
     }
 }

@@ -10,6 +10,8 @@
 #   TRY_FULLSCREEN=1 …                           also open a wadspace full screen (needs the base image)
 #   TRY_SAMPLE=1 …                               wadd serve --sample: phase 6's tailnet, peers and GitHub
 #                                                as sample data (apps/wadd/src/fake_phase6.rs)
+#   TRY_PRETEND=1 …                              wadd with everything in memory (apps/wadd/examples/pretend.rs):
+#                                                wadspaces build and open at once, each a coloured window
 #   TRY_THEN=script.sh …                         source it after the shots, before it stops (in_labwc,
 #                                                shot, wait_for, $tmp, $home and $shots are there)
 #
@@ -25,6 +27,7 @@ shots=${1:-$root/.build/shell}
 mkdir -p "$shots"
 cargo build -q -p wadd -p wados-shell -p wadsctl -p wados-settings -p wados-files
 # CARGO_TARGET_DIR: binaries built elsewhere (a build of its own, beside others').
+[[ -n "${TRY_PRETEND:-}" ]] && cargo build -q -p wadd --example pretend
 export PATH="${CARGO_TARGET_DIR:-$root/target}/debug:$PATH"
 export HL_NAME=${TRY_NAME:-try}
 . tools/headless.sh
@@ -44,6 +47,7 @@ cleanup() {
   [[ -n "${wadd_pid:-}" ]] && kill "$wadd_pid" 2>/dev/null && wait "$wadd_pid" 2>/dev/null
   # Only what this run opened (other sessions may be running theirs).
   for id in $opened; do
+    [[ -n "${TRY_PRETEND:-}" ]] && continue
     systemctl --user stop "wad-$id.service" >/dev/null 2>&1
     rm -f "${XDG_RUNTIME_DIR}/containers/systemd/wad-$id.container"
   done
@@ -83,8 +87,11 @@ in_labwc wlr-randr --output HEADLESS-1 --pos 0,0 >/dev/null 2>&1 || true
 
 export WADD_SOCKET=$tmp/wadd.sock
 # wadd's ~ is the test's home too (photos, COPY sources), never the real one.
-HOME="$home" wadd serve --user --config "$tmp/wadd.toml" --socket "$WADD_SOCKET" --state-dir "$tmp/state" \
-  ${TRY_SAMPLE:+--sample} >"$tmp/wadd.log" 2>&1 &
+serve=(wadd serve --user --config "$tmp/wadd.toml" --socket "$WADD_SOCKET" --state-dir "$tmp/state" ${TRY_SAMPLE:+--sample})
+if [[ -n "${TRY_PRETEND:-}" ]]; then
+  serve=("${CARGO_TARGET_DIR:-$root/target}/debug/examples/pretend" "$tmp/wadd.toml" "$WADD_SOCKET" "$tmp/state")
+fi
+HOME="$home" "${serve[@]}" >"$tmp/wadd.log" 2>&1 &
 wadd_pid=$!
 for _ in $(seq 50); do [[ -S "$WADD_SOCKET" ]] && break; sleep 0.1; done
 
@@ -97,14 +104,16 @@ echo "shell: $(in_labwc wadsctl wadd)"
 # Software rendering at 3000 x 2000 is slow (a frame can take half a second):
 # wait for things to settle before each shot.
 wait_for() { for _ in $(seq 80); do in_labwc wadsctl "$1" 2>/dev/null | grep -q "$2" && return; sleep 0.25; done; }
-wait_for home "moving=false"
-sleep 1.5
-shot HEADLESS-1 "$shots/launcher.png"
-in_labwc wadsctl page desktop >/dev/null
-wait_for page "Desktop 1.00"
-sleep 1.5
+# It starts on the desktop; the launcher comes over it, and goes again.
+sleep 2
 shot HEADLESS-1 "$shots/desktop.png"
 [[ "$outputs" -ge 2 ]] && shot HEADLESS-2 "$shots/display-2.png"
+in_labwc wadsctl page home >/dev/null
+wait_for home "moving=false"
+sleep 2
+shot HEADLESS-1 "$shots/launcher.png"
+in_labwc wadsctl page desktop >/dev/null
+sleep 1
 
 if [[ -n "${TRY_FULLSCREEN:-}" ]] && podman image exists localhost/wados-base:44; then
   # A wadspace with only the command line runs the base as it is.

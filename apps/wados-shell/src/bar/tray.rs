@@ -1,8 +1,9 @@
 //! The tray, at the bar's right end (`Tray.svelte`, `Flyout.svelte`,
 //! `Notifications.svelte`): "show hidden icons", the jobs' ring while
 //! something builds, this machine's streams while it streams, the clipboard, Bluetooth, brightness, sound, the
-//! network, the bell and the clock. Each opens its flyout by it:
-//! over the dock on the launcher, under the bar on the desktop.
+//! network, the bell and the clock; and, on a machine that has one, its
+//! battery, and a new version of WadOS when there's one. Each opens its
+//! flyout under it.
 //!
 //! Real where the machine says: wadd's jobs (with Cancel; a sign-in waiting
 //! in the browser, with Show the browser), this session's notices (with
@@ -97,8 +98,9 @@ thread_local! {
 }
 
 /// The flyouts, by name (what `wadsctl bar flyout <name>` opens).
-pub const FLYOUTS: [&str; 10] = [
+pub const FLYOUTS: [&str; 11] = [
     "hidden",
+    "battery",
     "jobs",
     "streams",
     "clipboard",
@@ -121,7 +123,6 @@ pub struct Tray {
     pub root: gtk::Box,
     shell: Rc<Shell>,
     shared: Rc<Shared>,
-    below: Cell<bool>,
     flys: RefCell<Vec<Rc<Fly>>>,
     /// What a flyout shows (the hidden icons' flyout can show the jobs').
     showing: RefCell<Vec<(&'static str, &'static str)>>,
@@ -134,14 +135,14 @@ pub struct Tray {
     hidden_badge: gtk::Box,
     clock_t: gtk::Label,
     clock_d: gtk::Label,
-    hidden_icon: Icon,
-    resized: RefCell<Option<Rc<dyn Fn()>>>,
+    battery_icon: Icon,
+    battery_text: gtk::Label,
     /// The sound and display flyouts (levels.rs).
     levels: Rc<super::levels::Levels>,
 }
 
 impl Tray {
-    pub fn new(shell: &Rc<Shell>, shared: &Rc<Shared>, below: bool) -> Rc<Self> {
+    pub fn new(shell: &Rc<Shell>, shared: &Rc<Shared>) -> Rc<Self> {
         if !CSS_ADDED.with(|c| c.replace(true))
             && let Some(d) = gtk::gdk::Display::default()
         {
@@ -155,7 +156,6 @@ impl Tray {
             root,
             shell: shell.clone(),
             shared: shared.clone(),
-            below: Cell::new(below),
             flys: RefCell::default(),
             showing: RefCell::default(),
             jobs_ring,
@@ -178,15 +178,27 @@ impl Tray {
                 .build(),
             clock_t: gtk::Label::builder().css_classes(["wb-clock-t"]).xalign(1.0).build(),
             clock_d: gtk::Label::builder().css_classes(["wb-clock-d"]).xalign(1.0).build(),
-            hidden_icon: Icon::new(if below { "chevron-down" } else { "chevron-up" }, 16),
-            resized: RefCell::default(),
+            battery_icon: Icon::new("battery", 18),
+            battery_text: gtk::Label::builder().css_classes(["wb-battery-n"]).build(),
             levels: super::levels::Levels::new(shell),
         });
 
         let hidden = gtk::Overlay::new();
-        hidden.set_child(Some(&me.hidden_icon));
+        hidden.set_child(Some(&Icon::new("chevron-down", 16)));
         hidden.add_overlay(&me.hidden_badge);
         me.add("hidden", hidden.upcast(), "More: Tailscale, updates, activity, streams and the battery");
+        // A new version of WadOS: straight to Settings' Updates (More has its tile too).
+        let new = gtk::Overlay::new();
+        let new_icon = Icon::new("download", 17);
+        new_icon.set_size_request(18, 36);
+        new.set_child(Some(&new_icon));
+        new.add_overlay(
+            &gtk::Box::builder().css_classes(["wb-badge"]).halign(gtk::Align::End).valign(gtk::Align::Start).build(),
+        );
+        me.add("updates", new.upcast(), "");
+        if let Some(b) = me.button("updates") {
+            b.set_visible(false);
+        }
         let ring = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).build();
         ring.append(&me.jobs_ring.area);
         me.add("jobs", ring.upcast(), "Downloads and builds");
@@ -196,6 +208,13 @@ impl Tray {
         me.add("streams", live.upcast(), "Streams");
         if let Some(b) = me.button("streams") {
             b.add_css_class("st-tray");
+            b.set_visible(false);
+        }
+        let charge = gtk::Box::builder().spacing(5).valign(gtk::Align::Center).build();
+        charge.append(&me.battery_icon);
+        charge.append(&me.battery_text);
+        me.add("battery", charge.upcast(), "");
+        if let Some(b) = me.button("battery") {
             b.set_visible(false);
         }
         me.add("clipboard", Icon::new("clipboard-list", 17).upcast(), "Clipboard: what you've copied lately");
@@ -251,8 +270,9 @@ impl Tray {
             if matches!(c, Change::Streams | Change::PeerSpaces(_) | Change::Peers | Change::Library) {
                 m.streams_changed();
             }
-            // The Updates tile.
+            // The Updates tile, and its icon.
             if matches!(c, Change::Updates) {
+                m.updates_changed();
                 m.refill_open("hidden");
             }
             if matches!(c, Change::Network | Change::Bluetooth) {
@@ -267,6 +287,7 @@ impl Tray {
         me.streams_changed();
         me.system_changed();
         me.tailnet_changed();
+        me.updates_changed();
         let w = Rc::downgrade(&me);
         let tick = move || {
             let Some(m) = w.upgrade() else { return glib::ControlFlow::Break };
@@ -283,7 +304,7 @@ impl Tray {
         if !tip.is_empty() {
             button.set_tooltip_text(Some(tip));
         }
-        let pop = ui::popover(&button, &[], self.below.get());
+        let pop = ui::popover(&button, &[], true);
         let fly = Rc::new(Fly { name, button: button.clone(), pop: pop.clone(), closed_at: Cell::new(None) });
         let f = Rc::downgrade(&fly);
         pop.connect_closed(move |_| {
@@ -323,29 +344,6 @@ impl Tray {
         self.fly(name).map(|f| f.button.clone())
     }
 
-    pub fn on_resize(&self, f: Rc<dyn Fn()>) {
-        *self.resized.borrow_mut() = Some(f);
-    }
-
-    fn resized(&self) {
-        if let Some(f) = self.resized.borrow().clone() {
-            f();
-        }
-    }
-
-    /// The dock (flyouts open upwards) or the top bar (downwards).
-    pub fn set_below(&self, below: bool) {
-        if self.below.replace(below) == below {
-            return;
-        }
-        self.close_all();
-        for f in self.flys.borrow().iter() {
-            f.pop.set_position(if below { gtk::PositionType::Bottom } else { gtk::PositionType::Top });
-            f.pop.set_offset(0, if below { 8 } else { -8 });
-        }
-        self.hidden_icon.set(if below { "chevron-down" } else { "chevron-up" });
-    }
-
     pub fn close_all(&self) {
         for f in self.flys.borrow().iter() {
             f.pop.popdown();
@@ -354,6 +352,10 @@ impl Tray {
 
     /// Opens a flyout (closing the others).
     pub fn open(self: &Rc<Self>, name: &str) -> bool {
+        if name == "updates" {
+            crate::peers::open_app(&self.shell, &["wados-settings", "--page", "updates"]);
+            return true;
+        }
         let Some(f) = self.fly(name) else { return false };
         if !f.button.is_visible() {
             // The jobs' ring (or the streams') isn't there with nothing running: the hidden icons show them.
@@ -380,8 +382,7 @@ impl Tray {
         }
         f.pop.set_child(Some(&self.content(what)));
         f.button.add_css_class("wb-on");
-        let below = self.below.get();
-        ui::aim(&f.pop, &f.button, self.root.parent(), below, if below { 16 } else { 12 });
+        ui::aim(&f.pop, &f.button, self.root.parent(), true, 10);
         f.pop.popup();
         if what == "notifications" {
             self.shared.notices.borrow_mut().read_all();
@@ -407,35 +408,27 @@ impl Tray {
         let Ok(n) = glib::DateTime::now_local() else { return };
         let t = n.format("%-I:%M %P").map(|s| s.to_string()).unwrap_or_default();
         let d = n.format("%a, %-d %b").map(|s| s.to_string()).unwrap_or_default();
-        let wider = t.len() != self.clock_t.label().len() || d.len() != self.clock_d.label().len();
         self.clock_t.set_label(&t);
         self.clock_d.set_label(&d);
         if let Some(b) = self.button("clock") {
             let long = n.format("%A, %-d %B").map(|s| s.to_string()).unwrap_or_default();
             b.set_tooltip_text(Some(&format!("{long}: the calendar")));
         }
-        if wider {
-            self.resized();
-        }
     }
 
     fn jobs_changed(self: &Rc<Self>) {
         let jobs = self.shared.running_jobs();
         let Some(b) = self.button("jobs") else { return };
-        let was = b.is_visible();
         b.set_visible(!jobs.is_empty());
         if !jobs.is_empty() {
             let p = jobs.iter().map(|j| j.job.progress).sum::<f64>() / jobs.len() as f64;
             self.jobs_ring.set(p);
             b.set_tooltip_text(Some(&format!("Downloads and builds: {} running", jobs.len())));
         }
-        if was != b.is_visible() {
-            if !b.is_visible()
-                && let Some(f) = self.fly("jobs")
-            {
-                f.pop.popdown();
-            }
-            self.resized();
+        if jobs.is_empty()
+            && let Some(f) = self.fly("jobs")
+        {
+            f.pop.popdown();
         }
         self.refill_open("jobs");
         self.refill_open("hidden");
@@ -454,9 +447,6 @@ impl Tray {
                 && let Some(f) = self.fly("streams")
             {
                 f.pop.popdown();
-            }
-            if was != b.is_visible() {
-                self.resized();
             }
         }
         self.refill_open("streams");
@@ -485,8 +475,36 @@ impl Tray {
         self.shell.store.tailnet().filter(|t| t.state == TailnetState::Running).map(|t| t.asks).unwrap_or_default()
     }
 
+    /// The icons it shows, by name (`wadsctl bar tray`).
+    pub fn names(&self) -> Vec<&'static str> {
+        self.flys.borrow().iter().filter(|f| f.button.is_visible()).map(|f| f.name).collect()
+    }
+
+    /// A new version, ready or to download: its icon.
+    fn updates_changed(&self) {
+        let u = self.shell.store.updates();
+        let tip = u.and_then(|u| match (u.staged, u.available) {
+            (Some(v), _) => Some(format!("WadOS {} is ready: restart to update", v.version)),
+            (None, Some(v)) => Some(format!("WadOS {} is out: download it in Settings", v.version)),
+            _ => None,
+        });
+        if let Some(b) = self.button("updates") {
+            b.set_visible(tip.is_some());
+            b.set_tooltip_text(tip.as_deref());
+        }
+    }
+
     fn system_changed(self: &Rc<Self>) {
         let st = self.shared.system.borrow().clone();
+        if let Some(b) = self.button("battery") {
+            b.set_visible(st.battery.is_some());
+            if let Some(x) = &st.battery {
+                self.battery_icon.set(system::battery_icon(x));
+                let text = system::battery_text(x);
+                self.battery_text.set_label(text.split(' ').next().unwrap_or_default());
+                b.set_tooltip_text(Some(&format!("Battery: {text}")));
+            }
+        }
         self.radio_icons(&st);
         self.vol_icon.set(system::volume_icon(st.volume.as_ref()));
         if let Some(b) = self.button("volume") {
@@ -494,7 +512,7 @@ impl Tray {
         }
         // Sound's and Display's flyouts show it in place (a slider may be held).
         self.levels.update(&st);
-        for n in ["network", "bluetooth", "hidden"] {
+        for n in ["network", "bluetooth", "hidden", "battery"] {
             self.refill_open(n);
         }
     }

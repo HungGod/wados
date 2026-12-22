@@ -13,13 +13,14 @@
 //! older image) is full screen on [`Placer::output_of`]'s, as before.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use wad_model::SessionDisplay;
 
 use crate::store::Store;
-use crate::wm::{Cmd, Top, Which, Wm};
+use crate::wm::{Cmd, Motion, Region, Top, Which, Wm};
 
 pub struct Placer {
     wm: Option<Rc<Wm>>,
@@ -33,12 +34,38 @@ pub struct Placer {
     windows: RefCell<Vec<Top>>,
     /// What each window was last told (by its toplevel id), so it's told once:
     /// how it's shown, and the display it was put on.
-    applied: RefCell<HashMap<u32, (SessionDisplay, Option<String>)>>,
+    applied: RefCell<HashMap<u32, Told>>,
+    /// The part of a display a wadspace has, side by side with another
+    /// (stops.rs): the display, and how much of it.
+    parts: RefCell<HashMap<String, (String, Region)>>,
+    /// The windows that have been given a part (they're given the whole again).
+    parted: RefCell<HashSet<u32>>,
+    /// Wadspaces just brought up or put away, and as what: wadd hears it
+    /// after, and its answer moves nothing again.
+    ahead: RefCell<HashMap<String, Ahead>>,
     /// Told each time the windows change (`on_windows`).
     on_windows: RefCell<Vec<OnWindows>>,
 }
 
 type OnWindows = Box<dyn Fn(&[Top])>;
+
+/// How a window was last told to show: as what, on which display, and which part.
+type Told = (SessionDisplay, Option<(String, Region)>);
+
+/// What was done before wadd was told: how it's shown now, how wadd still has
+/// it (none: it has answered), and when.
+struct Ahead {
+    now: SessionDisplay,
+    was: Option<SessionDisplay>,
+    at: Instant,
+}
+
+/// How long wadd has to answer something already done here.
+const AHEAD: Duration = Duration::from_millis(3000);
+
+fn id(t: &Top) -> Which {
+    Which(format!("#{}", t.id))
+}
 
 /// `first` and then the rest of `displays`, each once: the order a
 /// wadspace's windows go in, its own display first.
@@ -59,6 +86,9 @@ impl Placer {
             displays: RefCell::default(),
             windows: RefCell::default(),
             applied: RefCell::default(),
+            parts: RefCell::default(),
+            parted: RefCell::default(),
+            ahead: RefCell::default(),
             on_windows: RefCell::default(),
         })
     }
@@ -131,6 +161,7 @@ impl Placer {
     pub fn windows_changed(&self, list: Vec<Top>) {
         let ids: Vec<u32> = list.iter().map(|t| t.id).collect();
         self.applied.borrow_mut().retain(|id, _| ids.contains(id));
+        self.parted.borrow_mut().retain(|id| ids.contains(id));
         *self.windows.borrow_mut() = list;
         self.place_all();
         let list = self.windows();
@@ -139,8 +170,112 @@ impl Placer {
         }
     }
 
+    /// `ws` has this part of this display (none: all of its own).
+    pub fn set_part(&self, ws: &str, part: Option<(String, Region)>) {
+        let mut p = self.parts.borrow_mut();
+        match part {
+            Some(x) => p.insert(ws.to_string(), x),
+            None => p.remove(ws),
+        };
+    }
+
+    /// Its windows on the screen take the part they have now.
+    pub fn reshape(&self, ws: &str) {
+        if self.store.display(ws) == Some(SessionDisplay::Screen) {
+            self.on_screen(ws, None, false);
+        }
+    }
+
+    /// Brings `ws` up full screen now, moving so: wadd's told after. False:
+    /// it has no windows yet.
+    pub fn bring(&self, ws: &str, motion: Option<Motion>) -> bool {
+        let there = self.on_screen(ws, motion, true);
+        if there {
+            self.go_ahead(ws, SessionDisplay::Screen);
+        }
+        there
+    }
+
+    /// Every window of `ws`'s on its display (and its part of it).
+    fn on_screen(&self, ws: &str, motion: Option<Motion>, front: bool) -> bool {
+        let Some(wm) = &self.wm else { return false };
+        let mut mine = self.windows_of(ws);
+        mine.sort_unstable_by_key(|t| t.id);
+        for (at, t) in mine.iter().enumerate() {
+            let told = self.told(ws, at);
+            match &told.1 {
+                Some((output, region)) => {
+                    let mut parted = self.parted.borrow_mut();
+                    if *region != Region::FULL || parted.contains(&t.id) {
+                        wm.send(Cmd::Region(id(t), *region));
+                        parted.insert(t.id);
+                    }
+                    if let Some(m) = motion {
+                        wm.send(Cmd::Motion(id(t), m));
+                    }
+                    if !t.fullscreen || !t.outputs.contains(output) {
+                        wm.send(Cmd::Fullscreen(id(t), Some(output.clone())));
+                    }
+                    if front {
+                        wm.send(Cmd::Activate(id(t)));
+                    }
+                }
+                // More windows than its part has room for.
+                None => wm.send(Cmd::Minimize(id(t))),
+            }
+            self.applied.borrow_mut().insert(t.id, told);
+        }
+        !mine.is_empty()
+    }
+
+    /// Puts `ws` in the background now (`seen`: it's the one on the screen,
+    /// so it's seen to go).
+    pub fn put_away(&self, ws: &str, seen: bool) {
+        let Some(wm) = &self.wm else { return };
+        for t in self.windows_of(ws) {
+            if seen && !t.minimized {
+                wm.send(Cmd::Motion(id(&t), Motion::ToDesktop));
+            }
+            wm.send(Cmd::Minimize(id(&t)));
+            self.applied.borrow_mut().insert(t.id, (SessionDisplay::Background, None));
+        }
+        self.go_ahead(ws, SessionDisplay::Background);
+    }
+
+    fn go_ahead(&self, ws: &str, now: SessionDisplay) {
+        let was = self.store.display(ws).filter(|d| *d != now);
+        self.ahead.borrow_mut().insert(ws.to_string(), Ahead { now, was, at: Instant::now() });
+    }
+
+    /// Where its window `at` goes on the screen: its part's display, or one
+    /// display each (none: it has a part, and this is a second window).
+    fn told(&self, ws: &str, at: usize) -> Told {
+        let place = match self.parts.borrow().get(ws) {
+            Some(p) => (at == 0).then(|| p.clone()),
+            None => {
+                let outs = self.displays_from(ws);
+                Some((outs[at % outs.len()].clone(), Region::FULL))
+            }
+        };
+        (SessionDisplay::Screen, place)
+    }
+
+    /// Already as wadd now says, for it was done here first.
+    fn is_ahead(&self, ws: &str) -> bool {
+        let mut all = self.ahead.borrow_mut();
+        let Some(a) = all.get_mut(ws).filter(|a| a.at.elapsed() < AHEAD) else { return false };
+        let same = self.store.display(ws) == Some(a.now);
+        if same {
+            a.was = None;
+        }
+        same
+    }
+
     /// A wadspace's run changed (it may be shown another way now).
     pub fn run_changed(&self, ws: &str) {
+        if self.is_ahead(ws) {
+            return;
+        }
         {
             let mut applied = self.applied.borrow_mut();
             for t in self.windows_of(ws) {
@@ -187,20 +322,32 @@ impl Placer {
     fn place(&self, t: &Top, want: Option<SessionDisplay>, at: usize, of: usize) {
         let (Some(wm), Some(ws)) = (&self.wm, t.wadspace()) else { return };
         let Some(want) = want else { return };
-        let output = (want == SessionDisplay::Screen).then(|| {
-            let outs = self.displays_from(ws);
-            outs[at % outs.len()].clone()
-        });
-        let told = (want, output.clone());
-        if self.applied.borrow().get(&t.id) == Some(&told) {
+        // Something else was just asked for, and wadd hasn't heard yet.
+        if self.ahead.borrow().get(ws).is_some_and(|a| a.was == Some(want) && a.at.elapsed() < AHEAD) {
             return;
         }
-        let which = || Which(format!("#{}", t.id));
+        let told = if want == SessionDisplay::Screen { self.told(ws, at) } else { (want, None) };
+        let was = self.applied.borrow().get(&t.id).cloned();
+        if was.as_ref() == Some(&told) {
+            return;
+        }
+        let which = || id(t);
         match want {
-            SessionDisplay::Screen => {
-                wm.send(Cmd::Fullscreen(which(), output.clone()));
-                wm.send(Cmd::Activate(which()));
-            }
+            SessionDisplay::Screen => match &told.1 {
+                Some((output, region)) => {
+                    if *region != Region::FULL {
+                        wm.send(Cmd::Region(which(), *region));
+                        self.parted.borrow_mut().insert(t.id);
+                    }
+                    // Its first time on the screen: it settles onto the desktop.
+                    if was.is_none() && !t.fullscreen {
+                        wm.send(Cmd::Motion(which(), Motion::FromDesktop));
+                    }
+                    wm.send(Cmd::Fullscreen(which(), Some(output.clone())));
+                    wm.send(Cmd::Activate(which()));
+                }
+                None => wm.send(Cmd::Minimize(which())),
+            },
             SessionDisplay::Window => {
                 wm.send(Cmd::Unfullscreen(which()));
                 wm.send(Cmd::Activate(which()));
@@ -209,7 +356,7 @@ impl Placer {
             // A stream's desktop isn't on this screen.
             SessionDisplay::Stream => {}
         }
-        tracing::debug!("{ws}: its window #{} is {want:?} ({}/{of} on {output:?})", t.id, at + 1);
+        tracing::debug!("{ws}: its window #{} is {want:?} ({}/{of} at {:?})", t.id, at + 1, told.1);
         self.applied.borrow_mut().insert(t.id, told);
     }
 }

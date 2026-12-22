@@ -1,7 +1,5 @@
-//! Under the card in focus, its buttons (Home.svelte's `.acts`): round
-//! icons on a dark pill, each named in its tooltip, like a pad's. The one
-//! the keys are on is lit; what isn't here yet (Focus, streams) is dimmed
-//! and does nothing.
+//! Under the card in focus, the ways to open it: round icons, each with its
+//! name under it. The one the keys are on is lit.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,8 +9,10 @@ use gtk::prelude::*;
 use super::model::Action;
 
 /// A button's side, and its icon's.
-const SIDE: i32 = 52;
+const SIDE: i32 = 54;
 const ICON: i32 = 21;
+/// The room each has, for its name.
+const WIDE: i32 = 92;
 
 pub struct Buttons {
     pub root: gtk::Box,
@@ -21,7 +21,7 @@ pub struct Buttons {
 
 impl Buttons {
     pub fn new() -> Self {
-        let root = gtk::Box::builder().spacing(10).css_classes(["home-acts"]).build();
+        let root = gtk::Box::builder().spacing(2).css_classes(["home-acts"]).build();
         Self { root, rows: RefCell::default() }
     }
 
@@ -70,41 +70,25 @@ impl Buttons {
 }
 
 fn button(a: &Action) -> gtk::Box {
-    let b = gtk::Box::builder().css_classes(["home-act"]).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
-    b.set_size_request(SIDE, SIDE);
+    let b = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["home-act"])
+        .halign(gtk::Align::Center)
+        .build();
+    b.set_size_request(WIDE, -1);
     b.set_tooltip_text(Some(&a.hint));
-    for (on, class) in [(a.primary, "primary"), (a.danger, "danger"), (!a.enabled, "off")] {
-        if on {
-            b.add_css_class(class);
-        }
+    if a.primary {
+        b.add_css_class("primary");
     }
-    let icon: gtk::Widget =
-        if a.icon == "tailscale" { tailscale_mark(ICON).upcast() } else { wad_gtk::Icon::new(a.icon, ICON).upcast() };
+    let round = gtk::Box::builder().css_classes(["home-act-round"]).halign(gtk::Align::Center).build();
+    round.set_size_request(SIDE, SIDE);
+    let icon = wad_gtk::Icon::new(a.icon, ICON);
     icon.set_hexpand(true);
     icon.set_halign(gtk::Align::Center);
     icon.set_valign(gtk::Align::Center);
-    b.append(&icon);
+    round.append(&icon);
+    b.append(&round);
+    b.append(&gtk::Label::builder().label(a.label).css_classes(["home-act-name"]).build());
     b
-}
-
-/// Tailscale's mark (the spike's TailscaleMark.svelte): its nine dots, the
-/// T lit, in the text's colour.
-fn tailscale_mark(size: i32) -> gtk::DrawingArea {
-    let d = gtk::DrawingArea::builder().content_width(size).content_height(size).build();
-    d.set_draw_func(|area, cr, w, h| {
-        let c = area.color();
-        let k = w.min(h) as f64 / 24.0;
-        let (ox, oy) = ((w as f64 - 24.0 * k) / 2.0, (h as f64 - 24.0 * k) / 2.0);
-        for r in 0..3 {
-            for col in 0..3 {
-                let lit = r == 1 || (r == 2 && col == 1);
-                let a = c.alpha() as f64 * if lit { 1.0 } else { 0.3 };
-                cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, a);
-                let (x, y) = (ox + (4.0 + col as f64 * 8.0) * k, oy + (4.0 + r as f64 * 8.0) * k);
-                cr.arc(x, y, 2.9 * k, 0.0, std::f64::consts::TAU);
-                let _ = cr.fill();
-            }
-        }
-    });
-    d
 }

@@ -13,7 +13,7 @@ use std::sync::mpsc;
 
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, event_created_child,
-    protocol::{wl_output, wl_registry, wl_seat},
+    protocol::{wl_compositor, wl_output, wl_registry, wl_seat, wl_surface},
 };
 use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_handle_v1::{self as handle, ZwlrForeignToplevelHandleV1},
@@ -45,8 +45,38 @@ impl Top {
 #[derive(Clone, Debug)]
 pub struct Which(pub String);
 
+/// How the next full screen (or, to the desktop, minimize) of a window moves:
+/// labwc's 0005 takes it from foreign-toplevel's `set_rectangle`, its size
+/// nothing and its x one of these. A labwc without it shows it at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    /// The one after comes in from the right, the one there goes out left.
+    FromRight = 1,
+    FromLeft = 2,
+    /// It settles onto the desktop, which stays where it is.
+    FromDesktop = 3,
+    /// It shrinks and fades off the desktop.
+    ToDesktop = 4,
+}
+
+/// The part of its display a full-screen window has, in thousandths (0005
+/// again: a `set_rectangle` with a size).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Region {
+    pub const FULL: Region = Region { x: 0, y: 0, w: 1000, h: 1000 };
+}
+
 #[derive(Clone, Debug)]
 pub enum Cmd {
+    Motion(Which, Motion),
+    Region(Which, Region),
     Activate(Which),
     /// Full screen, on that output (by connector) or wherever it is.
     Fullscreen(Which, Option<String>),
@@ -99,6 +129,8 @@ pub fn start() -> Result<(Wm, async_channel::Receiver<Vec<Top>>), String> {
 struct State {
     manager: Option<ZwlrForeignToplevelManagerV1>,
     seat: Option<wl_seat::WlSeat>,
+    /// Never shown: `set_rectangle` wants a surface of ours.
+    surface: Option<wl_surface::WlSurface>,
     outputs: BTreeMap<u32, (wl_output::WlOutput, String)>,
     handles: BTreeMap<u32, (ZwlrForeignToplevelHandleV1, Top)>,
     changed: bool,
@@ -119,6 +151,8 @@ impl State {
     fn apply(&self, cmd: Cmd) {
         let who = match &cmd {
             Cmd::Activate(w)
+            | Cmd::Motion(w, _)
+            | Cmd::Region(w, _)
             | Cmd::Fullscreen(w, _)
             | Cmd::Unfullscreen(w)
             | Cmd::Minimize(w)
@@ -141,6 +175,14 @@ impl State {
             Cmd::Minimize(_) => h.set_minimized(),
             Cmd::Unminimize(_) => h.unset_minimized(),
             Cmd::Close(_) => h.close(),
+            Cmd::Motion(_, m) => self.rectangle(h, m as i32, 0, 0, 0),
+            Cmd::Region(_, r) => self.rectangle(h, r.x, r.y, r.w, r.h),
+        }
+    }
+
+    fn rectangle(&self, h: &ZwlrForeignToplevelHandleV1, x: i32, y: i32, w: i32, z: i32) {
+        if let Some(s) = &self.surface {
+            h.set_rectangle(s, x, y, w, z);
         }
     }
 
@@ -213,6 +255,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
         if let wl_registry::Event::Global { name, interface, version } = e {
             match interface.as_str() {
                 "zwlr_foreign_toplevel_manager_v1" => st.manager = Some(r.bind(name, version.min(3), qh, ())),
+                "wl_compositor" if st.surface.is_none() => {
+                    let c: wl_compositor::WlCompositor = r.bind(name, version.min(4), qh, ());
+                    st.surface = Some(c.create_surface(qh, ()));
+                }
                 "wl_seat" if st.seat.is_none() => st.seat = Some(r.bind(name, version.min(7), qh, ())),
                 "wl_output" if version >= 4 => {
                     let o: wl_output::WlOutput = r.bind(name, 4, qh, ());
@@ -306,3 +352,5 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
 }
 
 wayland_client::delegate_noop!(State: ignore wl_seat::WlSeat);
+wayland_client::delegate_noop!(State: ignore wl_compositor::WlCompositor);
+wayland_client::delegate_noop!(State: ignore wl_surface::WlSurface);

@@ -21,7 +21,7 @@ use crate::jobs::now_ms;
 use crate::library::Docs;
 use crate::runs::Runs;
 
-pub const MAX_MINUTES: u32 = 12 * 60;
+pub const MAX_MINUTES: u32 = wad_model::Opens::MOST;
 /// wadd.service's RuntimeDirectory.
 pub const RUN_DIR: &str = "/run/wados/focus";
 

@@ -455,6 +455,36 @@ pub struct Tag {
     pub color: String,
 }
 
+/// How a wadspace opens, when nobody says otherwise (the Builder's "How it opens").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "as", rename_all = "lowercase")]
+pub enum Opens {
+    /// Full screen, in a space of its own.
+    #[default]
+    Screen,
+    /// In a window on the desktop.
+    Window,
+    /// Full screen for so long, with no leaving it until then.
+    Focus { minutes: u32 },
+}
+
+impl Opens {
+    /// The longest a focus is, in minutes.
+    pub const MOST: u32 = 12 * 60;
+
+    pub fn is_screen(&self) -> bool {
+        *self == Opens::Screen
+    }
+
+    /// With a time a focus can have.
+    pub fn tidied(self) -> Self {
+        match self {
+            Opens::Focus { minutes } => Opens::Focus { minutes: minutes.clamp(1, Self::MOST) },
+            x => x,
+        }
+    }
+}
+
 /// The launcher's tab a wadspace is under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -533,6 +563,9 @@ pub struct Wadspace {
     /// The launcher's tab it's under (none: gaming if it has a game app, else work).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<Category>,
+    /// How it opens.
+    #[serde(default, skip_serializing_if = "Opens::is_screen")]
+    pub opens: Opens,
     /// Add-ons and downloads of its own, typed exactly: steps on top of its packages when it's built.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<BuildCommand>,

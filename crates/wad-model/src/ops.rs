@@ -280,6 +280,7 @@ pub fn blank(id: &str, name: &str, machine: &str, now: i64, order: i64) -> Wadsp
         last_launched: None,
         starter: false,
         category: None,
+        opens: Default::default(),
         commands: Vec::new(),
         browser: Default::default(),
     }

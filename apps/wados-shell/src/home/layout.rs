@@ -1,24 +1,26 @@
-//! The launcher's layout, in points, from the screen's size (no GTK): the
-//! bar along the top, then the carousel of square cards (the one in focus
-//! in the middle), its buttons under it. The spike's numbers (Home.svelte's
-//! PAD, barTop, S, rowTop and `place`); at 1500 × 1000 the card in focus is
-//! 380 square.
+//! The launcher's layout, in points, from the screen's size (no GTK): under
+//! the desktop's bar, its tabs, then what's typed to find one, all in the
+//! middle; the row of square cards (the one in focus in the middle) and its
+//! buttons in the middle of what's left.
 
 /// A card beside the one in focus is this much of its size.
 pub const SIDE: f64 = 0.62;
-/// The dock's room at the bottom, as the spike leaves it.
-const DOCK: f64 = 82.0;
-/// The bar's height.
-pub const BAR_H: f64 = 48.0;
+/// The tabs' height, and the find field's.
+pub const BAR_H: f64 = 44.0;
+pub const FIND_H: f64 = 40.0;
+/// The buttons, with their names under them, and the room over them.
+const ACTS: f64 = 90.0;
+const ACTS_GAP: f64 = 26.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
     /// The screen.
     pub w: f64,
     pub h: f64,
-    /// The bar's inset from the sides (it starts 14 in from it, its tabs' padding).
-    pub pad: f64,
+    /// The tabs' top.
     pub bar_top: f64,
+    /// The find field's.
+    pub find_top: f64,
     /// The card in focus's side.
     pub side: f64,
     /// The cards' top (the one in focus's).
@@ -27,21 +29,23 @@ pub struct Layout {
 
 impl Layout {
     pub fn new(w: f64, h: f64) -> Self {
-        let pad = (w * 0.055).clamp(48.0, 110.0).round();
-        let bar_top = (h * 0.04).round();
-        let side = ((h - DOCK) * 0.5).min(w * 0.3).clamp(240.0, 380.0).round();
-        let row_top = (bar_top + BAR_H + 24.0).max(((h - DOCK) / 2.0 + 6.0 - side / 2.0).round());
-        Self { w, h, pad, bar_top, side, row_top }
+        let bar_top = crate::machine::BAR as f64 + 18.0;
+        let find_top = bar_top + BAR_H + 12.0;
+        let from = find_top + FIND_H + 24.0;
+        let room = h - from - 24.0;
+        let side = (h * 0.4).min(room - ACTS - ACTS_GAP).min(w * 0.3).clamp(130.0, 380.0).round();
+        let row_top = (from + ((room - side - ACTS - ACTS_GAP) / 2.0).max(0.0)).round();
+        Self { w, h, bar_top, find_top, side, row_top }
     }
 
-    /// The buttons' top: 20 under the card in focus.
+    /// The buttons' top.
     pub fn acts_top(&self) -> f64 {
-        self.row_top + self.side + 20.0
+        self.row_top + self.side + ACTS_GAP
     }
 
-    /// The tabs' text size (the spike's clamp(20px, 3.2vh, 32px)).
+    /// The tabs' text size.
     pub fn tab_font(&self) -> f64 {
-        (self.h * 0.032).clamp(20.0, 32.0)
+        (self.h * 0.021).clamp(15.0, 21.0)
     }
 
     /// Where a card `d` places from the one in focus is (`d` fractional
@@ -86,19 +90,14 @@ mod tests {
     }
 
     #[test]
-    fn at_the_surface_book_s_size_its_the_spikes_numbers() {
-        let l = Layout::new(1500.0, 1000.0);
-        assert_eq!((l.pad, l.bar_top, l.side, l.row_top), (83.0, 40.0, 380.0, 275.0));
-        assert_eq!(l.acts_top(), 675.0);
-        assert_eq!(l.tab_font(), 32.0);
-        // The spike's screenshots (1280 × 800).
-        let l = Layout::new(1280.0, 800.0);
-        assert_eq!((l.pad, l.bar_top, l.side, l.row_top), (70.0, 32.0, 359.0, 186.0));
-        assert!(near(l.tab_font(), 25.6));
-        // A small screen keeps the bar clear.
-        let l = Layout::new(1024.0, 600.0);
-        assert_eq!(l.side, 259.0);
-        assert!(l.row_top >= l.bar_top + BAR_H + 24.0);
+    fn everything_fits_between_the_bar_and_the_bottom() {
+        for (w, h) in [(1500.0, 1000.0), (1920.0, 1080.0), (1280.0, 800.0), (1024.0, 600.0), (3440.0, 1440.0)] {
+            let l = Layout::new(w, h);
+            assert!(l.bar_top > crate::machine::BAR as f64, "{w}x{h}");
+            assert!(l.find_top >= l.bar_top + BAR_H && l.row_top >= l.find_top + FIND_H, "{w}x{h}");
+            assert!(l.acts_top() + ACTS <= h, "{w}x{h}: {l:?}");
+        }
+        assert_eq!(Layout::new(1500.0, 1000.0).side, 380.0);
     }
 
     #[test]

@@ -21,6 +21,7 @@
 
 pub mod files;
 pub mod icon;
+pub mod opens;
 pub mod photos;
 pub mod start;
 
@@ -95,6 +96,7 @@ pub struct Panel {
     projects_note: gtk::Label,
 
     start: Rc<start::Start>,
+    opens: Rc<opens::Editor>,
 
     background: Rc<photos::Picker>,
     icon: Rc<icon::Editor>,
@@ -165,6 +167,11 @@ impl Panel {
             .build();
         root.append(&projects_note);
 
+        // How it opens.
+        root.append(&heading("How it opens", false));
+        let opens_at = gtk::Box::builder().build();
+        root.append(&opens_at);
+
         // Start actions.
         root.append(&heading("Start actions", false));
         let start = start::Start::new(b);
@@ -207,6 +214,17 @@ impl Panel {
                 add_files,
                 projects_note,
                 start,
+                opens: {
+                    let w = me.clone();
+                    let e = opens::Editor::new(move |o| {
+                        if let Some(p) = w.upgrade() {
+                            p.edit(|ws| Op::SetOpens { ws, opens: o });
+                        }
+                    });
+                    e.widget().set_hexpand(true);
+                    opens_at.append(&e.widget());
+                    e
+                },
                 background,
                 icon: icon::Editor::new(b, &photos),
                 pointer: Rc::default(),
@@ -316,6 +334,7 @@ impl Panel {
         self.show_tags(&b, x, editable);
         self.show_projects(x, editable);
         self.start.show(x, editable);
+        self.opens.show(x.opens, editable, other);
         self.background.set(Some(&x.look.wallpaper), editable);
         self.icon.show(x, editable);
     }
@@ -620,7 +639,7 @@ impl Panel {
     ///   `start new` (the Create action popup), `start pick <key>`
     ///   ('app:krita', 'variant:hades'), `start with <id>` / `start how <id>`
     ///   (its dropdowns, then `side choose start-with:…|start-how:…`),
-    ///   `start remove <id>`;
+    ///   `start remove <id>`; `opens screen|window|focus [time]`;
     /// - `origin`: where the window's top left is taken to be;
     ///   `calibrate <x> <y>`: the pointer's at (x, y) over the panel: where
     ///   the window is, for `where` (otherwise it's where labwc's window
@@ -638,6 +657,7 @@ impl Panel {
         };
         match args {
             [] => self.describe(),
+            ["opens", how @ ..] => ok(self.opens.answer(how)),
             ["origin"] => {
                 let Some(window) = self.root.root().and_downcast::<gtk::Window>() else { return "error no window".into() };
                 let (x, y) = self.origin.get().unwrap_or_else(|| window_origin(&window, b.shell.size()));
@@ -752,7 +772,7 @@ impl Panel {
             chips.iter().filter_map(|(c, _)| if let Chip::Suggest(n) = c { Some(*n) } else { None }).collect();
         let (start, end) = self.title.selection_bounds().unwrap_or((0, 0));
         format!(
-            "ok ws={} title={:?} typing={} selected={} editable={} tag={} tags={} suggested={} asking={} projects={} start={} background={:?} backgrounds={:?} {}",
+            "ok ws={} title={:?} typing={} selected={} editable={} tag={} tags={} suggested={} asking={} projects={} start={} opens={} background={:?} backgrounds={:?} {}",
             x.id,
             self.title.text().as_str(),
             self.title.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN),
@@ -764,6 +784,7 @@ impl Panel {
             self.ask.is_visible(),
             self.project_rows.borrow().iter().map(|(p, _)| p.id.clone()).collect::<Vec<_>>().join(","),
             self.start.describe(),
+            self.opens.describe(),
             self.background.lit().unwrap_or_else(|| "-".into()),
             self.background.keys().join(","),
             self.icon.describe(),
@@ -929,10 +950,10 @@ mod tests {
 
     #[test]
     fn the_builder_opens_in_the_middle() {
-        // 1500 x 1000 (the Surface Book 2 at 200%), under the 78 px bar…
-        assert_eq!(placed_origin((1500, 1000), (1100, 780)), (200.0, 149.0));
+        // 1500 x 1000 (the Surface Book 2 at 200%), under the 72 px bar…
+        assert_eq!(placed_origin((1500, 1000), (1100, 780)), (200.0, 146.0));
         // …or maximized, inside the 10 px gaps.
-        assert_eq!(placed_origin((1500, 1000), (1480, 902)), (10.0, 88.0));
+        assert_eq!(placed_origin((1500, 1000), (1480, 908)), (10.0, 82.0));
     }
 
     #[test]

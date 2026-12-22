@@ -31,6 +31,7 @@ mod portal;
 mod session;
 mod shell;
 mod signin;
+mod stops;
 mod store;
 mod streams;
 mod surface;
@@ -43,7 +44,7 @@ use std::rc::Rc;
 
 use gtk::{gdk, gio, glib, prelude::*};
 
-use machine::{Machine, Page};
+use machine::Machine;
 use shell::Shell;
 
 const CSS: &str = include_str!("shell.css");
@@ -188,11 +189,11 @@ fn handle(app: &gtk::Application, m: &Rc<Machine>, shell: &Rc<Shell>, words: &[&
         ["ping"] => return "ok pong".into(),
         ["page"] => return format!("ok {:?} {:.2}", m.page(), m.progress()),
         ["page", "desktop"] => {
-            m.go(Page::Desktop);
+            shell.desktop();
             return "ok".into();
         }
         ["page", "home" | "launcher"] => {
-            m.go(Page::Launcher);
+            shell.launcher();
             return "ok".into();
         }
         ["page", "toggle"] => {
@@ -228,7 +229,16 @@ fn handle(app: &gtk::Application, m: &Rc<Machine>, shell: &Rc<Shell>, words: &[&
 
 /// What a key does that would leave a focus.
 fn leaves(words: &[&str]) -> bool {
-    matches!(words, ["switcher", ..] | ["search", ..] | ["windowed", ..] | ["spaces", ..] | ["page", _])
+    matches!(
+        words,
+        ["switcher", ..]
+            | ["search", ..]
+            | ["windowed", ..]
+            | ["spaces", ..]
+            | ["own", ..]
+            | ["split", ..]
+            | ["page", _]
+    )
 }
 
 /// `wadsctl wm …`: the windows, and moving them.

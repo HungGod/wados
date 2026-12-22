@@ -1,5 +1,4 @@
-//! The bar's little pieces: a bar's item (`BarItem.svelte`: its icon, its
-//! name under it), tray buttons, glyphs, flyouts and menus (popovers of our
+//! The bar's little pieces: its buttons, its strips, flyouts and menus (popovers of our
 //! own glass), and starting a machine app.
 
 use std::rc::Rc;
@@ -7,26 +6,11 @@ use std::rc::Rc;
 use gtk::{gdk, glib, prelude::*};
 use wad_gtk::Icon;
 
-/// A bar button with an icon (the page arrow, search, the tray's).
+/// A bar button with an icon.
 pub fn tb(icon: &'static str, size: i32, tip: &str) -> (gtk::Button, Icon) {
     let i = Icon::new(icon, size);
     let b = gtk::Button::builder().child(&i).tooltip_text(tip).css_classes(["wb-tb"]).build();
     (b, i)
-}
-
-/// A glyph in a rounded square (an app with no picture of its own).
-pub fn glyph(icon: &'static str, small: bool) -> gtk::Box {
-    let b = gtk::Box::builder()
-        .css_classes(["wb-glyph"])
-        .homogeneous(true)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .build();
-    if small {
-        b.add_css_class("wb-small");
-    }
-    b.append(&Icon::new(icon, if small { 15 } else { 17 }));
-    b
 }
 
 /// A label, its CSS classes, left-aligned.
@@ -71,79 +55,16 @@ pub fn on_right_click(w: &impl IsA<gtk::Widget>, f: impl Fn(f64, f64) + 'static)
     w.add_controller(g);
 }
 
-// ------------------------------------------------------------ a bar's item
-
-/// One thing in a bar (a wadspace, a window, a machine app): its icon, its
-/// name under it cut short; `compact`, its icon alone (the name in its
-/// tooltip).
-pub struct Item {
-    pub button: gtk::Button,
-    /// Over the icon: the open line, a display's number.
-    pub over: gtk::Overlay,
-    name: gtk::Label,
-    compact: std::cell::Cell<bool>,
-    compact_line: gtk::Box,
-}
-
-impl Item {
-    pub fn new(name: &str, icon: &impl IsA<gtk::Widget>) -> Self {
-        let button = gtk::Button::builder().css_classes(["wb-item"]).build();
-        let col = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-        let over = gtk::Overlay::builder().halign(gtk::Align::Center).build();
-        over.set_size_request(34, 38);
-        let icon = icon.as_ref();
-        icon.set_valign(gtk::Align::Start);
-        icon.set_halign(gtk::Align::Center);
-        icon.set_margin_top(1);
-        over.set_child(Some(icon));
-        col.append(&over);
-        let name = gtk::Label::builder()
-            .label(name)
-            .css_classes(["wb-item-name"])
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(10)
-            .width_chars(1)
-            .build();
-        col.append(&name);
-        let compact_line = gtk::Box::builder()
-            .css_classes(["wb-compact-line"])
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::End)
-            .visible(false)
-            .build();
-        over.add_overlay(&compact_line);
-        button.set_child(Some(&col));
-        let me = Self { button, over, name, compact: Default::default(), compact_line };
-        me.set_name(&me.name.label());
-        me
-    }
-
-    pub fn set_name(&self, name: &str) {
-        self.name.set_label(name);
-        self.button.set_tooltip_text(Some(name));
-    }
-
-    pub fn set_active(&self, on: bool) {
-        set_class(&self.button, "wb-active", on);
-        self.compact_line.set_visible(on && self.compact.get());
-    }
-
-    pub fn set_dim(&self, on: bool) {
-        set_class(&self.button, "wb-dim", on);
-    }
-
-    /// Its icon alone (short of room).
-    pub fn set_compact(&self, on: bool) {
-        self.compact.set(on);
-        set_class(&self.button, "wb-compact", on);
-        self.name.set_visible(!on);
-        self.over.set_size_request(if on { 28 } else { 34 }, if on { 34 } else { 38 });
-        self.compact_line.set_visible(on && self.button.has_css_class("wb-active"));
-    }
+/// A strip that scrolls sideways, with no bar showing, when there's more
+/// than its pod has room for.
+pub fn strip(list: &gtk::Box) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .css_classes(["wb-scroll"])
+        .propagate_natural_width(true)
+        .child(list)
+        .build()
 }
 
 /// A display's number on an item (it's on another display).
@@ -161,6 +82,13 @@ pub fn display_number(n: usize) -> gtk::Label {
 thread_local! {
     /// Told when a flyout or menu closes (`on_closed`).
     static CLOSED: std::cell::RefCell<Option<Rc<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+    /// How many flyouts and menus are open.
+    static OPEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A flyout or menu is open (the bar over a wadspace stays while one is).
+pub fn any_open() -> bool {
+    OPEN.with(|o| o.get() > 0)
 }
 
 /// `f` each time a flyout or menu that took the keys closes (the bar has
@@ -186,6 +114,8 @@ pub fn popover(parent: &impl IsA<gtk::Widget>, classes: &[&str], below: bool) ->
     p.set_hexpand(false);
     p.set_vexpand(false);
     p.set_parent(parent);
+    p.connect_map(|_| OPEN.with(|o| o.set(o.get() + 1)));
+    p.connect_unmap(|_| OPEN.with(|o| o.set(o.get().saturating_sub(1))));
     p.connect_closed(|p| {
         // A peek (no autohide) never had the keys.
         if p.is_autohide()
@@ -210,11 +140,11 @@ pub fn point_at(p: &gtk::Popover, at: &impl IsA<gtk::Widget>) {
     }
 }
 
-/// Points `p` (parented to `button`) at `button`'s width along `half`'s
-/// edge: a flyout opens `gap` px from the half, not the button (`Flyout.svelte`).
-pub fn aim(p: &gtk::Popover, button: &impl IsA<gtk::Widget>, half: Option<gtk::Widget>, below: bool, gap: i32) {
+/// Points `p` (parented to `button`) at `button`'s width along `pod`'s
+/// edge: a flyout opens `gap` px from the pod, not the button (`Flyout.svelte`).
+pub fn aim(p: &gtk::Popover, button: &impl IsA<gtk::Widget>, pod: Option<gtk::Widget>, below: bool, gap: i32) {
     let button = button.as_ref();
-    let Some(h) = half.and_then(|h| h.compute_bounds(button)) else { return };
+    let Some(h) = pod.and_then(|h| h.compute_bounds(button)) else { return };
     p.set_pointing_to(Some(&gdk::Rectangle::new(0, h.y() as i32, button.width().max(1), h.height() as i32)));
     p.set_offset(0, if below { gap } else { -gap });
 }
@@ -230,13 +160,6 @@ pub fn entry(label: &str, icon: &'static str, run: impl Fn() + 'static) -> Entry
 }
 
 impl Entry {
-    pub fn checked(mut self, on: bool) -> Self {
-        if let Entry::Item { checked, .. } = &mut self {
-            *checked = on;
-        }
-        self
-    }
-
     pub fn danger(mut self) -> Self {
         if let Entry::Item { danger, .. } = &mut self {
             *danger = true;
@@ -288,6 +211,10 @@ pub fn menu(
         glib::idle_add_local_once(move || p.unparent());
     });
     p.popup();
+    // The keys start at its first line (never at a Close at the end).
+    if let Some(first) = col.first_child() {
+        first.grab_focus();
+    }
     p
 }
 
@@ -309,5 +236,5 @@ pub fn spawn(argv: &[&str]) -> bool {
     }
 }
 
-/// The tailnet's mark (Tailscale's nine dots, the T lit), in the accent.
-pub const TAILSCALE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#c6ff1f"><circle cx="4" cy="4" r="2.9" opacity="0.3"/><circle cx="12" cy="4" r="2.9" opacity="0.3"/><circle cx="20" cy="4" r="2.9" opacity="0.3"/><circle cx="4" cy="12" r="2.9"/><circle cx="12" cy="12" r="2.9"/><circle cx="20" cy="12" r="2.9"/><circle cx="4" cy="20" r="2.9" opacity="0.3"/><circle cx="12" cy="20" r="2.9"/><circle cx="20" cy="20" r="2.9" opacity="0.3"/></svg>"##;
+/// The tailnet's mark (Tailscale's nine dots, the T lit), in the accent (white).
+pub const TAILSCALE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#ffffff"><circle cx="4" cy="4" r="2.9" opacity="0.3"/><circle cx="12" cy="4" r="2.9" opacity="0.3"/><circle cx="20" cy="4" r="2.9" opacity="0.3"/><circle cx="4" cy="12" r="2.9"/><circle cx="12" cy="12" r="2.9"/><circle cx="20" cy="12" r="2.9"/><circle cx="4" cy="20" r="2.9" opacity="0.3"/><circle cx="12" cy="20" r="2.9"/><circle cx="20" cy="20" r="2.9" opacity="0.3"/></svg>"##;

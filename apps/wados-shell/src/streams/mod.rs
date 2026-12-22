@@ -26,7 +26,7 @@ mod qr;
 mod share;
 mod sheet;
 
-pub use model::{Button, MenuItem, Pick};
+pub use model::{MenuItem, Pick};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -40,7 +40,7 @@ use wad_proto::{Level, StreamInfo, StreamRequest, StreamShare};
 use crate::shell::Shell;
 use crate::store::{Change, Store, split_key, stream_key};
 
-pub use model::{NOTHING, TILE_TIP, card_badge, card_button, flyout_sub, stream_menu, tile_sub};
+pub use model::{NOTHING, TILE_TIP, card_badge, flyout_sub, stream_menu, tile_sub};
 
 /// The sheets', the flyout's and the badges' look (the spike's).
 const CSS: &str = r#"

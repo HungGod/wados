@@ -1,31 +1,22 @@
-//! The bar's look (`shell/bar/*.svelte`'s styles): the halves' glass, the
-//! strips between them, a bar's items, the tray, its flyouts and menus.
+//! The bar's look: its pods, what's in them, the tray's flyouts, menus.
 //! GTK has no backdrop blur, so the glass is a little less see-through.
 
 use std::cell::Cell;
 
-/// The glass the halves and the strips share.
 pub const CSS: &str = r#"
-/* ---- the halves, the strips between them */
-.wb-half, .wb-strip, .wb-glass {
-  background-color: rgb(14 9 25 / 0.84);
+/* ---- the pods */
+.wb-pod {
+  background-color: rgb(14 9 25 / 0.94);
   border: 1px solid var(--line-strong);
-  border-radius: 16px;
-  box-shadow: 0 16px 40px -14px rgb(0 0 0 / 0.75);
+  border-radius: 17px;
+  min-height: 50px;
+  padding: 0 6px;
 }
-.wb-half { padding: 0 8px; min-height: 60px; }
-.wb-strip { padding: 0 6px; min-height: 60px; }
-/* Together on the launcher, one dock: the halves meet in the middle. */
-.wb-half.wb-dock { border-radius: 20px; }
-.wb-left.wb-dock { border-radius: 20px 0 0 20px; border-right-width: 0; padding-right: 6px; }
-.wb-right.wb-dock { border-radius: 0 20px 20px 0; border-left-color: var(--line); padding-left: 6px; }
-.wb-sep { min-width: 1px; min-height: 28px; margin: 0 4px; background-color: var(--line-strong); }
-.wb-rule { min-width: 1px; min-height: 30px; margin: 0 4px; background-color: var(--line-strong); }
-.wb-none { padding: 0 12px; font-size: 12px; color: var(--faint); }
+.wb-pod.wb-spaces, .wb-pod.wb-windows { padding: 0 4px; }
 
 /* Every button of ours starts bare. */
-button.wb-tb, button.wb-start, button.wb-item, button.wb-task, button.wb-row, button.wb-menu-item,
-button.wb-x, button.wb-tile, button.wb-act, button.wb-quiet, button.wb-pick, button.wb-res,
+button.wb-tb, button.wb-space, button.wb-window, button.wb-shut, button.wb-map-name, button.wb-map-free, button.wb-row, button.wb-menu-item,
+button.wb-x, button.wb-tile, button.wb-act, button.wb-quiet, button.wb-res,
 button.wb-fs, button.wb-ghost, button.wb-day {
   background: none;
   border: none;
@@ -38,50 +29,64 @@ button.wb-fs, button.wb-ghost, button.wb-day {
   padding: 0;
   font-weight: inherit;
 }
-button.wb-start { min-height: 50px; padding: 0 10px; border-radius: 13px; }
-button.wb-start:hover, button.wb-start.wb-on { background-color: var(--surface-3); }
-button.wb-tb { min-height: 40px; min-width: 20px; padding: 0 8px; border-radius: 11px; }
-.wb-right button.wb-tb { min-height: 36px; min-width: 18px; border-radius: 10px; }
+button.wb-tb { min-height: 36px; min-width: 18px; padding: 0 8px; border-radius: 10px; }
+button.wb-tb.wb-main { min-height: 40px; min-width: 40px; padding: 0; border-radius: 11px; }
 button.wb-tb:hover, button.wb-tb.wb-on { background-color: var(--surface-3); }
 button.wb-tb:disabled { color: var(--faint); }
 .wb-badge { min-width: 7px; min-height: 7px; border-radius: 99px; background-color: var(--accent); margin: 5px 3px 0 0; }
 
-/* The dock's tasks (a button per window). */
-button.wb-task { min-width: 42px; min-height: 42px; border-radius: 12px; }
-button.wb-task:hover { background-color: var(--surface-2); }
-.wb-task-line { min-width: 4px; min-height: 4px; border-radius: 2px; background-color: var(--muted); margin-bottom: 1px; }
-.wb-task.wb-active .wb-task-line { min-width: 14px; background-color: var(--accent); }
-.wb-task.wb-dim { opacity: 0.6; }
-
-/* ---- one thing in a bar: its icon, its name under it */
-button.wb-item { min-width: 68px; min-height: 54px; padding: 2px 3px 0; border-radius: 12px; color: var(--muted); }
-button.wb-item:hover { background-color: rgb(255 255 255 / 0.06); color: var(--fg); }
-button.wb-item.wb-active { background-color: rgb(255 255 255 / 0.1); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1); color: var(--fg); }
-button.wb-item.wb-dim { opacity: 0.55; }
+/* ---- an open wadspace: its artwork; the one you're in is wider, edged in white */
+button.wb-space { min-width: 36px; min-height: 36px; border-radius: 10px; margin: 4px; opacity: 0.85; transition: min-width 260ms cubic-bezier(0.2, 0.85, 0.25, 1), box-shadow 200ms, opacity 200ms; }
+button.wb-space:hover { opacity: 1; }
+.wb-art { min-width: 36px; min-height: 36px; border-radius: 10px; background-color: var(--surface-3); }
+.wb-letter { font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 16px; color: var(--fg); }
+button.wb-space.wb-here { min-width: 60px; opacity: 1; box-shadow: 0 0 0 2px rgb(14 9 25), 0 0 0 4px var(--accent); }
+button.wb-space.wb-dim { opacity: 0.45; }
+button.wb-space.wb-home { background-color: var(--surface-3); opacity: 1; }
+button.wb-space.wb-home:hover { background-color: #33264f; }
 /* Something held over it that it would take. */
-button.wb-item.wb-hot {
-  background-color: color-mix(in srgb, var(--accent) 16%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
-}
-button.wb-item.wb-compact { min-width: 40px; min-height: 38px; padding: 0; border-radius: 10px; }
-.wb-item-name { font-size: 11px; font-weight: 500; }
-/* A wadspace in a window (apps.rs): its tile ringed in acid green, as labwc
-   rings its windows (host/labwc's 0004). */
-.wb-ring { border-radius: 8px; box-shadow: 0 0 0 2px var(--accent); }
-.wb-glyph { min-width: 32px; min-height: 32px; border-radius: 9px; background-color: var(--surface-3); color: var(--fg); }
-.wb-glyph.wb-small { min-width: 26px; min-height: 26px; border-radius: 8px; }
-.wb-glyph.wb-own { background: none; }
-/* Open: a line under it (a dot per window, with more than one); lit in front. */
-.wb-line { min-width: 5px; min-height: 3px; border-radius: 2px; background-color: var(--muted); }
-.wb-line.wb-only { min-width: 16px; }
-.wb-lines.wb-lit .wb-line { background-color: var(--accent); }
-.wb-compact-line { min-width: 14px; min-height: 3px; border-radius: 2px; background-color: var(--accent); }
+button.wb-space.wb-hot { opacity: 1; box-shadow: 0 0 0 2px var(--c-app); }
+
+/* ---- a window: a little window */
+.wb-window-at { padding: 8px 3px; }
+button.wb-window { border-radius: 7px; }
+.wb-win { min-width: 41px; min-height: 31px; border-radius: 7px; border: 1.5px solid #8d879b; background-color: var(--surface-2); color: #e6e1ee; }
+.wb-win-bar { min-height: 7px; padding: 0 4px; background-color: #8d879b; }
+.wb-win-dot { min-width: 3px; min-height: 3px; border-radius: 3px; background-color: #2a2140; }
+button.wb-window:hover .wb-win { border-color: #cfc9da; }
+button.wb-window.wb-front .wb-win { border-color: #fff; }
+button.wb-window.wb-front .wb-win-bar { background-color: #fff; }
+button.wb-window.wb-away .wb-win { opacity: 0.5; border-style: dashed; }
+button.wb-shut { min-width: 18px; min-height: 18px; border-radius: 99px; background-color: var(--fg); color: var(--bg); opacity: 0; margin: 1px 0 0 0; }
+.wb-window-at:hover button.wb-shut, button.wb-shut:focus-visible { opacity: 1; }
+button.wb-shut:hover { background-color: var(--danger); }
+
+/* ---- over a wadspace */
+window.wados-hover, window.wados-divider { background: transparent; }
+.wb-hover { padding: 10px 14px 0; }
+.wb-line { min-width: 120px; min-height: 4px; border-radius: 4px; background-color: rgb(255 255 255 / 0.55); box-shadow: 0 0 3px rgb(0 0 0 / 0.6); transition: opacity 160ms; }
+.wb-tip { padding: 4px 12px; border-radius: 99px; background-color: rgb(14 9 25 / 0.94); border: 1px solid var(--line-strong); font-size: 13px; font-weight: 600; color: var(--fg); }
+.wb-divider { background-color: #000; }
+.wb-divider:hover { background-color: #15101f; }
+.wb-grip { border-radius: 4px; background-color: rgb(255 255 255 / 0.5); }
+.wb-divider:hover .wb-grip { background-color: #fff; }
+
+/* ---- sharing the screen */
+.wb-map { padding: 4px; border-radius: 12px; background-color: #000; border: 1px solid var(--line-strong); }
+.wb-map-part { border-radius: 8px; background-color: var(--surface-3); }
+button.wb-map-name { font-size: 13px; font-weight: 600; color: #fff; text-shadow: 0 1px 4px #000; border-radius: 8px; }
+button.wb-map-name:hover { background-color: rgb(0 0 0 / 0.35); }
+button.wb-map-name.wb-picked { box-shadow: inset 0 0 0 2px var(--accent); }
+button.wb-x.wb-map-x { margin: 4px; background-color: rgb(10 6 20 / 0.8); color: #fff; }
+button.wb-map-free { border-radius: 8px; border: 1px dashed #6d667c; color: var(--muted); font-size: 13px; font-weight: 600; }
+button.wb-map-free:hover, button.wb-map-free.wb-picked { border-color: var(--accent); color: var(--fg); }
 /* On another display: its number. */
 .wb-on-n { min-width: 16px; min-height: 16px; border-radius: 5px; background-color: var(--surface-3); border: 1px solid var(--line-strong); font-size: 10px; font-weight: 700; color: var(--muted); }
 
 /* ---- the tray */
 .wb-clock { padding: 0 10px; border-radius: 10px; min-height: 38px; }
 .wb-clock:hover, .wb-clock.wb-on { background-color: var(--surface-3); }
+.wb-battery-n { font-size: 12px; font-weight: 600; }
 .wb-clock-t { font-size: 13px; font-weight: 600; }
 .wb-clock-d { font-size: 11px; color: var(--muted); }
 .wb-count { min-width: 16px; min-height: 16px; padding: 0 4px; border-radius: 8px; background-color: var(--accent-2); color: #fff; font-size: 10.5px; font-weight: 700; margin: 1px -1px 0 0; }
@@ -89,6 +94,7 @@ button.wb-item.wb-compact { min-width: 40px; min-height: 38px; padding: 0; borde
 /* ---- flyouts, menus: popovers of our own glass */
 popover.wb-pop { background: none; padding: 0; box-shadow: none; }
 popover.wb-pop > contents {
+  font-family: Inter, system-ui, sans-serif;
   background-color: rgb(20 13 34); /* opaque: no blur behind it here */
   border: 1px solid var(--line-strong);
   border-radius: 18px;
@@ -97,7 +103,6 @@ popover.wb-pop > contents {
   color: var(--fg);
 }
 popover.wb-menu > contents { border-radius: 14px; padding: 6px; background-color: rgb(27 19 45); }
-popover.wb-peek > contents { border-radius: 14px; padding: 8px; background-color: rgb(14 9 25); }
 popover.wb-start-pop > contents { border-radius: 20px; padding: 12px; background-color: rgb(14 9 25); }
 
 .wb-fly-head { padding: 2px 4px 8px; }
@@ -161,15 +166,6 @@ button.wb-menu-item wad-icon { color: var(--muted); }
 button.wb-menu-item.wb-danger, button.wb-menu-item.wb-danger wad-icon { color: var(--danger); }
 .wb-menu-sep { min-height: 1px; margin: 5px 8px; background-color: var(--line); }
 
-/* Hovering a machine app: its windows, like KDE's task tooltip. */
-button.wb-pick { padding: 6px; border-radius: 10px; min-width: 156px; }
-button.wb-pick:hover, button.wb-pick.wb-front { background-color: rgb(255 255 255 / 0.07); }
-.wb-shot { min-height: 92px; border-radius: 8px; background-image: linear-gradient(160deg, var(--surface-3), var(--bg-2)); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
-.wb-pick-title { font-size: 12px; font-weight: 600; }
-.wb-min-tag { padding: 1px 6px; border-radius: 99px; background-color: rgb(10 6 20 / 0.7); font-size: 10px; color: var(--muted); margin: 6px; }
-button.wb-close { min-width: 20px; min-height: 20px; border-radius: 6px; color: var(--muted); background: none; border: none; box-shadow: none; padding: 0; margin: 0 2px 2px 0; }
-button.wb-close:hover { background-color: var(--danger); color: #fff; }
-
 /* The logo's menu. */
 entry.wb-search, .wb-search {
   min-height: 36px;
@@ -188,13 +184,6 @@ button.wb-res:hover { background-color: var(--surface-3); }
 .wb-avatar { min-width: 28px; min-height: 28px; border-radius: 99px; background-color: var(--accent-2-soft); color: var(--accent-2); font-weight: 700; font-size: 13px; }
 .wb-me { font-size: 13px; font-weight: 500; }
 button.wb-tb.wb-pw { min-height: 32px; min-width: 32px; padding: 0; border-radius: 9px; }
-
-/* ---- an extra display's bar */
-.wb-glass { min-height: 60px; padding: 0 14px; border-radius: 14px; }
-.wb-who { font-size: 13px; }
-.wb-n { min-width: 22px; min-height: 22px; border-radius: 7px; background-color: var(--surface-3); font-size: 12px; font-weight: 700; color: var(--muted); }
-.wb-glass.wb-apps { padding: 0 6px; }
-.wb-time { font-size: 13px; font-weight: 600; }
 "#;
 
 thread_local! {

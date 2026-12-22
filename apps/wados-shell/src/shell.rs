@@ -12,8 +12,8 @@ use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
 use gtk::{gdk, glib, prelude::*};
-use wad_model::SessionDisplay;
 use wad_model::edit::Op;
+use wad_model::{Opens, SessionDisplay};
 use wad_proto::{Event, Level, OpResult};
 
 use crate::builder::Builder;
@@ -55,6 +55,8 @@ pub struct Shell {
     pub link: Rc<Link>,
     focus_ui: RefCell<Weak<crate::overlays::focus::FocusUi>>,
     pub placer: Rc<Placer>,
+    /// Where you can be: the desktop and the wadspaces on the screen (stops.rs).
+    pub stops: crate::stops::Stops,
     pub primary: Primary,
     pub others: Others,
     /// The person's settings, the displays' layouts, night light (desk.rs).
@@ -77,12 +79,13 @@ impl Shell {
         desk: Rc<Desk>,
     ) -> Rc<Self> {
         crate::surface::set_primary(&primary);
-        Rc::new(Self {
+        let me = Rc::new(Self {
             app: app.clone(),
             store,
             link,
             focus_ui: RefCell::default(),
             placer,
+            stops: crate::stops::Stops::load(),
             primary: Primary(Cell::new(Box::leak(Box::new(primary)))),
             others: Others(Cell::new(Box::leak(Box::new(others)))),
             desk,
@@ -91,7 +94,9 @@ impl Shell {
             builder: OnceCell::new(),
             session: OnceCell::new(),
             ctl: RefCell::default(),
-        })
+        });
+        me.follow_stops();
+        me
     }
 
     pub(crate) fn set_machine(&self, m: &Rc<Machine>) {
@@ -118,10 +123,10 @@ impl Shell {
     // ------------------------------------------------------------ the page
 
     pub fn page(&self) -> Page {
-        self.machine().map(|m| m.page()).unwrap_or(Page::Launcher)
+        self.machine().map(|m| m.page()).unwrap_or(Page::Desktop)
     }
 
-    /// To the launcher or the desktop (the scroll between them).
+    /// The launcher up over the desktop, or gone.
     pub fn go(&self, page: Page) {
         if let Some(m) = self.machine() {
             m.go(page);
@@ -233,8 +238,13 @@ impl Shell {
 
     /// Opens it (full screen, in a window, or in the background), building
     /// it first if it has to be; one that's running is shown that way.
+    /// On the screen, those it shares it with open too (a layout: stops.rs).
     pub fn open(self: &Rc<Self>, id: &str, display: SessionDisplay) {
+        let others = if display == SessionDisplay::Screen { self.others_to_open(id) } else { vec![] };
         self.open_drawing(id, display, None);
+        for x in others {
+            self.open_drawing(&x, display, None);
+        }
     }
 
     /// Opens it in a window drawing `windows` windows (Open in window with 2
@@ -244,16 +254,20 @@ impl Shell {
     }
 
     fn open_drawing(self: &Rc<Self>, id: &str, display: SessionDisplay, windows: Option<u32>) {
-        let needs_build = self.store.build(id).is_some_and(|b| b.state.needs_build() && b.image.is_none());
-        let me = self.clone();
-        let id = id.to_string();
-        if needs_build {
-            self.toast(Level::Info, "Building it first: it opens when it's built", None);
-            self.link.build(&id.clone(), move |_| {
-                // It opens when its build is done: watch for it.
-                me.open_when_built(&id, display, windows);
-            });
-            return;
+        let (me, ws) = (Rc::downgrade(self), id.to_string());
+        self.once_built(id, move || {
+            if let Some(me) = me.upgrade() {
+                me.open_built(&ws, display, windows);
+            }
+        });
+    }
+
+    fn open_built(self: &Rc<Self>, id: &str, display: SessionDisplay, windows: Option<u32>) {
+        let (me, id) = (self.clone(), id.to_string());
+        // One that's running, with the screen to go to: at once.
+        let running = matches!(self.store.display(&id), Some(SessionDisplay::Screen | SessionDisplay::Background));
+        if display == SessionDisplay::Screen && running && !self.placer.windows_of(&id).is_empty() {
+            return self.visit(&id);
         }
         let again = id.clone();
         let placed = move |_| me.placer.run_changed(&again);
@@ -263,19 +277,26 @@ impl Shell {
         }
     }
 
-    fn open_when_built(self: &Rc<Self>, id: &str, display: SessionDisplay, windows: Option<u32>) {
-        let me = Rc::downgrade(self);
-        let id = id.to_string();
-        let done = Rc::new(std::cell::Cell::new(false));
-        self.store.watch(move |c| {
-            if done.get() {
-                return;
-            }
-            let (Some(me), crate::store::Change::Build(b)) = (me.upgrade(), c) else { return };
-            if *b == id && me.store.build(&id).is_some_and(|b| b.image.is_some() && b.job.is_none()) {
-                done.set(true);
-                me.open_drawing(&id, display, windows);
-            }
+    /// `then` now, or once it's built, if it has to be first.
+    fn once_built(self: &Rc<Self>, id: &str, then: impl Fn() + 'static) {
+        if !self.store.build(id).is_some_and(|b| b.state.needs_build() && b.image.is_none()) {
+            return then();
+        }
+        self.toast(Level::Info, "Building it first: it opens when it's built", None);
+        let (me, id) = (Rc::downgrade(self), id.to_string());
+        self.link.build(&id.clone(), move |_| {
+            let Some(shell) = me.upgrade() else { return };
+            let done = std::cell::Cell::new(false);
+            shell.store.watch(move |c| {
+                if done.get() {
+                    return;
+                }
+                let (Some(me), crate::store::Change::Build(b)) = (me.upgrade(), c) else { return };
+                if *b == id && me.store.build(&id).is_some_and(|b| b.image.is_some() && b.job.is_none()) {
+                    done.set(true);
+                    then();
+                }
+            });
         });
     }
 
@@ -308,29 +329,47 @@ impl Shell {
         }
     }
 
-    /// Brings a running wadspace up (its window to the front, as it's shown).
+    /// Brings a running wadspace up: its window to the front, or the screen to it.
     pub fn show(self: &Rc<Self>, id: &str) {
         match self.store.display(id) {
-            Some(SessionDisplay::Background) | None => self.open(id, SessionDisplay::Screen),
+            Some(SessionDisplay::Screen | SessionDisplay::Background) => self.visit(id),
             Some(_) => self.placer.raise(id),
+            None => self.launch(id),
         }
     }
 
-    /// The home page (WadOS: the launcher and the desktop). A full-screen
-    /// wadspace goes to the background (it keeps running) and nothing of it
-    /// shows, so the page is really there; then the launcher comes up.
-    pub fn go_home(self: &Rc<Self>) {
-        let on_screen: Vec<String> = self
-            .store
-            .running()
-            .into_iter()
-            .map(|w| w.id)
-            .filter(|id| self.store.display(id) == Some(SessionDisplay::Screen))
-            .collect();
-        for id in &on_screen {
-            self.open(id, SessionDisplay::Background);
+    /// Opened, nobody saying how: brought up if it's running, else as it's
+    /// set to (the Builder's "How it opens").
+    pub fn launch(self: &Rc<Self>, id: &str) {
+        if self.store.display(id).is_some() {
+            return self.show(id);
         }
+        match self.store.wadspace(id).map(|x| x.opens).unwrap_or_default() {
+            Opens::Screen => self.open(id, SessionDisplay::Screen),
+            Opens::Window => self.open(id, SessionDisplay::Window),
+            Opens::Focus { minutes } => {
+                let (me, ws) = (Rc::downgrade(self), id.to_string());
+                self.once_built(id, move || {
+                    if let Some(me) = me.upgrade() {
+                        me.focus_ui(|f| f.start(&ws, minutes));
+                    }
+                });
+            }
+        }
+    }
+
+    /// The launcher, over the desktop (out of the wadspace you're in, which keeps running).
+    pub fn launcher(self: &Rc<Self>) {
+        self.desktop();
         self.go(Page::Launcher);
+    }
+
+    /// Each in a window on the desktop (what they shared is over).
+    pub fn into_windows(self: &Rc<Self>, ids: &[String]) {
+        self.desktop_with(ids);
+        for id in ids {
+            self.open(id, SessionDisplay::Window);
+        }
     }
 
     pub fn stop(&self, id: &str) {

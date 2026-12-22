@@ -34,9 +34,9 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use gtk::{gdk, glib, prelude::*};
+use wad_model::AppId;
 use wad_model::edit::Op;
 use wad_model::variants::find_variant;
-use wad_model::{AppId, SessionDisplay};
 
 use super::{Builder, drops};
 use crate::dnd::{self, Held, Verdict};
@@ -670,13 +670,7 @@ impl Board {
         let Some(b) = self.builder() else { return };
         let shell = &b.shell;
         match act {
-            Act::Open => {
-                if shell.store.is_running(ws) {
-                    shell.show(ws);
-                } else {
-                    shell.open(ws, SessionDisplay::Screen);
-                }
-            }
+            Act::Open => shell.launch(ws),
             Act::Launch(l) => self.op(Op::SetLaunch { ws: ws.into(), launch: l.clone() }),
             Act::Wallpaper(wp) => {
                 self.op(Op::SetAppWallpaper { ws: ws.into(), variant: variant.into(), wallpaper: wp.clone() })

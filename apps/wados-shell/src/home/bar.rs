@@ -1,7 +1,7 @@
 //! The launcher's bar along its top (Home.svelte's `header.bar`): the
 //! machine at its start (click it for the list: this one and my others
 //! online; a chevron when there are others), a divider, then the tabs
-//! (Running and Recent, a small divider, the tags), each with how many it
+//! (Recent, All and Running, a small divider, then the rest), each with how many it
 //! has. The tab shown is white; a line under the one the keys are on.
 
 use std::cell::RefCell;
@@ -62,7 +62,7 @@ impl Bar {
         let root = gtk::Box::builder().spacing(10).css_classes(["home-bar"]).valign(gtk::Align::Center).build();
         let machine = gtk::Overlay::builder().css_classes(["home-machine"]).build();
         let inner = gtk::Box::builder().spacing(10).css_classes(["home-machine-in"]).build();
-        let machine_icon = wad_gtk::Icon::new("house", 22);
+        let machine_icon = wad_gtk::Icon::new("house", 17);
         inner.append(&machine_icon);
         let machine_label = gtk::Label::new(None);
         inner.append(&machine_label);
@@ -121,7 +121,7 @@ impl Bar {
                 });
                 row.root.add_controller(click);
                 self.tabs.append(&row.root);
-                if t.tab == Tab::Recent {
+                if t.tab == Tab::Running {
                     self.tabs.append(&divider(true));
                 }
                 rows.push(row);

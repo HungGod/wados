@@ -460,11 +460,7 @@ impl Builder {
         });
         self.wire(&open, |b| {
             if let Some(id) = b.selected() {
-                if b.shell.store.is_running(&id) {
-                    b.shell.show(&id);
-                } else {
-                    b.shell.open(&id, SessionDisplay::Screen);
-                }
+                b.shell.launch(&id);
             }
         });
         Win { window, tools, which, build, trash, in_window, open, open_label, new, board, side }
