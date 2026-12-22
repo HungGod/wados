@@ -528,20 +528,19 @@ impl Accounts {
                 if let Some(e) = link.as_ref().and_then(|a| a.error.as_ref()) {
                     g.add(&Row::new(Some("triangle-alert"), Tone::Warn, e, "").named("account-error").root);
                 }
-                // Pushing to GitHub's packages (a WadOS wadspace's host image,
-                // a game, a disc) takes write:packages, a second, short sign-in:
-                // offered before a push needs it, not only after one failed.
+                // A sign-in from before write:packages was part of it: once
+                // more, and never again (every new one has it).
                 if github.as_ref().is_some_and(|a| !a.has_scope("write:packages")) {
                     let row = Row::new(
                         Some("package"),
                         Tone::Plain,
-                        "Pushing packages",
-                        "Not allowed yet: needed to push images, games and discs to your GitHub packages",
+                        "Sign in again to finish updating your sign-in",
+                        "Just this once: it then also covers pushing images, games and discs to GitHub",
                     )
                     .named("packages-signin");
                     let busy = running || self.busy("signin");
                     let b = kit::button(
-                        if busy { "Signing in…" } else { "Allow" },
+                        if busy { "Signing in…" } else { "Sign in again" },
                         Variant::Secondary,
                         Some("log-in"),
                         true,
@@ -551,8 +550,9 @@ impl Accounts {
                     let w = self.me.clone();
                     b.connect_clicked(move |_| {
                         if let Some(m) = w.upgrade() {
-                            let req = SignInRequest { scopes: vec!["write:packages".into()] };
-                            m.ask("signin".into(), move |wadd| async move { wadd.github_signin(&req).await });
+                            m.ask("signin".into(), |wadd| async move {
+                                wadd.github_signin(&SignInRequest::default()).await
+                            });
                         }
                     });
                     row.ctl.append(&b);

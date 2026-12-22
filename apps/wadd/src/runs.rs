@@ -1374,6 +1374,37 @@ impl Runs {
         }
     }
 
+    /// Hands a new GitHub sign-in to the wadspaces running already, for as
+    /// long as wadd runs: git, gh and podman there read it as they need it,
+    /// so signing in counts at once, not from their next start.
+    pub async fn follow_sign_in(self: Arc<Self>) {
+        let (_, mut rx) = self.bus.subscribe();
+        loop {
+            match rx.recv().await {
+                Ok(Event::Github { account: Some(_) }) => self.give_sign_in().await,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => return,
+            }
+        }
+    }
+
+    async fn give_sign_in(&self) {
+        let token = match self.backend.secret_value(GITHUB_SECRET).await {
+            Ok(Some(t)) => t,
+            Ok(None) => return,
+            Err(e) => return tracing::warn!("the GitHub sign-in, for running wadspaces: {e}"),
+        };
+        for ws in self.docs.live() {
+            // Nothing execs into a secure stream's VM: from its next start.
+            if self.state(&ws.id).state.phase != Phase::Ready || self.secure.lock().unwrap().contains(&ws.id) {
+                continue;
+            }
+            if let Err(e) = self.backend.give_secret(&container_name(&ws.id), GITHUB_SECRET, token.trim()).await {
+                tracing::warn!("{}: the new GitHub sign-in counts from its next start: {e}", ws.id);
+            }
+        }
+    }
+
     /// Its wadbrowser.conf, if its extra folder's there (written as it started).
     fn write_browser_conf(&self, ws: &Wadspace, groups: &[wad_model::browser::BlockGroup]) {
         let dir = PathBuf::from(extras::dir(&self.settings.state_dir.to_string_lossy(), &ws.id));

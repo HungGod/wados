@@ -80,6 +80,8 @@ pub struct State {
     /// What an exec answers (code, stdout), by the start of its command
     /// (`wadspaces-session switch`); else 0 and `{"still_open": []}`.
     pub exec_answers: Vec<(String, i64, String)>,
+    /// What running containers were given: (container, secret) to its value.
+    pub given: std::collections::HashMap<(String, String), String>,
     pub free_gb: Option<f64>,
 }
 
@@ -551,6 +553,17 @@ impl Backend for Fake {
             .map(|(_, c, o)| (*c, o.clone()))
             .unwrap_or((0, "{\"still_open\": []}".into()));
         Ok(ExecOut { code, stdout: stdout.into_bytes(), stderr: String::new() })
+    }
+
+    async fn give_secret(&self, container: &str, secret: &str, value: &str) -> Res<()> {
+        self.call(format!("give {secret} {container}"));
+        let mut st = self.state.lock().unwrap();
+        if st.containers.get(container).is_none_or(|c| c.status != RUNNING) {
+            return Err(format!("{container} isn't running"));
+        }
+        in_vm(&st, container)?;
+        st.given.insert((container.into(), secret.into()), value.into());
+        Ok(())
     }
 
     async fn start(&self, unit: &str) -> Res<()> {

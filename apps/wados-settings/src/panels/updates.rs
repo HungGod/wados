@@ -34,7 +34,7 @@ use wad_gtk::Icon;
 use wad_gtk::form;
 use wad_gtk::kit::{self, Tone, Variant};
 use wad_model::{Job, JobKind, JobStatus, PartState};
-use wad_proto::{Bases, Event, JobInfo, UpdateSource, Updates, Version};
+use wad_proto::{Bases, Event, JobInfo, SignInRequest, UpdateSource, Updates, Version};
 use wad_wadd_client::{Failure, Incoming};
 
 use crate::link::Link;
@@ -212,6 +212,15 @@ pub struct State {
     pub bases: Option<Bases>,
     /// The Update and Pull jobs, by id.
     pub jobs: IndexMap<String, JobInfo>,
+    /// Signed in to WadSpaces (None until wadd says).
+    pub signed_in: Option<bool>,
+}
+
+/// What the person asked of an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Go {
+    Check,
+    Download,
 }
 
 impl State {
@@ -229,9 +238,15 @@ impl State {
             }
             Event::JobGone { id } => return (self.jobs.shift_remove(id).is_some(), false),
             Event::Storage(_) => return (false, true),
+            Event::Github { account } => self.signed_in = Some(account.is_some()),
             _ => return (false, false),
         }
         (true, false)
+    }
+
+    /// Updating by hand asks for a sign-in first: signed out, for sure.
+    pub fn asks_to_sign_in(&self) -> bool {
+        self.signed_in == Some(false)
     }
 
     /// The Update job wadd says is under way (else the newest live one).
@@ -258,6 +273,16 @@ impl State {
             .find(|j| j.job.kind == JobKind::Pull)
             .map(|j| &j.job)
             .filter(|j| j.status == JobStatus::Error)
+    }
+}
+
+impl Go {
+    /// The call it makes, as its button waits on it.
+    fn call(self) -> &'static str {
+        match self {
+            Go::Check => "check",
+            Go::Download => "apply",
+        }
     }
 }
 
@@ -398,6 +423,8 @@ pub struct UpdatesPage {
     later: RefCell<Option<String>>,
     /// Calls on their way ("check", "apply"…): their buttons wait.
     pending: RefCell<HashSet<String>>,
+    /// What carries on once the person has signed in (they chose to, first).
+    after_signin: Cell<Option<Go>>,
     queued: Cell<bool>,
     /// The download's first bytes seen (ms, bytes), for its rate.
     seen: Cell<Option<(i64, u64)>>,
@@ -423,6 +450,7 @@ pub fn updates_page(ctx: &Ctx) -> Rc<UpdatesPage> {
         state: RefCell::default(),
         later: RefCell::default(),
         pending: RefCell::default(),
+        after_signin: Cell::new(None),
         queued: Cell::new(false),
         seen: Cell::new(None),
     });
@@ -460,6 +488,11 @@ impl UpdatesPage {
         }
         if changed {
             self.queue_draw();
+        }
+        if self.state.borrow().signed_in == Some(true)
+            && let Some(go) = self.after_signin.take()
+        {
+            self.go(go);
         }
     }
 
@@ -549,10 +582,57 @@ impl UpdatesPage {
         });
     }
 
+    /// A button that checks for an update or downloads it: signed out, it
+    /// asks for a sign-in first. Never a wall: the image is public, and a
+    /// machine without a sign-in still gets its fixes.
+    fn update(&self, b: &gtk::Button, go: Go) {
+        b.set_sensitive(!self.busy(go.call()));
+        let w = self.me.clone();
+        b.connect_clicked(move |_| {
+            let Some(m) = w.upgrade() else { return };
+            let ask = m.state.borrow().asks_to_sign_in();
+            if ask { m.offer_sign_in(go) } else { m.go(go) }
+        });
+    }
+
+    fn go(&self, go: Go) {
+        match go {
+            Go::Check => self.ask(go.call(), |w| async move { w.update_check().await }),
+            Go::Download => self.ask(go.call(), |w| async move { w.update_apply().await }),
+        }
+    }
+
+    fn offer_sign_in(&self, go: Go) {
+        let w = self.me.clone();
+        form::Dialog::new("You’re not signed in")
+            .icon("user", Tone::Accent)
+            .text(
+                "Sign in to your WadSpaces account first, and the update carries on by itself. You can also update \
+                 without signing in.",
+            )
+            .button("cancel", "Cancel", Variant::Ghost)
+            .button("anyway", "Update anyway", Variant::Secondary)
+            .button("signin", "Sign in", Variant::Primary)
+            .cancel("cancel")
+            .named("update-signin-dialog")
+            .open(&self.window, move |_, id| {
+                let Some(m) = w.upgrade() else { return };
+                m.after_signin.set(None);
+                match id {
+                    "anyway" => m.go(go),
+                    "signin" => {
+                        m.after_signin.set(Some(go));
+                        m.ask("signin", |w| async move { w.github_signin(&SignInRequest::default()).await });
+                    }
+                    _ => {}
+                }
+            });
+    }
+
     fn check_button(&self) -> gtk::Button {
         let b = kit::button("Check now", Variant::Secondary, Some("refresh-cw"), true);
         b.set_widget_name("update-check");
-        self.act(&b, "check", |w| async move { w.update_check().await });
+        self.update(&b, Go::Check);
         b
     }
 
@@ -704,7 +784,7 @@ impl UpdatesPage {
                 let a = u.available.clone().expect("available");
                 let get = kit::button("Download", Variant::Primary, Some("download"), true);
                 get.set_widget_name("update-apply");
-                self.act(&get, "apply", |w| async move { w.update_apply().await });
+                self.update(&get, Go::Download);
                 c.append(&notice(
                     "accent",
                     "download",
@@ -717,7 +797,7 @@ impl UpdatesPage {
             }
             Phase::Offline => {
                 let again = kit::button("Try again", Variant::Quiet, None, true);
-                self.act(&again, "check", |w| async move { w.update_check().await });
+                self.update(&again, Go::Check);
                 c.append(&notice(
                     "warn",
                     "wifi-off",
@@ -731,9 +811,9 @@ impl UpdatesPage {
                 let retry = kit::button("Retry", Variant::Secondary, Some("refresh-cw"), true);
                 retry.set_widget_name("update-retry");
                 if downloading && u.available.is_some() {
-                    self.act(&retry, "apply", |w| async move { w.update_apply().await });
+                    self.update(&retry, Go::Download);
                 } else {
-                    self.act(&retry, "check", |w| async move { w.update_check().await });
+                    self.update(&retry, Go::Check);
                 }
                 let e = u.error.clone().unwrap_or_default();
                 c.append(&notice(
@@ -981,6 +1061,17 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn updating_by_hand_asks_for_a_sign_in_only_when_signed_out() {
+        let mut st = State::default();
+        assert!(!st.asks_to_sign_in(), "not known yet");
+        assert_eq!(st.apply(&Event::Github { account: None }), (true, false));
+        assert!(st.asks_to_sign_in());
+        let account = wad_proto::GithubAccount { login: "sam".into(), name: "Sam".into(), scopes: vec![] };
+        st.apply(&Event::Github { account: Some(account) });
+        assert!(!st.asks_to_sign_in());
+    }
 
     fn updates(v: serde_json::Value) -> Updates {
         let mut base = json!({"online": true, "checking": false,

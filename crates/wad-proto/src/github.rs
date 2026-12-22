@@ -13,9 +13,9 @@ use serde::{Deserialize, Serialize};
 
 /// What the first sign-in asks for (`user:email`: the WadSpaces account,
 /// which Firebase Auth makes from the same sign-in, reads the account's
-/// email). `write:packages` comes from a second, short sign-in the first
-/// time a push needs it.
-pub const FIRST_SCOPES: [&str; 4] = ["repo", "workflow", "read:org", "user:email"];
+/// email). `write:packages`: pushing images, games and discs to ghcr.io,
+/// so one sign-in is all there is.
+pub const FIRST_SCOPES: [&str; 5] = ["repo", "workflow", "read:org", "user:email", "write:packages"];
 
 /// The GitHub account wadd has a token for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

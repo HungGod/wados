@@ -10,6 +10,7 @@ use common::{drain, read, rig};
 use wad_gen::BASE_IMAGE;
 use wad_model::{AppId, Phase, SessionDisplay};
 use wad_proto::{ErrorCode, Event, ScreenFrom};
+use wadd::backend::Backend;
 
 fn phases(events: &[Event], id: &str) -> Vec<Phase> {
     let mut out: Vec<Phase> = vec![];
@@ -337,4 +338,31 @@ async fn one_of_wadspaces_own_pictures_comes_with_it() {
     rig.runs.open(&id, SessionDisplay::Screen).unwrap();
     rig.runs.settled(&id).await;
     assert!(!rig.state_dir().join("extra").join(&id).join("wallpaper.svg").exists());
+}
+
+#[tokio::test]
+async fn a_new_sign_in_reaches_the_wadspaces_running_and_no_others() {
+    let rig = rig();
+    rig.builds.refresh_base().await;
+    let on = rig.wadspace("On", &[], &[]);
+    let _off = rig.wadspace("Off", &[], &[]);
+    rig.runs.open(&on, SessionDisplay::Window).unwrap();
+    rig.runs.settled(&on).await;
+    let follow = tokio::spawn(rig.runs.clone().follow_sign_in());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    rig.fake.create_secret("github_token", b"gho_new\n").await.unwrap();
+    let account = wad_proto::GithubAccount { login: "sam".into(), name: "Sam".into(), scopes: vec![] };
+    rig.bus.publish(Event::Github { account: Some(account) });
+    for _ in 0..100 {
+        if !rig.fake.state.lock().unwrap().given.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let given = rig.fake.state.lock().unwrap().given.clone();
+    assert_eq!(
+        given.into_iter().collect::<Vec<_>>(),
+        [((format!("wad-{on}"), "github_token".into()), "gho_new".into())]
+    );
+    follow.abort();
 }

@@ -373,7 +373,7 @@ push() {
         [[ "$(podman image inspect --format '{{index .Labels "io.wados.mok"}}' "${src}")" != test ]] \
             || die "${src} is signed with a test key: never pushed" 2
     done
-    skopeo login --get-login ghcr.io > /dev/null 2>&1 || die "not logged in to ghcr.io: podman login ghcr.io" 2
+    skopeo login --get-login ghcr.io > /dev/null 2>&1 || die "not signed in to ghcr.io: sign in to GitHub in Settings, or podman login ghcr.io" 2
     tag="$(date +%Y%m%d)-$(git -C "${ROOT}" rev-parse --short HEAD 2> /dev/null || echo nogit)"
     git -C "${ROOT}" diff --quiet HEAD -- 2> /dev/null || tag="${tag}-dirty"
     for v in ${VARIANTS}; do

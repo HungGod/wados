@@ -495,6 +495,7 @@ impl Server {
             tokio::spawn(app.secret_files.clone().run()),
             tokio::spawn(app.account.clone().run()),
             tokio::spawn(app.runs.clone().follow_browser_settings()),
+            tokio::spawn(app.runs.clone().follow_sign_in()),
         ];
         if let Some(t) = &self.tailnet {
             loops.extend(t.start(app.clone()));

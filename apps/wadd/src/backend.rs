@@ -82,6 +82,9 @@ pub trait Backend: Send + Sync + 'static {
     /// Runs a command in a running container as `user` (a wadspace's
     /// `wadspaces-session switch`): its exit code and output.
     async fn exec(&self, name: &str, user: &str, cmd: &[&str]) -> Res<ExecOut>;
+    /// A secret's new value in a running container, at /run/secrets/<secret>
+    /// (podman gives a container its secrets as they were when it was made).
+    async fn give_secret(&self, container: &str, secret: &str, value: &str) -> Res<()>;
     /// Whether a running wadspace's desktop is up: its nested labwc runs and
     /// answers on its own socket, so it's connected to the compositor wadd
     /// served it and has made its window there.
@@ -205,6 +208,9 @@ fn s(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// Writes a secret (`$1`) from the environment, readable as podman makes them.
+const GIVE_SECRET: &str = r#"umask 022; mkdir -p /run/secrets && printf %s "$WADOS_SECRET" > "/run/secrets/$1""#;
+
 #[async_trait]
 impl Backend for Real {
     async fn available(&self) -> bool {
@@ -315,6 +321,17 @@ impl Backend for Real {
 
     async fn exec(&self, name: &str, user: &str, cmd: &[&str]) -> Res<ExecOut> {
         self.podman.exec(name, user, cmd, &[]).await.map_err(s)
+    }
+
+    async fn give_secret(&self, container: &str, secret: &str, value: &str) -> Res<()> {
+        // In its environment, not its words, which any process could read.
+        // Written in place: the file is a mount, so another can't be moved over it.
+        let cmd = ["sh", "-c", GIVE_SECRET, "sh", secret];
+        let out = self.podman.exec(container, "root", &cmd, &[("WADOS_SECRET", value)]).await.map_err(s)?;
+        match out.code {
+            0 => Ok(()),
+            _ => Err(out.stderr.trim().to_string()),
+        }
     }
 
     async fn desktop_up(&self, name: &str) -> Res<bool> {

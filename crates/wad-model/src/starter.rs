@@ -25,8 +25,7 @@ pub const STARTER_REPO: &str = "HungGod/wados";
 pub const WADOS_COMMANDS: [(CommandKind, &str); 4] = [
     // The C toolchain, GTK and PAM (the shell and the apps), and the
     // container tools the host image is built and pushed with (podman,
-    // buildah, skopeo: host/build.sh image, then push after
-    // wadspaces-ghcr-login).
+    // buildah, skopeo: host/build.sh image, then push).
     (
         CommandKind::Run,
         "dnf install -y gcc pkg-config gtk4-devel gtk4-layer-shell-devel libadwaita-devel pam-devel podman buildah skopeo fuse-overlayfs",
