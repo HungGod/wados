@@ -556,6 +556,18 @@ fn crashed(view: &WebView, reason: WebProcessTerminationReason) {
         _ => "Something went wrong in it.",
     };
     let uri = view.uri().map(String::from).unwrap_or_default();
+    // The site only: an address can hold what's private. The GL says how it was
+    // drawing (main.rs' `gpu`): the first thing to know about a crash.
+    let var = |k: &str| std::env::var(k).unwrap_or_default();
+    tracing::warn!(
+        ?reason,
+        site = %wadbrowser_core::site::host_of(&uri),
+        profile = %profile_of(view),
+        software_gl = %var("LIBGL_ALWAYS_SOFTWARE"),
+        nouveau_zink = %var("NOUVEAU_USE_ZINK"),
+        "a page's process ended"
+    );
+    testlog::line("page-ended", &[&profile_of(view), &uri, &format!("{reason:?}")]);
     scheme::show_error(view, &uri, "This tab stopped", why);
 }
 
