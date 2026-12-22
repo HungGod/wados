@@ -178,7 +178,7 @@ impl Tray {
     }
 
     /// A call to wadd from a flyout; a refusal is a toast.
-    fn radio_call<T: Send + 'static, F>(&self, call: impl FnOnce(wad_wadd_client::Wadd) -> F)
+    pub(super) fn radio_call<T: Send + 'static, F>(&self, call: impl FnOnce(wad_wadd_client::Wadd) -> F)
     where
         F: std::future::Future<Output = Result<T, wad_wadd_client::Failure>> + Send + 'static,
     {

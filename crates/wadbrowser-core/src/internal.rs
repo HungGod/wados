@@ -44,15 +44,13 @@ pub fn res_url(path: &str) -> String {
 
 /// WadBrowser's logo, among the shared files: its icon, and the icon with
 /// its name (the new tab's, drawn as WadSpaces' logo is).
-const LOGO: &str = "brand/wadbrowser-icon.svg";
-const WORDMARK: &str = "brand/wadbrowser-logo.svg";
+const LOGO: &str = "brand/internet.svg";
 
 /// The pages' shared files: (path under `wadbrowser://res/`, bytes, MIME type).
 static RESOURCES: &[(&str, &[u8], &str)] = &[
     ("pages.css", include_bytes!("../res/pages.css"), "text/css"),
     ("pages.js", include_bytes!("../res/pages.js"), "text/javascript"),
-    (LOGO, include_bytes!("../../../assets/brand/wadbrowser-icon-dark.svg"), "image/svg+xml"),
-    (WORDMARK, include_bytes!("../../../assets/brand/wadbrowser-logo-dark.svg"), "image/svg+xml"),
+    (LOGO, include_bytes!("../../../assets/brand/internet.svg"), "image/svg+xml"),
     ("fonts/Inter-Variable.ttf", include_bytes!("../../../assets/fonts/Inter-Variable.ttf"), "font/ttf"),
     ("fonts/SpaceGrotesk-Variable.ttf", include_bytes!("../../../assets/fonts/SpaceGrotesk-Variable.ttf"), "font/ttf"),
     ("icons/web/claude.svg", include_bytes!("../../../assets/icons/web/claude.svg"), "image/svg+xml"),
@@ -124,17 +122,17 @@ fn search_template(prefs: &Preferences) -> String {
     prefs.search_url("cactusquery").replace("cactusquery", "%s")
 }
 
-/// `wadbrowser://newtab`: WadBrowser's logo, and under it an empty search
+/// `wadbrowser://newtab`: a globe, and under it an empty search
 /// box (the preferred engine, or an address), nothing else.
 pub fn newtab_page(prefs: &Preferences) -> String {
     page(
         "New tab",
         &format!(
             r#"<main class="newtab">
-<img class="wordmark" src="{mark}" alt="WadBrowser">
+<img class="globe" src="{mark}" alt="">
 <form class="search" role="search" data-template="{template}"><input name="q" aria-label="Search or type an address" spellcheck="false" autocomplete="off" autofocus data-newtab-search></form>
 </main>"#,
-            mark = res_url(WORDMARK),
+            mark = res_url(LOGO),
             template = esc_attr(&search_template(prefs)),
         ),
     )
@@ -648,11 +646,11 @@ mod tests {
     #[test]
     fn the_new_tab_is_the_logo_and_an_empty_search_box() {
         let html = newtab_page(&Preferences::default());
-        assert!(html.contains(r#"<img class="wordmark" src="wadbrowser://res/brand/wadbrowser-logo.svg""#));
+        assert!(html.contains(r#"<img class="globe" src="wadbrowser://res/brand/internet.svg""#));
         assert!(!html.contains("placeholder"), "the box says nothing");
         assert!(!html.contains("DuckDuckGo") && !html.contains("<svg"), "no engine's name, no icon");
         assert!(!html.contains("tile") && !html.contains("menu-icons"), "no web apps");
-        assert!(resource("brand/wadbrowser-logo.svg").is_some());
+        assert!(resource("brand/internet.svg").is_some());
     }
 
     #[test]
@@ -782,7 +780,7 @@ mod tests {
     fn the_shared_files_are_served() {
         let (css, mime) = resource("pages.css").unwrap();
         assert_eq!(mime, "text/css");
-        assert!(std::str::from_utf8(css).unwrap().contains("--accent: #ffffff"));
+        assert!(std::str::from_utf8(css).unwrap().contains("--accent: #c6ff1f"));
         assert_eq!(resource("/pages.js").unwrap().1, "text/javascript");
         assert_eq!(resource("wadbrowser://res/fonts/Inter-Variable.ttf").unwrap().1, "font/ttf");
         assert!(resource("fonts/SpaceGrotesk-Variable.ttf?v=1").unwrap().0.len() > 10_000);

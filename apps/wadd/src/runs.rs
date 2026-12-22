@@ -195,7 +195,8 @@ impl Settings {
             // Root inside a machine's wadspace isn't root on it.
             userns_base: (root && profile == wad_config::Profile::System).then_some(units::USERNS_BASE),
             devices: devices(Path::new("/dev/dri").exists(), gpu_spec),
-            device_rules: vec![],
+            // USB devices handed to it as it runs (usb.rs).
+            device_rules: if root { vec![crate::usb::RULE.into()] } else { vec![] },
             screen_dir: config.display.enabled.then(|| d.screen_dir.to_string_lossy().into_owned()),
             pulse_dir: None,
             screens: 1,

@@ -237,4 +237,4 @@ pub fn spawn(argv: &[&str]) -> bool {
 }
 
 /// The tailnet's mark (Tailscale's nine dots, the T lit), in the accent (white).
-pub const TAILSCALE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#ffffff"><circle cx="4" cy="4" r="2.9" opacity="0.3"/><circle cx="12" cy="4" r="2.9" opacity="0.3"/><circle cx="20" cy="4" r="2.9" opacity="0.3"/><circle cx="4" cy="12" r="2.9"/><circle cx="12" cy="12" r="2.9"/><circle cx="20" cy="12" r="2.9"/><circle cx="4" cy="20" r="2.9" opacity="0.3"/><circle cx="12" cy="20" r="2.9"/><circle cx="20" cy="20" r="2.9" opacity="0.3"/></svg>"##;
+pub const TAILSCALE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#c6ff1f"><circle cx="4" cy="4" r="2.9" opacity="0.3"/><circle cx="12" cy="4" r="2.9" opacity="0.3"/><circle cx="20" cy="4" r="2.9" opacity="0.3"/><circle cx="4" cy="12" r="2.9"/><circle cx="12" cy="12" r="2.9"/><circle cx="20" cy="12" r="2.9"/><circle cx="4" cy="20" r="2.9" opacity="0.3"/><circle cx="12" cy="20" r="2.9"/><circle cx="20" cy="20" r="2.9" opacity="0.3"/></svg>"##;

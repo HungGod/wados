@@ -135,6 +135,8 @@ impl Machine {
         );
         let bar = Bar::new(shell);
         bar_win.set_child(Some(&bar.widget()));
+        // All of the strip, to the screen's edge: where the line leaves the pointer too.
+        crate::bar::scrolls(&bar_win, shell);
 
         let chrome = surface::make(
             app,

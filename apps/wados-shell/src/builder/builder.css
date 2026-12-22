@@ -5,7 +5,7 @@ window.builder {
   background-color: var(--bg);
   background-image:
     radial-gradient(ellipse at 15% 0%, rgb(120 50 160 / 0.22), transparent 60%),
-    radial-gradient(ellipse at 100% 100%, rgb(255 255 255 / 0.05), transparent 60%);
+    radial-gradient(ellipse at 100% 100%, rgb(198 255 31 / 0.05), transparent 60%);
   color: var(--fg);
   border-radius: 14px;
 }
@@ -56,7 +56,7 @@ button.builder-tool:hover { background: var(--surface-3); }
 button.builder-tool:disabled { opacity: 0.35; }
 button.builder-tool.danger:hover:not(:disabled) { background: var(--danger); border-color: transparent; color: #fff; }
 button.builder-tool.go { border-color: transparent; background: var(--accent); color: var(--accent-fg); }
-button.builder-tool.go:hover { background: #dcd6e6; }
+button.builder-tool.go:hover { background: #d4ff52; }
 
 /* The sidebar: a column as wide as a stack's. */
 .builder-side {

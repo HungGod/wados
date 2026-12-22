@@ -23,7 +23,7 @@ use crate::downloads::{DownloadsActions, DownloadsButton};
 use crate::shield::{Shield, ShieldActions};
 
 /// WadBrowser's logo: on its own pages, in place of a site's icon.
-static LOGO: &[u8] = include_bytes!("../../../../assets/brand/wadbrowser-icon-dark.svg");
+static LOGO: &[u8] = include_bytes!("../../../../assets/brand/internet.svg");
 
 /// A header bar button: a lucide icon (`.wb-hb`).
 pub(super) fn icon_button(icon: &'static str, size: i32, tooltip: &str) -> gtk::Button {

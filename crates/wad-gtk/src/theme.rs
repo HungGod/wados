@@ -18,9 +18,9 @@ pub const TOKENS: &str = "window, window.background, dnd {
   --muted: rgb(245 242 250 / 0.62);
   --faint: rgb(245 242 250 / 0.4);
 
-  --accent: #ffffff;
+  --accent: #c6ff1f;
   --accent-fg: #0a0614;
-  --accent-soft: rgb(255 255 255 / 0.14);
+  --accent-soft: rgb(198 255 31 / 0.2);
   --accent-2: #ff3d81;
   --accent-2-soft: rgb(255 61 129 / 0.24);
   --danger: #ff5d7a;
@@ -28,15 +28,15 @@ pub const TOKENS: &str = "window, window.background, dnd {
   --warn: #e8c36a;
   --warn-soft: rgb(232 195 106 / 0.16);
   --unbuilt: #ffb36b;
-  --ok: #ffffff;
+  --ok: #c6ff1f;
 
   --c-app: #7fd3ff;
-  --c-ext: #b9a2ff;
+  --c-ext: #c6ff1f;
   --c-key: #ff3d81;
   --c-custom: #ffffff;
 
-  --glow-ring: rgb(255 255 255 / 0.35);
-  --glow-haze: rgb(255 255 255 / 0.12);
+  --glow-ring: rgb(198 255 31 / 0.35);
+  --glow-haze: rgb(198 255 31 / 0.25);
   --shadow: rgb(3 2 8 / 0.85);
   --dim: rgb(3 2 8 / 0.62);
 }

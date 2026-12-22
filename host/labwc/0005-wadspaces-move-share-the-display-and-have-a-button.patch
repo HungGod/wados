@@ -13,7 +13,7 @@ set_rectangle, which labwc doesn't use:
 
 A wadspace's title bar has the AllDesktops button ("desk" in the title
 layout), which rc.xml binds to giving it a space of its own; no other
-window has it. The ring of 0004 is white.
+window has it.
 
 diff --git a/include/foreign-toplevel/wlr-foreign.h b/include/foreign-toplevel/wlr-foreign.h
 index 2da4475..009cee0 100644
@@ -715,7 +715,7 @@ index 2e78cca..724dcc1 100644
  	regions_destroy(seat, &output->regions);
  	if (seat->overlay.active.output == output) {
 diff --git a/src/ssd/ssd-border.c b/src/ssd/ssd-border.c
-index f327687..e8c2f07 100644
+index f327687..0dbe471 100644
 --- a/src/ssd/ssd-border.c
 +++ b/src/ssd/ssd-border.c
 @@ -1,7 +1,6 @@
@@ -726,28 +726,20 @@ index f327687..e8c2f07 100644
  #include <wlr/types/wlr_scene.h>
  #include "common/macros.h"
  #include "labwc.h"
-@@ -13,19 +12,12 @@
- /*
-  * A WadSpaces wadspace's window (its security context's app_id is
-  * io.wadspaces.<id>, which its container can't change) gets a ring of
-- * WadSpaces' acid green outside its border, so it's told apart from the
-+ * white outside its border, so it's told apart from the
-  * machine's own windows. Hidden with the border (maximized, full screen).
-  */
- #define WADSPACE_RING_WIDTH 3
+@@ -20,13 +19,6 @@
  static const float wadspace_ring_color[4] = {
--	0xc6 / 255.0f, 0xff / 255.0f, 0x1f / 255.0f, 1.0f };
--
+ 	0xc6 / 255.0f, 0xff / 255.0f, 0x1f / 255.0f, 1.0f };
+ 
 -static bool
 -is_wadspace(struct view *view)
 -{
 -	const char *app_id = view_get_foreign_app_id(view);
 -	return app_id && !strncmp(app_id, "io.wadspaces.", strlen("io.wadspaces."));
 -}
-+	0xf5 / 255.0f, 0xf2 / 255.0f, 0xfa / 255.0f, 1.0f };
- 
+-
  /* The ring around the border's outer edge (the border tree's coordinates) */
  static void
+ ring_place(struct ssd *ssd, int width, int height)
 @@ -54,7 +46,7 @@ ring_place(struct ssd *ssd, int width, int height)
  static void
  ring_create(struct ssd *ssd)

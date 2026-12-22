@@ -5,7 +5,9 @@
 //! goes along them. Focusing, none of it is there.
 //!
 //! It's above everything (OVERLAY), and takes the pointer only where it's
-//! seen: the line, or the pods.
+//! seen: the line, or the pods. Its surface is always there, with nothing on
+//! it and no pointer taken on the desktop: one hidden and shown again can
+//! lose what it draws with (Vulkan's surface goes with it), and stay blank.
 //!
 //! Two sharing a display have a divider between them ([`Divider`]), to drag.
 
@@ -42,6 +44,8 @@ pub struct Hover {
     home: gtk::Box,
     spaces: Rc<Spaces>,
     name: gtk::Label,
+    /// It's wanted: you're in a wadspace.
+    there: Cell<bool>,
     /// The pointer's on it.
     inside: Cell<bool>,
     /// The name of the tile the pointer's on.
@@ -73,8 +77,10 @@ impl Hover {
             .margin_top(3)
             .build();
         // As tall as the surface, so it's one size whether it's down or not.
-        let room = gtk::Box::builder().build();
-        room.set_size_request(-1, HEIGHT);
+        // And it always draws, if nothing: GTK leaves a surface with nothing in
+        // it as it last was, pods and pointer region both.
+        let room = gtk::DrawingArea::builder().content_height(HEIGHT).build();
+        room.set_draw_func(|_, _, _, _| {});
         over.set_child(Some(&room));
         over.add_overlay(&line);
         let col =
@@ -110,6 +116,7 @@ impl Hover {
             home,
             spaces,
             name,
+            there: Cell::new(false),
             inside: Cell::new(false),
             pointed: RefCell::default(),
             was: RefCell::default(),
@@ -142,7 +149,7 @@ impl Hover {
         let motion = gtk::EventControllerMotion::new();
         let w = Rc::downgrade(&me);
         motion.connect_enter(move |_, _, _| {
-            if let Some(m) = w.upgrade() {
+            if let Some(m) = w.upgrade().filter(|m| m.there.get()) {
                 m.inside.set(true);
                 m.down();
             }
@@ -203,7 +210,7 @@ impl Hover {
             match args {
                 [] => format!(
                     "ok {} {} here={}",
-                    if m.win.is_visible() { "there" } else { "away" },
+                    if m.there.get() { "there" } else { "away" },
                     if m.reveal.reveals_child() { "down" } else { "up" },
                     m.was.borrow().as_deref().unwrap_or("none")
                 ),
@@ -225,6 +232,9 @@ impl Hover {
                 _ => "error hover [down|up|menu]".into(),
             }
         });
+        me.reveal.set_visible(false);
+        me.line.set_opacity(0.0);
+        me.win.present();
         me.now();
         me
     }
@@ -238,14 +248,15 @@ impl Hover {
         let key = here.as_ref().map(|h| h.key.clone());
         let moved = key.is_some() && *self.was.borrow() != key;
         *self.was.borrow_mut() = key;
-        if self.win.is_visible() != there {
-            if there {
-                self.win.present();
-            } else {
+        if self.there.replace(there) != there {
+            // At once: it isn't seen to go over the desktop.
+            self.reveal.set_visible(there);
+            if !there {
                 self.inside.set(false);
+                self.pointed.borrow_mut().take();
                 self.reveal.set_reveal_child(false);
-                self.win.set_visible(false);
             }
+            self.line.set_opacity(if there && !self.reveal.reveals_child() { 1.0 } else { 0.0 });
         }
         if there {
             self.say();
@@ -302,7 +313,7 @@ impl Hover {
             }
             m.pointed.borrow_mut().take();
             m.reveal.set_reveal_child(false);
-            m.line.set_opacity(1.0);
+            m.line.set_opacity(if m.there.get() { 1.0 } else { 0.0 });
             m.dividers.borrow().iter().for_each(|d| d.under(false));
             m.region_soon();
         });
@@ -315,6 +326,10 @@ impl Hover {
         glib::timeout_add_local_once(Duration::from_millis(30), move || {
             let Some(m) = w.upgrade() else { return };
             let Some(s) = m.win.surface() else { return };
+            if !m.there.get() {
+                s.set_input_region(Some(&cairo::Region::create()));
+                return m.win.queue_draw();
+            }
             let wide = m.shell.size().0;
             let (w, h) = if m.reveal.reveals_child() {
                 // The mark's to the left of the wadspaces, which are in the middle: as far each side.

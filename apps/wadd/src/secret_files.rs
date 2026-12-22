@@ -328,7 +328,11 @@ impl Shell for AsUser {
         let mut child = cmd.spawn().map_err(|e| format!("sh: {e}"))?;
         if let Some(input) = stdin {
             let mut pipe = child.stdin.take().ok_or("sh: no stdin")?;
-            pipe.write_all(input).await.map_err(|e| format!("sh: {e}"))?;
+            // One that says no before it reads: its answer is what counts.
+            match pipe.write_all(input).await {
+                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(format!("sh: {e}")),
+                _ => {}
+            }
             drop(pipe);
         }
         let out = tokio::time::timeout(SCRIPT_TIMEOUT, child.wait_with_output())

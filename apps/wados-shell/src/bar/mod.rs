@@ -27,7 +27,7 @@ mod tray;
 mod ui;
 mod windows;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -133,7 +133,6 @@ impl Bar {
                 m.windows.show_desktop();
             }
         });
-        scrolls(&me.root, shell);
 
         // What each pod needs changes with what's in it.
         for pod in [&me.spaces.root, &me.windows.root, &me.tray_pod] {
@@ -276,28 +275,52 @@ fn shares(screen: i32, main: i32, tray: i32, spaces: i32) -> (i32, i32) {
     (middle, ((screen - middle) / 2 - GAP - main - GAP).max(WINDOWS_LEAST))
 }
 
-/// A turn of the wheel moves one along at most this often.
-const TURN: Duration = Duration::from_millis(300);
+/// One along at most this often: a wheel's clicks, and a touchpad's glide.
+const CLICK: Duration = Duration::from_millis(110);
+const GLIDE: Duration = Duration::from_millis(280);
+/// A scroll this long after the last starts from nothing.
+const REST: Duration = Duration::from_millis(400);
+
+/// What's been scrolled since the last move along.
+#[derive(Default)]
+struct Turning {
+    sum: f64,
+    at: Option<Instant>,
+    moved: Option<Instant>,
+}
+
+impl Turning {
+    /// `d` more of it (`wheel`: in clicks, else points): along (false) or back (true).
+    fn turn(&mut self, d: f64, wheel: bool, now: Instant) -> Option<bool> {
+        let rested = self.at.replace(now).is_none_or(|t| now - t > REST);
+        if rested || self.sum * d < 0.0 {
+            self.sum = 0.0;
+        }
+        let (step, gap) = if wheel { (0.5, CLICK) } else { (20.0, GLIDE) };
+        self.sum = (self.sum + d).clamp(-step, step);
+        // Kept while it's too soon: the next bit of it moves.
+        if self.sum.abs() < step || self.moved.is_some_and(|t| now - t < gap) {
+            return None;
+        }
+        let back = self.sum < 0.0;
+        (self.sum, self.moved) = (0.0, Some(now));
+        Some(back)
+    }
+}
 
 /// A scroll on `w` goes along the open wadspaces and the desktop: down (or
 /// right) on, up back.
 pub fn scrolls(w: &impl IsA<gtk::Widget>, shell: &Rc<Shell>) {
-    let flags = gtk::EventControllerScrollFlags::BOTH_AXES;
-    let scroll = gtk::EventControllerScroll::new(flags);
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
     // Before the strips' own sideways scroll sees it.
     scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let (s, last, moved) = (shell.clone(), Cell::new(None::<Instant>), Cell::new(0.0));
+    let (s, turning) = (shell.clone(), RefCell::new(Turning::default()));
     scroll.connect_scroll(move |c, dx, dy| {
-        if last.get().is_some_and(|t| t.elapsed() < TURN) {
-            return glib::Propagation::Stop;
-        }
         let d = if dx.abs() > dy.abs() { dx } else { dy };
-        moved.set(moved.get() + d);
-        let step = if c.unit() == gtk::gdk::ScrollUnit::Surface { 24.0 } else { 1.0 };
-        if moved.get().abs() >= step {
-            s.step(moved.get() < 0.0);
-            moved.set(0.0);
-            last.set(Some(Instant::now()));
+        let wheel = c.unit() == gtk::gdk::ScrollUnit::Wheel;
+        let along = turning.borrow_mut().turn(d, wheel, Instant::now());
+        if let Some(back) = along {
+            s.step(back);
         }
         glib::Propagation::Stop
     });
@@ -323,7 +346,28 @@ pub fn wm(shell: &Shell, cmd: Cmd) {
 
 #[cfg(test)]
 mod tests {
-    use super::shares;
+    use std::time::{Duration, Instant};
+
+    use super::{Turning, shares};
+
+    #[test]
+    fn each_click_of_the_wheel_moves_one_along() {
+        let (t0, ms) = (Instant::now(), Duration::from_millis);
+        let mut t = Turning::default();
+        assert_eq!(t.turn(1.0, true, t0), Some(false));
+        assert_eq!(t.turn(1.0, true, t0 + ms(150)), Some(false));
+        // Too soon after: it's kept, and moves with the next bit.
+        assert_eq!(t.turn(1.0, true, t0 + ms(200)), None);
+        assert_eq!(t.turn(0.1, true, t0 + ms(300)), Some(false));
+        // Turned round: back, at once.
+        assert_eq!(t.turn(-1.0, true, t0 + ms(450)), Some(true));
+        // A fine wheel's small steps add up; a touchpad's points take more.
+        assert_eq!(t.turn(0.25, true, t0 + ms(900)), None);
+        assert_eq!(t.turn(0.25, true, t0 + ms(920)), Some(false));
+        assert_eq!(t.turn(8.0, false, t0 + ms(2000)), None);
+        assert_eq!(t.turn(14.0, false, t0 + ms(2020)), Some(false));
+        assert_eq!(t.turn(40.0, false, t0 + ms(2100)), None);
+    }
 
     #[test]
     fn the_wadspaces_stay_in_the_middle() {

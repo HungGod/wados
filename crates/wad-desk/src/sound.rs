@@ -200,17 +200,53 @@ pub fn parse_undetected(dump: &str) -> Result<Vec<Undetected>, String> {
 
 /// The outputs that aren't detected.
 pub fn undetected() -> Result<Vec<Undetected>, String> {
+    parse_undetected(&dump()?)
+}
+
+fn dump() -> Result<String, String> {
     let out = Command::new("pw-dump").output().map_err(|e| format!("pw-dump: {e}"))?;
     if !out.status.success() {
         return Err(format!("pw-dump: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    parse_undetected(&String::from_utf8_lossy(&out.stdout))
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// `pw-dump`'s output of a card with this profile in use: once the card has
+/// changed to it, and not the one it had before.
+pub fn parse_sink_of(dump: &str, card: u32, profile: u32) -> Option<u32> {
+    let all: Vec<Value> = serde_json::from_str(dump).ok()?;
+    let c = all.iter().find(|o| o["id"] == card)?;
+    if c["info"]["params"]["Profile"][0]["index"] != profile {
+        return None;
+    }
+    let of = |o: &&Value| {
+        let p = &o["info"]["props"];
+        p["media.class"] == "Audio/Sink" && p["device.id"] == card
+    };
+    all.iter().filter(of).filter_map(|o| o["id"].as_u64()).max().map(|id| id as u32)
+}
+
+/// Its volume at least, when it's chosen: a new output starts very low.
+const HEARD: f64 = 0.6;
+
 /// Uses an output though it isn't detected (kept across restarts by
-/// host/usr/share/wireplumber/scripts/wados/chosen-output.lua).
+/// host/usr/share/wireplumber/scripts/wados/chosen-output.lua): the card's
+/// changed to it, then it's the default (another output may have been, and
+/// kept the sound), not muted and loud enough to hear.
 pub fn use_undetected(o: &Undetected) -> Result<(), String> {
-    wpctl(&s(&["set-profile", &o.card.to_string(), &o.profile.to_string()])).map(|_| ())
+    wpctl(&s(&["set-profile", &o.card.to_string(), &o.profile.to_string()]))?;
+    // It's there a moment after.
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let Some(id) = parse_sink_of(&dump()?, o.card, o.profile) else { continue };
+        // The one before it goes as this one comes: the newest, once it answers.
+        let id_s = id.to_string();
+        let Ok(v) = wpctl(&s(&["get-volume", &id_s])) else { continue };
+        set_default(id)?;
+        let now = parse_volume(&v).map_or(0.0, |(v, _)| v);
+        return set_volume(&id_s, now.max(HEARD));
+    }
+    Err(format!("{} didn’t start", o.name))
 }
 
 pub fn set_default(id: u32) -> Result<(), String> {
@@ -474,6 +510,20 @@ Video
         // Detected: nothing to offer.
         assert!(read(vec![card(43, 1, hdmi("yes"))]).is_empty());
         assert!(parse_undetected("nope").is_err());
+    }
+
+    #[test]
+    fn the_output_a_card_has_with_a_profile() {
+        let dump = r#"[
+            {"id": 40, "info": {"props": {"media.class": "Audio/Device"}, "params": {"Profile": [{"index": 3}]}}},
+            {"id": 51, "info": {"props": {"media.class": "Audio/Sink", "device.id": 41}}},
+            {"id": 60, "info": {"props": {"media.class": "Audio/Sink", "device.id": 40}}},
+            {"id": 61, "info": {"props": {"media.class": "Audio/Source", "device.id": 40}}}
+        ]"#;
+        assert_eq!(parse_sink_of(dump, 40, 3), Some(60));
+        // Not changed to it yet, or no such card.
+        assert_eq!(parse_sink_of(dump, 40, 4), None);
+        assert_eq!(parse_sink_of(dump, 9, 3), None);
     }
 
     #[test]

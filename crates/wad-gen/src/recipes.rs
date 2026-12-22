@@ -118,7 +118,7 @@ pub static APPS: [(AppId, Recipe); 13] = [
 
 /// The command line's tools: each a feature script (its package is its id).
 /// What each script installs on Fedora 44 is noted beside it.
-pub static TOOLS: [(&str, Recipe); 11] = [
+pub static TOOLS: [(&str, Recipe); 12] = [
     // dnf: gcc gcc-c++ make cmake ninja-build gdb pkgconf-pkg-config clang-tools-extra (clang-format)
     ("cpp", feature("cpp", &[], "cmake --version")),
     // dnf: python3 python3-pip python3-devel (venv is python3's own)
@@ -130,7 +130,9 @@ pub static TOOLS: [(&str, Recipe); 11] = [
     // rustup and the stable toolchain into /usr/local/{rustup,cargo}, with
     // wrappers on PATH: v1's script as it was (it needs a C toolchain).
     ("rust", feature("rust", &["cpp"], "rustc --version")),
-    ("android", Recipe::Todo("Java, Gradle, adb and the Android SDK's command-line tools, as v1's feature")),
+    // dnf: android-tools (adb, fastboot)
+    ("adb", feature("adb", &[], "rpm -q --qf '%{VERSION}' android-tools")),
+    ("android", Recipe::Todo("Java, Gradle and the Android SDK's command-line tools, as v1's feature")),
     // Anthropic's native build (claude.ai/install.sh): no Node.js under it.
     ("claude-code", feature("claude-code", &[], "claude --version")),
     // A standalone binary from OpenRouter's GitHub releases (downloaded, not
@@ -158,8 +160,20 @@ pub static TOOLS: [(&str, Recipe); 11] = [
 
 /// Features in the order they stack: what others need first, the big,
 /// common ones low. (Each one once: a test checks.)
-pub const ORDER: &[&str] =
-    &["cpp", "python", "nodejs", "rust", "claude-code", "ori", "podman", "dolphin", "steam", "vscode", "obsidian"];
+pub const ORDER: &[&str] = &[
+    "cpp",
+    "python",
+    "nodejs",
+    "rust",
+    "claude-code",
+    "ori",
+    "podman",
+    "adb",
+    "dolphin",
+    "steam",
+    "vscode",
+    "obsidian",
+];
 
 /// An app's recipe (every app has one, if only a `Todo`).
 pub fn app(id: AppId) -> &'static Recipe {

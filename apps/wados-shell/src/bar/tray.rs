@@ -1,6 +1,6 @@
 //! The tray, at the bar's right end (`Tray.svelte`, `Flyout.svelte`,
 //! `Notifications.svelte`): "show hidden icons", the jobs' ring while
-//! something builds, this machine's streams while it streams, the clipboard, Bluetooth, brightness, sound, the
+//! something builds, this machine's streams while it streams, the clipboard, what's plugged in, Bluetooth, brightness, sound, the
 //! network, the bell and the clock; and, on a machine that has one, its
 //! battery, and a new version of WadOS when there's one. Each opens its
 //! flyout under it.
@@ -31,6 +31,8 @@ use super::ui::{self, label, later, set_class};
 use crate::shell::Shell;
 use crate::store::Change;
 
+/// The Devices flyout: what's plugged in by USB.
+mod devices;
 /// The network and Bluetooth flyouts (wadd's).
 mod radios;
 
@@ -98,12 +100,13 @@ thread_local! {
 }
 
 /// The flyouts, by name (what `wadsctl bar flyout <name>` opens).
-pub const FLYOUTS: [&str; 11] = [
+pub const FLYOUTS: [&str; 12] = [
     "hidden",
     "battery",
     "jobs",
     "streams",
     "clipboard",
+    "devices",
     "bluetooth",
     "brightness",
     "volume",
@@ -149,6 +152,7 @@ impl Tray {
             wad_gtk::kit::install(&d);
             wad_gtk::theme::add_css(&d, CSS);
             wad_gtk::theme::add_css(&d, radios::CSS);
+            wad_gtk::theme::add_css(&d, devices::CSS);
         }
         let root = gtk::Box::builder().spacing(1).valign(gtk::Align::Center).build();
         let jobs_ring = Ring::new(18);
@@ -218,6 +222,7 @@ impl Tray {
             b.set_visible(false);
         }
         me.add("clipboard", Icon::new("clipboard-list", 17).upcast(), "Clipboard: what you've copied lately");
+        me.add("devices", Icon::new("usb", 17).upcast(), "Devices: what’s plugged in by USB");
         me.add("bluetooth", me.bt_icon.clone().upcast(), "Bluetooth");
         me.add("brightness", Icon::new("sun-medium", 17).upcast(), "Brightness and night light");
         me.add("volume", me.vol_icon.clone().upcast(), "Sound");
@@ -277,6 +282,9 @@ impl Tray {
             }
             if matches!(c, Change::Network | Change::Bluetooth) {
                 m.radios_changed();
+            }
+            if matches!(c, Change::Usb) {
+                m.refill_open("devices");
             }
             // Focusing: the bell's countdown, and the bar's Focus button.
             if matches!(c, Change::Focus) {
@@ -529,6 +537,7 @@ impl Tray {
             "volume" => self.levels.volume(&col, &st, self.closer()),
             "brightness" => self.levels.brightness(&col, &st, self.closer()),
             "bluetooth" => self.bluetooth_content(&col, &st),
+            "devices" => self.devices_content(&col),
             "clipboard" => {
                 col.append(&head("Clipboard", None));
                 col.append(&later("Your copied items aren't kept yet."));

@@ -27,9 +27,10 @@ StateDirectoryMode=0711
 # systemd run it in (apps/wadd/src/updates.rs).
 # /run/wados/browser: the blocker groups, for the machine's WadBrowser
 # (wad-model's MACHINE_GROUPS: apps/wadd/src/runs.rs).
-RuntimeDirectory=wados/screen wados/bootc wados/install wados/focus wados/server wados/browser
+RuntimeDirectory=wados/screen wados/bootc wados/install wados/focus wados/server wados/browser wados/usb
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
+# /run/wados/usb: the nodes of USB devices given to wadspaces (apps/wadd/src/usb.rs).
 # Everything else read-only. wadd writes the wadspaces' units in
 # /run/containers/systemd ([daemon] units_dir), a tunnel's token in
 # /etc/cloudflared (later), and for a private host image ostree's registry

@@ -13,9 +13,9 @@
   --fg: #f5f2fa;
   --muted: rgb(245 242 250 / 0.62);
   --faint: rgb(245 242 250 / 0.4);
-  --accent: #ffffff;
+  --accent: #c6ff1f;
   --accent-fg: #0a0614;
-  --accent-soft: rgb(255 255 255 / 0.14);
+  --accent-soft: rgb(198 255 31 / 0.2);
   --danger: #ff5d7a;
   --warn: #e8c36a;
   --shadow: rgb(3 2 8 / 0.85);
@@ -46,7 +46,7 @@ body {
   /* The spike's auth backdrop: magenta left, lime bottom right, violet in the middle. */
   background:
     radial-gradient(circle 360px at 8% 40%, rgb(255 61 129 / 0.16), transparent 70%),
-    radial-gradient(circle 320px at 96% 96%, rgb(255 255 255 / 0.08), transparent 70%),
+    radial-gradient(circle 320px at 96% 96%, rgb(198 255 31 / 0.08), transparent 70%),
     radial-gradient(ellipse 960px 640px at 110% -10%, rgb(255 61 129 / 0.12), transparent 60%),
     radial-gradient(ellipse 1120px 800px at 50% 50%, rgb(70 36 110 / 0.12), transparent 70%),
     var(--bg);

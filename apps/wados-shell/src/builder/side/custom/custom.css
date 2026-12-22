@@ -69,7 +69,7 @@ button.cz-ask-b {
 }
 button.cz-ask-b:hover { background: var(--surface-3); }
 button.cz-ask-b.go { border-color: transparent; background: var(--accent); color: var(--accent-fg); }
-button.cz-ask-b.go:hover { background: #dcd6e6; }
+button.cz-ask-b.go:hover { background: #d4ff52; }
 
 /* Its projects. */
 .cz-project {

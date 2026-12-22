@@ -52,7 +52,7 @@ button.files-crumb.last { color: var(--fg); font-weight: 600; }
 /* A machine (MachinesView's .device). */
 .device { padding: 18px 18px 16px; border-radius: 16px; border: 1px solid var(--line); background-image: linear-gradient(160deg, var(--surface-2), var(--bg-2)); }
 .device:hover { border-color: var(--line-strong); }
-.device.selected { border-color: rgb(255 255 255 / 0.5); background-image: linear-gradient(160deg, rgb(255 255 255 / 0.1), var(--bg-2)); }
+.device.selected { border-color: rgb(198 255 31 / 0.5); background-image: linear-gradient(160deg, rgb(198 255 31 / 0.1), var(--bg-2)); }
 .device-glyph { min-width: 64px; min-height: 64px; border-radius: 18px; background-image: linear-gradient(160deg, #123247, #0c1b2b); color: var(--c-app); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1); margin-bottom: 8px; }
 .device.offline .device-glyph { background-image: none; background-color: var(--surface-3); color: var(--faint); }
 .device-dot { min-width: 14px; min-height: 14px; border-radius: 99px; background-color: var(--surface-3); box-shadow: 0 0 0 3px var(--surface-2); margin: 0 -3px -3px 0; }
@@ -71,7 +71,7 @@ button.files-crumb.last { color: var(--fg); font-weight: 600; }
 /* A folder's things (Item.svelte), a machine's wadspaces. */
 .item { padding: 10px 6px 8px; border-radius: 10px; }
 .item:hover { background-color: rgb(255 255 255 / 0.04); }
-.item.selected { background-color: rgb(255 255 255 / 0.12); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.35); }
+.item.selected { background-color: rgb(198 255 31 / 0.12); box-shadow: inset 0 0 0 1px rgb(198 255 31 / 0.35); }
 .item.cut { opacity: 0.45; }
 .item-glyph { color: var(--c-app); }
 .item-glyph.file { color: var(--muted); }
@@ -80,7 +80,7 @@ button.files-crumb.last { color: var(--fg); font-weight: 600; }
 .item-rename { font-size: 12.5px; min-height: 24px; padding: 0 5px; border-radius: 6px; border: 1px solid var(--accent); background-color: var(--bg); }
 .row { min-height: 34px; padding: 0 12px; border-radius: 8px; font-size: 13px; }
 .row:hover { background-color: rgb(255 255 255 / 0.04); }
-.row.selected { background-color: rgb(255 255 255 / 0.12); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.35); }
+.row.selected { background-color: rgb(198 255 31 / 0.12); box-shadow: inset 0 0 0 1px rgb(198 255 31 / 0.35); }
 .row .muted { color: var(--muted); }
 .head { min-height: 32px; padding: 0 12px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .head label { color: var(--faint); font-size: 11.5px; font-weight: 600; }

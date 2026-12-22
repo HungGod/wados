@@ -18,6 +18,7 @@ pub mod storage;
 pub mod streams;
 pub mod tailnet;
 pub mod updates;
+pub mod usb;
 
 pub use account::{
     AccountLink, AccountState, SecretFile, SecretFileAnswer, SecretFileAsk, SecretFileAskKind, SecretFileKeep,
@@ -43,6 +44,7 @@ pub use tailnet::{
     TailnetDevice, TailnetState, TrustAnswer, TrustBook,
 };
 pub use updates::{Base, Bases, DriverAnswer, DriverSwitch, Graphics, UpdateProgress, UpdateSource, Updates, Version};
+pub use usb::{Usb, UsbDevice, UsbKind, UsbUse};
 
 /// The edits themselves (wad_model's), for callers that only depend on wad-proto.
 pub mod wad_model_op {
@@ -238,6 +240,8 @@ pub enum Event {
     Network(Box<Network>),
     /// Bluetooth and its devices, as `GET /v1/bluetooth` has them.
     Bluetooth(Box<Bluetooth>),
+    /// What's plugged in by USB, as `GET /v1/usb` has it.
+    Usb(Box<Usb>),
     /// What pairing asks now (the shell's dialog); none: nothing (answered,
     /// cancelled, timed out). Nested: a prompt has a `kind` of its own.
     BtPrompt {
@@ -275,6 +279,7 @@ impl Event {
             Event::Streams { .. } => Some("streams".into()),
             Event::Network(_) => Some("network".into()),
             Event::Bluetooth(_) => Some("bluetooth".into()),
+            Event::Usb(_) => Some("usb".into()),
             Event::BtPrompt { .. } => Some("btPrompt".into()),
             Event::Updates(_) => Some("updates".into()),
             Event::Storage(_) => Some("storage".into()),

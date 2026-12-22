@@ -35,7 +35,7 @@ button.wb-tb:hover, button.wb-tb.wb-on { background-color: var(--surface-3); }
 button.wb-tb:disabled { color: var(--faint); }
 .wb-badge { min-width: 7px; min-height: 7px; border-radius: 99px; background-color: var(--accent); margin: 5px 3px 0 0; }
 
-/* ---- an open wadspace: its artwork; the one you're in is wider, edged in white */
+/* ---- an open wadspace: its artwork; the one you're in is wider, edged in the accent */
 button.wb-space { min-width: 36px; min-height: 36px; border-radius: 10px; margin: 4px; opacity: 0.85; transition: min-width 260ms cubic-bezier(0.2, 0.85, 0.25, 1), box-shadow 200ms, opacity 200ms; }
 button.wb-space:hover { opacity: 1; }
 .wb-art { min-width: 36px; min-height: 36px; border-radius: 10px; background-color: var(--surface-3); }
@@ -54,8 +54,8 @@ button.wb-window { border-radius: 7px; }
 .wb-win-bar { min-height: 7px; padding: 0 4px; background-color: #8d879b; }
 .wb-win-dot { min-width: 3px; min-height: 3px; border-radius: 3px; background-color: #2a2140; }
 button.wb-window:hover .wb-win { border-color: #cfc9da; }
-button.wb-window.wb-front .wb-win { border-color: #fff; }
-button.wb-window.wb-front .wb-win-bar { background-color: #fff; }
+button.wb-window.wb-front .wb-win { border-color: var(--accent); }
+button.wb-window.wb-front .wb-win-bar { background-color: var(--accent); }
 button.wb-window.wb-away .wb-win { opacity: 0.5; border-style: dashed; }
 button.wb-shut { min-width: 18px; min-height: 18px; border-radius: 99px; background-color: var(--fg); color: var(--bg); opacity: 0; margin: 1px 0 0 0; }
 .wb-window-at:hover button.wb-shut, button.wb-shut:focus-visible { opacity: 1; }
@@ -71,7 +71,7 @@ window.wados-hover, window.wados-divider { background: transparent; }
 .wb-divider.column { background-size: 100% 2px; }
 .wb-divider:hover { background-color: #15101f; }
 .wb-grip { border-radius: 4px; background-color: rgb(255 255 255 / 0.75); box-shadow: 0 0 0 2px rgb(0 0 0 / 0.6); }
-.wb-divider:hover .wb-grip { background-color: #fff; }
+.wb-divider:hover .wb-grip { background-color: var(--accent); }
 
 /* ---- sharing the screen */
 .wb-map { padding: 4px; border-radius: 12px; background-color: #000; border: 1px solid var(--line-strong); }
@@ -114,6 +114,7 @@ popover.wb-start-pop > contents { border-radius: 20px; padding: 12px; background
 .wb-p { margin: 4px 6px 8px; font-size: 13px; color: var(--muted); }
 .wb-small-t { font-size: 11.5px; color: var(--muted); }
 .wb-row { min-height: 32px; padding: 6px 10px; border-radius: 11px; }
+button.wb-row { min-height: 32px; padding: 6px 10px; }
 button.wb-row:hover { background-color: var(--surface-3); }
 .wb-row.wb-on-row { background-color: var(--accent-soft); }
 .wb-row.wb-on-row wad-icon { color: var(--accent); }

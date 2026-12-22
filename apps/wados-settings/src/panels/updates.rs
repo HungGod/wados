@@ -7,10 +7,15 @@
 //!   turned down, or the sample's: Download), offline (Try again), or the
 //!   download failed (Retry). The version before, with Roll back (asked
 //!   first).
-//! wadd's `updates` event says where the update is, its Update job how far
-//! it is. (The base images are Storage's.) Restart now asks logind
-//! (`Reboot`, interactive), as the shell's Restart does
-//! (`WADOS_LOGIND_DRY_RUN=1`: it doesn't).
+//! - **Base images**: what every wadspace is built on, each one's size and
+//!   when it was refreshed (or its progress while it is), when the next
+//!   look is, Check now; a refresh that failed, with Retry. (Storage lists
+//!   them too, for the room they take.)
+//!
+//! wadd's `updates` event says where the update is, its Update and Pull
+//! jobs how far they are; the bases come from `GET /v1/bases` (again when
+//! a refresh ends). Restart now asks logind (`Reboot`, interactive), as the
+//! shell's Restart does (`WADOS_LOGIND_DRY_RUN=1`: it doesn't).
 //!
 //! The spike's made-up release notes aren't here: there are none to show.
 //!
@@ -30,7 +35,7 @@ use wad_gtk::Icon;
 use wad_gtk::form;
 use wad_gtk::kit::{self, Tone, Variant};
 use wad_model::{Job, JobKind, JobStatus, PartState};
-use wad_proto::{Event, JobInfo, SignInRequest, UpdateSource, Updates, Version};
+use wad_proto::{Bases, Event, JobInfo, SignInRequest, UpdateSource, Updates, Version};
 use wad_wadd_client::{Failure, Incoming};
 
 use crate::link::Link;
@@ -147,6 +152,18 @@ pub fn left(sec: u64) -> String {
     }
 }
 
+/// "in 5 h", "in 20 min", "soon".
+pub fn until(now_ms: i64, at_ms: i64) -> String {
+    let s = (at_ms - now_ms) as f64 / 1000.0;
+    if s < 60.0 {
+        "soon".into()
+    } else if s < 3600.0 {
+        format!("in {} min", (s / 60.0).round() as i64)
+    } else {
+        format!("in {} h", (s / 3600.0).round() as i64)
+    }
+}
+
 /// The registry an image comes from (`ghcr.io`).
 pub fn registry_of(image: &str) -> &str {
     match image.split_once('/') {
@@ -193,7 +210,8 @@ pub fn now_ms() -> i64 {
 pub struct State {
     pub connected: bool,
     pub updates: Option<Updates>,
-    /// The Update jobs, by id.
+    pub bases: Option<Bases>,
+    /// The Update and Pull jobs, by id.
     pub jobs: IndexMap<String, JobInfo>,
     /// Signed in to WadSpaces (None until wadd says).
     pub signed_in: Option<bool>,
@@ -207,18 +225,24 @@ pub enum Go {
 }
 
 impl State {
-    /// One of wadd's events: true if the page shows what it changed.
-    pub fn apply(&mut self, e: &Event) -> bool {
+    /// One of wadd's events: true if the page shows what it changed; and
+    /// whether the bases should be asked for again (a refresh ended).
+    pub fn apply(&mut self, e: &Event) -> (bool, bool) {
         match e {
             Event::Updates(u) => self.updates = Some((**u).clone()),
-            Event::Job { job } if job.job.kind == JobKind::Update => {
+            Event::Job { job } if matches!(job.job.kind, JobKind::Update | JobKind::Pull) => {
+                let ended = job.job.kind == JobKind::Pull
+                    && !live(&job.job)
+                    && self.jobs.get(&job.job.id).is_some_and(|j| live(&j.job));
                 self.jobs.insert(job.job.id.clone(), (**job).clone());
+                return (true, ended);
             }
-            Event::JobGone { id } => return self.jobs.shift_remove(id).is_some(),
+            Event::JobGone { id } => return (self.jobs.shift_remove(id).is_some(), false),
+            Event::Storage(_) => return (false, true),
             Event::Github { account } => self.signed_in = Some(account.is_some()),
-            _ => return false,
+            _ => return (false, false),
         }
-        true
+        (true, false)
     }
 
     /// Updating by hand asks for a sign-in first: signed out, for sure.
@@ -232,6 +256,19 @@ impl State {
         named
             .or_else(|| self.jobs.values().rev().find(|j| j.job.kind == JobKind::Update && live(&j.job)))
             .map(|j| &j.job)
+    }
+
+    pub fn pull(&self) -> Option<&Job> {
+        self.jobs.values().rev().find(|j| j.job.kind == JobKind::Pull && live(&j.job)).map(|j| &j.job)
+    }
+
+    pub fn pull_failed(&self) -> Option<&Job> {
+        self.jobs
+            .values()
+            .rev()
+            .find(|j| j.job.kind == JobKind::Pull)
+            .map(|j| &j.job)
+            .filter(|j| j.status == JobStatus::Error)
     }
 
     /// The last Update job, whatever became of it.
@@ -263,7 +300,7 @@ const CSS: &str = r#"
 .upd-state.ok wad-icon { color: var(--accent); }
 .upd-notice { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-strong); }
 .upd-notice-text { color: var(--muted); }
-.upd-notice.accent { background-color: var(--accent-soft); border-color: rgb(255 255 255 / 0.3); }
+.upd-notice.accent { background-color: var(--accent-soft); border-color: rgb(198 255 31 / 0.3); }
 .upd-notice.accent > wad-icon { color: var(--accent); }
 .upd-notice.warn { background-color: var(--warn-soft); border-color: rgb(232 195 106 / 0.3); }
 .upd-notice.warn > wad-icon { color: var(--warn); }
@@ -276,6 +313,11 @@ button.upd-link:hover { color: var(--fg); }
 .upd-prev { padding-top: 12px; border-top: 1px solid var(--line); }
 .upd-prev > wad-icon { color: var(--muted); }
 .upd-tag { font-size: 11px; padding: 2px 8px; border-radius: 99px; background-color: var(--warn-soft); color: var(--warn); }
+.upd-bases { border: 1px solid var(--line); border-radius: 12px; }
+.upd-sources { margin-top: 2px; }
+.upd-base { padding: 10px 14px; background-color: var(--surface); }
+.upd-base + .upd-base { border-top: 1px solid var(--line); }
+.upd-missing { color: var(--warn); }
 .upd-sources { margin-top: 2px; }
 "#;
 
@@ -432,18 +474,25 @@ pub fn updates_page(ctx: &Ctx) -> Rc<UpdatesPage> {
 impl UpdatesPage {
     /// Each of wadd's events (System's `on_event` hands them on).
     pub fn on_event(&self, i: &Incoming) {
-        let changed = match i {
+        let (changed, bases) = match i {
             Incoming::Event(e) => {
                 let mut st = self.state.borrow_mut();
                 let was = st.connected;
                 st.connected = true;
-                st.apply(e) || !was
+                let (c, b) = st.apply(e);
+                (c || !was, b || !was)
             }
-            Incoming::Disconnected => std::mem::replace(&mut self.state.borrow_mut().connected, false),
-            Incoming::Other(..) => false,
+            Incoming::Disconnected => (std::mem::replace(&mut self.state.borrow_mut().connected, false), false),
+            Incoming::Other(..) => (false, false),
         };
+        if bases {
+            self.fetch_bases();
+        }
         if changed {
             self.queue_draw();
+        }
+        if bases {
+            self.fetch_bases();
         }
         if self.state.borrow().signed_in == Some(true)
             && let Some(go) = self.after_signin.take()
@@ -452,10 +501,25 @@ impl UpdatesPage {
         }
     }
 
+    fn fetch_bases(&self) {
+        let w = self.me.clone();
+        self.link.call(
+            |wadd| async move { wadd.bases().await },
+            move |r| {
+                let Some(m) = w.upgrade() else { return };
+                match r {
+                    Ok(b) => m.state.borrow_mut().bases = Some(b),
+                    Err(e) => tracing::debug!("bases: {}", e.message),
+                }
+                m.queue_draw();
+            },
+        );
+    }
+
     /// It knows what it shows (`--dump` waits for it).
     pub fn ready(&self) -> bool {
         let st = self.state.borrow();
-        st.connected && st.updates.is_some()
+        st.connected && st.updates.is_some() && st.bases.is_some()
     }
 
     /// What it shows, in words.
@@ -593,6 +657,9 @@ impl UpdatesPage {
         self.column.append(&self.note);
         if let Some(u) = &st.updates {
             self.column.append(&self.host(&st, u));
+        }
+        if let Some(b) = &st.bases {
+            self.column.append(&self.bases(&st, b));
         }
     }
 
@@ -837,6 +904,87 @@ impl UpdatesPage {
         row
     }
 
+    fn bases(&self, st: &State, b: &Bases) -> gtk::Box {
+        let c = card("update-bases");
+        let now = now_ms();
+        let pull = st.pull();
+        let mut sub = "What every wadspace is built on. A newer one is looked for once a day".to_string();
+        if let (Some(at), None) = (b.next_refresh_at, pull) {
+            sub.push_str(&format!(", next {}", until(now, at)));
+        }
+        sub.push('.');
+        let refresh = kit::button(
+            if pull.is_some() { "Checking…" } else { "Check now" },
+            Variant::Secondary,
+            Some("refresh-cw"),
+            true,
+        );
+        refresh.set_widget_name("bases-refresh");
+        self.act(&refresh, "refresh", |w| async move { w.refresh_bases().await });
+        if pull.is_some() {
+            refresh.set_sensitive(false);
+        }
+        c.append(&head("layers", "Base images", &sub, Some(&refresh)));
+        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["upd-bases"]).build();
+        list.set_overflow(gtk::Overflow::Hidden);
+        for (i, base) in b.bases.iter().enumerate() {
+            let s = pull.and_then(|j| j.stages.iter().find(|s| s.id == format!("base-{i}")));
+            let row = gtk::Box::builder().spacing(14).css_classes(["upd-base"]).build();
+            row.set_widget_name(&format!("base-{i}"));
+            let grow = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).build();
+            grow.append(&kit::label(&base.name, &[]));
+            grow.append(&gtk::Label::builder().label(&base.image).xalign(0.0).css_classes(["upd-code"]).build());
+            row.append(&grow);
+            let size = gtk::Label::builder()
+                .label(base.size.map(bytes).unwrap_or_default())
+                .xalign(1.0)
+                .css_classes(["upd-small"])
+                .valign(gtk::Align::Center)
+                .build();
+            size.set_size_request(64, -1);
+            row.append(&size);
+            let when = gtk::Box::builder().spacing(8).halign(gtk::Align::End).valign(gtk::Align::Center).build();
+            when.set_size_request(150, -1);
+            match s.map(|s| s.state) {
+                Some(PartState::Working) => {
+                    let s = s.expect("a stage");
+                    let part = if s.bytes > 0 { s.done as f64 / s.bytes as f64 } else { 0.0 };
+                    let p = progress(part);
+                    p.set_size_request(100, -1);
+                    when.append(&p);
+                    when.append(&small(&format!("{}%", (part * 100.0).round() as u32)));
+                }
+                Some(PartState::Waiting) => when.append(&small("Waiting")),
+                _ if base.missing => {
+                    let l = small("Missing");
+                    l.add_css_class("upd-missing");
+                    when.append(&l);
+                }
+                _ => when.append(&small(&format!("Refreshed {}", kit::ago(now, base.refreshed_at.unwrap_or(0))))),
+            }
+            // At its end, as the spike's (justify-content: flex-end).
+            if let Some(l) = when.first_child().and_then(|c| c.downcast::<gtk::Label>().ok()) {
+                l.set_hexpand(true);
+                l.set_xalign(1.0);
+            }
+            when.set_hexpand(false);
+            row.append(&when);
+            list.append(&row);
+        }
+        c.append(&list);
+        if let (Some(f), None) = (st.pull_failed(), pull) {
+            let retry = kit::button("Retry", Variant::Secondary, Some("refresh-cw"), true);
+            self.act(&retry, "refresh", |w| async move { w.refresh_bases().await });
+            c.append(&notice(
+                "danger",
+                "circle-alert",
+                &format!("<b>The base images didn’t refresh.</b> {}", esc(f.error.as_deref().unwrap_or_default())),
+                &[retry],
+            ));
+        }
+        c
+    }
+
     fn seconds_left(&self, done: u64, total: u64) -> u64 {
         let now = now_ms();
         let rate = match self.seen.get() {
@@ -918,7 +1066,7 @@ mod tests {
     fn updating_by_hand_asks_for_a_sign_in_only_when_signed_out() {
         let mut st = State::default();
         assert!(!st.asks_to_sign_in(), "not known yet");
-        assert!(st.apply(&Event::Github { account: None }));
+        assert_eq!(st.apply(&Event::Github { account: None }), (true, false));
         assert!(st.asks_to_sign_in());
         let account = wad_proto::GithubAccount { login: "sam".into(), name: "Sam".into(), scopes: vec![] };
         st.apply(&Event::Github { account: Some(account) });
@@ -1008,6 +1156,9 @@ mod tests {
 
     #[test]
     fn says_how_much_and_how_long() {
+        assert_eq!(until(0, 30_000), "soon");
+        assert_eq!(until(0, 20 * 60_000), "in 20 min");
+        assert_eq!(until(0, 5 * 3_600_000), "in 5 h");
         assert_eq!(bytes(512), "512 B");
         assert_eq!(bytes(600 * 1_048_576), "600 MB");
         assert_eq!(bytes(1_288_490_189), "1.20 GB");
@@ -1021,13 +1172,25 @@ mod tests {
     fn the_state_takes_its_events() {
         let mut s = State::default();
         let u = updates(json!({}));
-        assert!(s.apply(&Event::Updates(Box::new(u))));
+        assert_eq!(s.apply(&Event::Updates(Box::new(u))), (true, false));
         let update = Box::new(serde_json::from_value::<JobInfo>(json!({"id": "p", "kind": "update", "status": "running",
             "title": "t", "subject": "wados", "stages": [], "cursor": 0, "progress": 0.0, "doneBytes": 0, "totalBytes": 0,
             "startedAt": 1, "source": "machine", "lineCount": 0}))
         .unwrap());
-        assert!(s.apply(&Event::Job { job: update }));
+        assert_eq!(s.apply(&Event::Job { job: update }), (true, false));
         assert!(s.host_job().is_some());
-        assert!(s.apply(&Event::JobGone { id: "p".into() }) && s.host_job().is_none());
+        assert_eq!(s.apply(&Event::JobGone { id: "p".into() }), (true, false));
+        assert!(s.host_job().is_none());
+        let pull = |status: &str| {
+            serde_json::from_value::<JobInfo>(json!({"id": "b", "kind": "pull", "status": status, "title": "t",
+                "subject": "bases", "stages": [], "cursor": 0, "progress": 0.0, "doneBytes": 0, "totalBytes": 0,
+                "startedAt": 1, "source": "machine", "lineCount": 0}))
+            .unwrap()
+        };
+        assert_eq!(s.apply(&Event::Job { job: Box::new(pull("running")) }), (true, false));
+        assert!(s.pull().is_some());
+        // A refresh ended: the bases are asked for again.
+        assert_eq!(s.apply(&Event::Job { job: Box::new(pull("error")) }), (true, true));
+        assert!(s.pull().is_none() && s.pull_failed().is_some());
     }
 }

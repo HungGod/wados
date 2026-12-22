@@ -74,6 +74,8 @@ pub enum Change {
     Network,
     /// Bluetooth and its devices, as wadd last said.
     Bluetooth,
+    /// What's plugged in by USB.
+    Usb,
 }
 
 /// The key a peer's wadspace is kept under: `<peer id>:<its id there>`.
@@ -142,6 +144,7 @@ pub struct Store {
     /// The network and Bluetooth, as wadd last said (the tray's flyouts).
     network: RefCell<Option<wad_proto::Network>>,
     bluetooth: RefCell<Option<wad_proto::Bluetooth>>,
+    usb: RefCell<Option<wad_proto::Usb>>,
     watchers: RefCell<Vec<Watcher>>,
 }
 
@@ -264,6 +267,10 @@ impl Store {
                 *self.bluetooth.borrow_mut() = Some(*b);
                 Change::Bluetooth
             }
+            Event::Usb(u) => {
+                *self.usb.borrow_mut() = Some(*u);
+                Change::Usb
+            }
             // Pairing's prompts are Settings' (pairing starts there).
             // The account and its secret files are Settings' too.
             Event::BtPrompt { .. } | Event::Storage(_) | Event::Account(_) | Event::SecretFiles(_) => {
@@ -357,6 +364,11 @@ impl Store {
     /// The network, once wadd's said (none on a wadd without it).
     pub fn network(&self) -> Option<wad_proto::Network> {
         self.network.borrow().clone()
+    }
+
+    /// What's plugged in by USB (none: a wadd that doesn't say).
+    pub fn usb(&self) -> Option<wad_proto::Usb> {
+        self.usb.borrow().clone()
     }
 
     pub fn bluetooth(&self) -> Option<wad_proto::Bluetooth> {

@@ -6,7 +6,7 @@
       "summary": "The browser in every wadspace, and every web app's window",
       "description": "Tabs and an address bar, or Focus: tabs with no address bar, so pages only arrive by links. Each web app you add opens in its own WadBrowser window with its own name and icon, and web apps can share one sign-in (a cookie profile) or keep their own.",
       "category": "Internet",
-      "icon": "/brand/wadbrowser-icon-dark.svg",
+      "icon": "/brand/internet.svg",
       "screenshots": [
         {
           "src": "/apps/wadbrowser/home-dark.png",

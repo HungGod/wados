@@ -16,13 +16,15 @@ use wadd::screen::{Compositor, Guard, Hands, Running};
 
 struct Windows(FakeHands);
 
-/// A wadspace's window, gone with its socket.
-struct Window(Child);
+/// A wadspace's windows (one per display, as its own labwc draws), gone with its socket.
+struct Window(Vec<Child>);
 
 impl Drop for Window {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        for c in &mut self.0 {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
     }
 }
 
@@ -37,15 +39,19 @@ impl Hands for Windows {
             app_id.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into())).wrapping_mul(2_654_435_761)
                 >> 8;
         let colour = format!("{:02x}{:02x}{:02x}", 30 + hue % 90, 30 + hue / 90 % 90, 60 + hue / 8100 % 90);
-        let foot = Command::new("foot")
-            .args(["--app-id", app_id, "--title", app_id, "-o", &format!("colors.background={colour}")])
-            .args(["sh", "-c", &format!("echo; echo '   {app_id}'; exec sleep infinity")])
-            .env("WAYLAND_DISPLAY", &comp.socket)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("foot: {e}"))?;
-        Ok(Box::new(Window(foot)))
+        let per: u32 = std::env::var("PRETEND_WINDOWS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+        let foot = || {
+            Command::new("foot")
+                .args(["--app-id", app_id, "--title", app_id, "-o", &format!("colors.background={colour}")])
+                .args(["sh", "-c", &format!("echo; echo '   {app_id}'; exec sleep infinity")])
+                .env("WAYLAND_DISPLAY", &comp.socket)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("foot: {e}"))
+        };
+        let feet = (0..per).map(|_| foot()).collect::<Result<Vec<_>, String>>()?;
+        Ok(Box::new(Window(feet)))
     }
 
     fn remove(&self, socket: &Path) {

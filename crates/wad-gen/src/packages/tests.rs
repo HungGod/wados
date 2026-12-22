@@ -183,6 +183,7 @@ fn ci_builds_the_catalog_in_waves() {
             "claude-code",
             "ori",
             "podman",
+            "adb",
             "dolphin",
             "steam",
             "vscode",

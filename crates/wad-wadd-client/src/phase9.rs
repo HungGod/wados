@@ -62,6 +62,16 @@ impl Wadd {
         self.post("/v1/steam/push", &wad_proto::SteamPush { account: account.into(), games }).await
     }
 
+    /// What's plugged in by USB (`GET /v1/usb`).
+    pub async fn usb(&self) -> Result<wad_proto::Usb, Failure> {
+        self.get("/v1/usb").await
+    }
+
+    /// Gives a device to a wadspace, or (none) takes it back (`POST /v1/usb/use`).
+    pub async fn usb_use(&self, key: &str, ws: Option<String>) -> Result<wad_proto::Usb, Failure> {
+        self.post("/v1/usb/use", &wad_proto::UsbUse { key: key.into(), ws }).await
+    }
+
     /// Server mode (`GET /v1/server`).
     pub async fn server(&self) -> Result<wad_proto::Server, Failure> {
         self.get("/v1/server").await

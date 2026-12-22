@@ -130,13 +130,13 @@ popover.home-menu > contents {
 /* The one in focus: a ring; lit while the keys are on the cards. */
 .home-card.focus {
   box-shadow:
-    0 0 0 2px rgb(255 255 255 / 0.55),
+    0 0 0 2px rgb(198 255 31 / 0.6),
     0 24px 50px -18px rgb(0 0 0 / 0.95);
 }
 .home-card.keys {
   box-shadow:
-    0 0 0 3px #fff,
-    0 0 0 8px rgb(255 255 255 / 0.14),
+    0 0 0 3px var(--accent),
+    0 0 0 8px var(--accent-soft),
     0 24px 50px -18px rgb(0 0 0 / 0.95);
 }
 /* Its menu open. */
@@ -249,10 +249,10 @@ popover.home-menu > contents {
   box-shadow: none;
 }
 .home-act.primary:hover .home-act-round {
-  background: #ddd8e6;
+  background: #d4ff52;
 }
 .home-act.keys .home-act-round {
-  box-shadow: 0 0 0 3px rgb(10 6 20), 0 0 0 6px #fff;
+  box-shadow: 0 0 0 3px rgb(10 6 20), 0 0 0 6px var(--accent);
 }
 .home-act-name {
   font-size: 13px;
@@ -273,5 +273,5 @@ popover.home-menu > contents {
 }
 .home-find.on {
   color: var(--fg);
-  border-color: rgb(255 255 255 / 0.6);
+  border-color: rgb(198 255 31 / 0.6);
 }

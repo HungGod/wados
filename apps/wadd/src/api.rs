@@ -26,6 +26,8 @@
 //! | `GET /v1/logs?n=` | wadd's last log lines, secrets taken out |
 //! | `GET /v1/discs` | the discs kept on this machine (phase 10, [`crate::discs`]) |
 //! | `POST /v1/discs` | one kept here, and pushed if it says |
+//! | `GET /v1/usb` | what's plugged in, and whose it is ([`crate::usb`]) |
+//! | `POST /v1/usb/use` | a device given to a wadspace, or taken back |
 //! | `DELETE /v1/discs/{id}` | one gone from this machine: its file, and the gamespaces' variants of it |
 //!
 //! Phase 6's (the tailnet, peers, GitHub) are in [`crate::api_phase6`],
@@ -94,6 +96,7 @@ pub struct AppState {
     pub focus: Arc<crate::focus::MachineFocus>,
     pub server: Arc<crate::server::ServerMode>,
     pub discs: Arc<crate::discs::MachineDiscs>,
+    pub usb: Arc<crate::usb::MachineUsb>,
     pub steam: Arc<crate::steam::MachineSteam>,
     /// The WadSpaces account and the projects' secret files ([`crate::api_account`]).
     pub account: Arc<crate::account::AccountService>,
@@ -174,6 +177,8 @@ pub fn router(app: Arc<AppState>) -> Router {
         .route("/v1/server", get(server).post(server_set))
         .route("/v1/discs", post(disc_add))
         .route("/v1/discs/{id}", delete(disc_remove))
+        .route("/v1/usb", get(usb))
+        .route("/v1/usb/use", post(usb_use))
         .route("/v1/steam", get(steam))
         .route("/v1/steam/signin", post(steam_signin))
         .route("/v1/steam/push", post(steam_push))
@@ -185,6 +190,17 @@ pub fn router(app: Arc<AppState>) -> Router {
         .merge(crate::api_phase9::routes())
         .layer(middleware::from_fn_with_state(app.clone(), check_peer))
         .with_state(app)
+}
+
+async fn usb(State(app): State<Arc<AppState>>) -> Json<wad_proto::Usb> {
+    Json(app.usb.status())
+}
+
+async fn usb_use(
+    State(app): State<Arc<AppState>>,
+    Json(req): Json<wad_proto::UsbUse>,
+) -> Result<Json<wad_proto::Usb>, Failure> {
+    Ok(Json(app.usb.assign(req).await?))
 }
 
 async fn machine(State(app): State<Arc<AppState>>) -> Json<MachineInfo> {

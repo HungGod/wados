@@ -75,6 +75,7 @@ pub mod tar;
 pub mod tunnel;
 pub mod turn;
 pub mod updates;
+pub mod usb;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -415,6 +416,19 @@ impl Server {
             jobs.clone(),
             bus.clone(),
         );
+        let usb_hands: Arc<dyn usb::Hands> = match (parts.sample, profile) {
+            (Some(_), _) => Arc::new(usb::FakeUsb::sample()),
+            (None, Profile::System) => Arc::new(usb::SystemHands { uid: Some(d.projects_uid) }),
+            (None, Profile::User) => Arc::new(usb::SystemHands { uid: None }),
+        };
+        let usb = usb::MachineUsb::new(
+            &d.state_dir,
+            usb_hands,
+            parts.backend.clone(),
+            docs.clone(),
+            runs.clone(),
+            bus.clone(),
+        );
         agents_gone::clean(&d.state_dir, &docs);
         let server = server::ServerMode::new(&server_dir, runs.clone(), focus.clone(), seat, bus.clone());
         let state = Arc::new(AppState {
@@ -441,6 +455,7 @@ impl Server {
             focus,
             server,
             discs,
+            usb,
             steam,
             account,
             secret_files,
@@ -479,6 +494,7 @@ impl Server {
             tokio::spawn(watch_machine(app.clone(), self.reconcile_every)),
             tokio::spawn(watch_screen(app.clone())),
             tokio::spawn(app.focus.clone().run()),
+            tokio::spawn(app.usb.clone().run()),
             tokio::spawn(app.secret_files.clone().run()),
             tokio::spawn(app.account.clone().run()),
             tokio::spawn(app.runs.clone().follow_browser_settings()),

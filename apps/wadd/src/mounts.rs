@@ -79,6 +79,77 @@ pub fn bind_read_only(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A device's node (`node`, on a filesystem mounted `nodev` as /run is) on its
+/// own, where it may be opened as the device it is: for [`place`].
+pub fn device_tree(node: &Path) -> Result<OwnedFd, String> {
+    const MOUNT_ATTR_NODEV: u64 = 0x4;
+    let p = c(node)?;
+    // SAFETY: open_tree(2) with a valid path.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_open_tree,
+            libc::AT_FDCWD,
+            p.as_ptr(),
+            OPEN_TREE_CLONE | libc::O_CLOEXEC as libc::c_uint,
+        )
+    };
+    if r < 0 {
+        return Err(err("cloning", node));
+    }
+    // SAFETY: a fresh fd from the syscall just made.
+    let tree = unsafe { OwnedFd::from_raw_fd(r as i32) };
+    let attr = MountAttr { attr_set: 0, attr_clr: MOUNT_ATTR_NODEV, propagation: 0, userns_fd: 0 };
+    // SAFETY: mount_setattr(2) on the detached tree, with a mount_attr of its size.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_mount_setattr,
+            tree.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_EMPTY_PATH,
+            &attr as *const MountAttr,
+            std::mem::size_of::<MountAttr>(),
+        )
+    };
+    if r < 0 {
+        return Err(err("allowing the device", node));
+    }
+    Ok(tree)
+}
+
+/// A detached tree at `dst`, in this thread's mount namespace.
+pub fn place(tree: &OwnedFd, dst: &Path) -> Result<(), String> {
+    let d = c(dst)?;
+    // SAFETY: move_mount(2) of a detached tree onto a valid path.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_move_mount,
+            tree.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_FDCWD,
+            d.as_ptr(),
+            MOVE_MOUNT_F_EMPTY_PATH,
+        )
+    };
+    if r < 0 {
+        return Err(err("mounting at", dst));
+    }
+    Ok(())
+}
+
+/// Runs `f` with this thread's files made as `id` (user and group): on a
+/// container's own /dev, whose user namespace doesn't have the machine's root.
+pub fn as_user<T>(id: u32, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    // SAFETY: setfsuid(2) and setfsgid(2) change this thread only, and can't fail for root.
+    let (uid, gid) = unsafe { (libc::setfsuid(id), libc::setfsgid(id)) };
+    let r = f();
+    // SAFETY: as above, back to what they were.
+    unsafe {
+        libc::setfsuid(uid as libc::uid_t);
+        libc::setfsgid(gid as libc::gid_t);
+    }
+    r
+}
+
 pub fn unmount(dst: &Path) -> Result<(), String> {
     let d = c(dst)?;
     // SAFETY: umount2(2) with a valid C string.

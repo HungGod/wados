@@ -90,7 +90,19 @@ pub const GROUPS: &[&[PanelInfo]] = &[
         "system",
         "System",
         "info",
-        &["about", "updates", "date", "time", "time zone", "users", "version", "hardware", "hostname", "firmware"],
+        &[
+            "about",
+            "updates",
+            "base images",
+            "date",
+            "time",
+            "time zone",
+            "users",
+            "version",
+            "hardware",
+            "hostname",
+            "firmware",
+        ],
     )],
 ];
 

@@ -361,6 +361,6 @@ button.side-ask-cancel {
   box-shadow: none;
 }
 button.side-ask-ok { border: 0; background: var(--accent); color: var(--accent-fg); }
-button.side-ask-ok:hover { background: #dcd6e6; }
+button.side-ask-ok:hover { background: #d4ff52; }
 button.side-ask-cancel { border: 1px solid var(--line-strong); background: transparent; color: var(--fg); }
 button.side-ask-cancel:hover { background: var(--surface-3); }

@@ -24,7 +24,7 @@ use super::wm;
 use crate::shell::Shell;
 use crate::wm::{Cmd, Top, Which};
 
-static BROWSER: &[u8] = include_bytes!("../../../../assets/brand/wadbrowser-icon-dark.svg");
+static BROWSER: &[u8] = include_bytes!("../../../../assets/brand/internet.svg");
 
 /// One tile: a window, or a wadspace's.
 #[derive(Debug, Clone, PartialEq)]
