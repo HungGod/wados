@@ -388,7 +388,7 @@ async fn restart(State(r): State<Arc<Remote>>, Extension(c): Extension<Caller>) 
     if r.app.profile != wad_config::Profile::System {
         return Err(Failure(ApiError::conflict("Only a machine restarts to update")));
     }
-    notice(&r, format!("{} is restarting {} into WadSpaces {}", c.name, r.app.machine.name, v.version));
+    notice(&r, format!("{} is restarting {} into WadOS {}", c.name, r.app.machine.name, v.version));
     tokio::spawn(async {
         tokio::time::sleep(Duration::from_secs(2)).await;
         let _ = tokio::process::Command::new("systemctl").arg("reboot").status().await;

@@ -874,7 +874,7 @@ wadd_device() {
     fi
     shot_on a a-10-trusted.png
     # Settings ▸ Accounts on B: the device among the trusted.
-    [[ -z "${STREAMS_ONLY}" ]] && app_shot b settings-accounts b-10-settings-accounts.png wados-settings --page accounts
+    [[ -z "${STREAMS_ONLY}" ]] && app_shot b settings-network b-10-settings-network.png wados-settings --page network
 }
 
 # ------------------------------------------------------------ 11. GitHub

@@ -1,7 +1,7 @@
 //! Settings ▸ Network (the spike's `panels/NetworkPanel.svelte`): the
-//! wire, a way to Wi-Fi, Tailscale as the VPN (it's set up in Accounts)
-//! and its exit node (one of my online machines this one's internet
-//! traffic goes out through, or none), and the proxy (off).
+//! wire, a way to Wi-Fi, and Tailscale: joining it and the devices on it
+//! (accounts.rs's [`Part::Tailscale`]), and its exit node (one of my online
+//! machines this one's internet traffic goes out through, or none).
 //!
 //! The network is wadd's `network` events (its exit node and what can be
 //! one too); Tailscale's state and the devices' names are its `tailnet` events.
@@ -15,12 +15,10 @@ use wad_gtk::kit::{self, Group, Row, Tone};
 use wad_proto::{Event, Network, Tailnet, TailnetState};
 use wad_wadd_client::Incoming;
 
-use super::accounts::state_word;
+use super::accounts::{Accounts, Part};
 use super::radio::{self, Core};
 use crate::link::Link;
 use crate::panel::{Ctx, Panel};
-
-pub const VPN_DESC: &str = "WadOS reaches your other machines and your phone over Tailscale.";
 
 /// The wire's row: its subtitle, and its address.
 pub fn wired(n: &Network) -> (String, Option<String>) {
@@ -71,18 +69,6 @@ pub fn exit_line(n: &Network, t: &Tailnet) -> String {
     }
 }
 
-/// Tailscale's row's subtitle.
-pub fn tailscale_line(n: &Network, t: &Tailnet) -> String {
-    if t.state != TailnetState::Running {
-        return state_word(t.state).into();
-    }
-    let mut s = format!("{} · {}", state_word(t.state), t.ip);
-    if let Some((name, _)) = exit_of(n, t) {
-        s.push_str(&format!(" · out through {name}"));
-    }
-    s
-}
-
 /// The exit node's choices: None, the online ones, and the one in use if it's offline.
 pub fn exit_options(n: &Network, t: &Tailnet) -> Vec<Opt<String>> {
     let mut o = vec![opt(String::new(), "None").hint("Straight out")];
@@ -107,11 +93,13 @@ pub struct NetworkPage {
     core: Rc<Core>,
     me: Weak<NetworkPage>,
     ctx: RefCell<Option<Ctx>>,
+    tailscale: Rc<Accounts>,
     pub state: RefCell<State>,
 }
 
 impl NetworkPage {
     pub fn new(link: Link) -> Rc<Self> {
+        let tailscale = Accounts::new(link.clone(), Part::Tailscale);
         let core = Core::new("Network", link);
         Rc::new_cyclic(|me: &Weak<NetworkPage>| {
             let w = me.clone();
@@ -120,7 +108,7 @@ impl NetworkPage {
                     m.draw();
                 }
             });
-            Self { core, me: me.clone(), ctx: RefCell::default(), state: RefCell::default() }
+            Self { core, me: me.clone(), ctx: RefCell::default(), tailscale, state: RefCell::default() }
         })
     }
 
@@ -170,8 +158,8 @@ impl NetworkPage {
         if !st.connected {
             col.append(&kit::hero(
                 "circle-alert",
-                "wadd isn't answering",
-                "Settings shows this machine's network once wadd, which runs it, answers.",
+                "WadOS isn't answering",
+                "This machine\'s network will show here once it does. If it doesn\'t, restart the computer.",
             ));
             return;
         }
@@ -210,22 +198,10 @@ impl NetworkPage {
         g.add(&row.root);
         col.append(&g.root);
 
-        let g = Group::new("VPN", VPN_DESC);
+        col.append(&self.tailscale.column);
+
+        let g = Group::new("", "");
         let running = t.state == TailnetState::Running;
-        let row = Row::new(
-            Some("network"),
-            if running { Tone::Accent } else { Tone::Plain },
-            "Tailscale",
-            &tailscale_line(&n, &t),
-        )
-        .named("vpn-tailscale");
-        let w = self.me.clone();
-        radio::nav_row(&row, move || {
-            if let Some(m) = w.upgrade() {
-                m.open("accounts");
-            }
-        });
-        g.add(&row.root);
         let exit = exit_of(&n, &t);
         let tone = match exit {
             Some((_, true)) => Tone::Accent,
@@ -244,14 +220,6 @@ impl NetworkPage {
         row.ctl.append(&choice.root);
         g.add(&row.root);
         col.append(&g.root);
-
-        let g = Group::new("Proxy", "");
-        g.add(
-            &Row::new(Some("globe"), Tone::Plain, "Network Proxy", "Connections go straight out")
-                .value("Off", false)
-                .root,
-        );
-        col.append(&g.root);
     }
 }
 
@@ -265,12 +233,14 @@ struct NetworkPanel(Rc<NetworkPage>);
 
 impl Panel for NetworkPanel {
     fn build(&self, _: &Ctx) -> gtk::Widget {
+        self.0.tailscale.draw();
         self.0.draw();
         self.0.core.page.root.clone().upcast()
     }
 
     fn on_event(&self, _: &Ctx, i: &Incoming) {
         let p = &self.0;
+        p.tailscale.on_event(i);
         let changed = match i {
             Incoming::Event(e) => {
                 let was = std::mem::replace(&mut p.state.borrow_mut().connected, true);
@@ -305,6 +275,7 @@ impl Panel for NetworkPanel {
     }
 
     fn dump(&self, _: &gtk::Widget) -> String {
+        self.0.tailscale.draw();
         self.0.draw();
         radio::dump(&self.0.core.page.root.clone().upcast())
     }
@@ -366,7 +337,6 @@ mod tests {
         assert_eq!(exit_options(&n, &t).len(), 2);
         n.exit_node = Some("nDesk".into());
         assert_eq!(exit_line(&n, &t), "Your internet traffic goes out through Desk");
-        assert_eq!(tailscale_line(&n, &t), "Connected · 100.64.0.1 · out through Desk");
         // Offline: still the choice it is, marked so.
         n.exit_node = Some("nNas".into());
         assert_eq!(exit_line(&n, &t), "NAS is offline: nothing gets out until it’s back, or you pick another");
@@ -377,6 +347,5 @@ mod tests {
         assert_eq!(exit_line(&n, &t), "None of your machines is online right now");
         let off = Tailnet { state: TailnetState::NeedsLogin, ..t };
         assert_eq!(exit_line(&n, &off), "Join Tailscale to send your traffic through another of your machines");
-        assert_eq!(tailscale_line(&n, &off), "Not signed in");
     }
 }

@@ -633,7 +633,7 @@ impl Updates for Sample {
             }
             st.updates.available.clone().ok_or_else(|| ApiError::conflict("Nothing to apply: it's up to date"))?
         };
-        let title = format!("Updating WadSpaces to {}", next.version);
+        let title = format!("Updating WadOS to {}", next.version);
         let job = me.jobs.create(JobKind::Update, &title, "wados", &labelled(proto::updates::APPLY));
         me.change_updates(|u| u.job = Some(job.clone()));
         let stages = proto::updates::APPLY.iter().map(|(s, _)| s.to_string()).collect();
@@ -656,7 +656,7 @@ impl Updates for Sample {
                 });
                 me.notice(
                     Level::Ok,
-                    format!("WadSpaces {} is ready", next.version),
+                    format!("WadOS {} is ready", next.version),
                     "Restart to start it.",
                     "download",
                     Some(NoticeAction::new("Restart", "power.restart", &[])),
@@ -687,7 +687,7 @@ impl Updates for Sample {
             }
             u.staged = None;
         });
-        let title = format!("WadSpaces {} won't be applied", was.version);
+        let title = format!("WadOS {} won't be applied", was.version);
         me.notice(Level::Info, title, &format!("This machine stays on {booted}."), "x", None, false);
         Ok(u)
     }
@@ -709,7 +709,7 @@ impl Updates for Sample {
         let u = me.change_updates(|u| u.staged = Some(back.clone()));
         me.notice(
             Level::Info,
-            format!("WadSpaces {} is staged", back.version),
+            format!("WadOS {} is staged", back.version),
             "Restart to go back to it.",
             "rotate-ccw",
             Some(NoticeAction::new("Restart", "power.restart", &[])),

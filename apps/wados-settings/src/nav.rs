@@ -19,7 +19,12 @@ const fn p(id: &'static str, label: &'static str, icon: &'static str, keywords: 
 pub const GROUPS: &[&[PanelInfo]] = &[
     &[
         p("wifi", "Wi-Fi", "wifi", &["wireless", "network", "ssid", "airplane", "password", "hotspot"]),
-        p("network", "Network", "network", &["wired", "ethernet", "cable", "vpn", "tailscale", "proxy"]),
+        p(
+            "network",
+            "Network",
+            "network",
+            &["wired", "ethernet", "cable", "vpn", "tailscale", "tailnet", "devices", "trust", "exit node"],
+        ),
         p("bluetooth", "Bluetooth", "bluetooth", &["headphones", "mouse", "keyboard", "controller", "pair", "devices"]),
     ],
     &[
@@ -69,12 +74,7 @@ pub const GROUPS: &[&[PanelInfo]] = &[
         ),
     ],
     &[
-        p(
-            "accounts",
-            "Accounts",
-            "users",
-            &["wadspaces", "sign in", "github", "tailscale", "tailnet", "devices", "trust", "phone", "secret files"],
-        ),
+        p("accounts", "Accounts", "users", &["wadspaces", "sign in", "github", "phone", "secret files"]),
         p("storage", "Storage", "hard-drive", &["disk", "space", "clean up", "base images", "wadspaces", "usage"]),
     ],
     &[
@@ -134,8 +134,8 @@ const ALIASES: &[(&str, &str, Option<&str>)] = &[
     ("lock-screen", "lock", None),
     ("lockscreen", "lock", None),
     ("password", "lock", None),
-    ("tailscale", "accounts", None),
-    ("tailnet", "accounts", None),
+    ("tailscale", "network", None),
+    ("tailnet", "network", None),
     ("github", "accounts", None),
     ("wadspaces", "accounts", None),
     ("online", "accounts", None),
@@ -224,7 +224,7 @@ mod tests {
     fn pages_resolve_by_id_or_alias() {
         assert_eq!(resolve("accounts", None), Some(("accounts", None)));
         assert_eq!(resolve("Accounts", None), Some(("accounts", None)));
-        assert_eq!(resolve("tailscale", None), Some(("accounts", None)));
+        assert_eq!(resolve("tailscale", None), Some(("network", None)));
         assert_eq!(resolve("night-light", None), Some(("displays", None)));
         assert_eq!(resolve("updates", None), Some(("system", Some("updates"))));
         assert_eq!(resolve("date-time", None), Some(("system", Some("datetime"))));

@@ -5,7 +5,8 @@
 //! - **Leftovers**: Clean Up (a Cleanup job; what it freed is wadd's notice);
 //! - **Wadspaces**: each of this machine's, biggest first, its image and
 //!   what it keeps, and whether it's built;
-//! - **Base Images**: each with its reference, when it was refreshed and its size.
+//! - **Base Images**: each with its reference, when it was refreshed and its size;
+//!   Refresh now.
 //!
 //! wadd's `storage` event says the disk; the bases come from `GET
 //! /v1/bases` (again when a refresh or a cleanup ends); the wadspaces'
@@ -68,6 +69,8 @@ pub struct State {
     /// This machine's wadspaces' names, by id.
     pub names: HashMap<String, String>,
     pub cleanup: Option<JobInfo>,
+    /// The base images' refresh, under way or the last one.
+    pub pull: Option<JobInfo>,
 }
 
 impl State {
@@ -84,11 +87,16 @@ impl State {
             }
             Event::Job { job } if job.job.kind == JobKind::Cleanup => self.cleanup = Some((**job).clone()),
             Event::Job { job } if job.job.kind == JobKind::Pull => {
-                return (false, !matches!(job.job.status, JobStatus::Running | JobStatus::Queued));
+                self.pull = Some((**job).clone());
+                return (true, !self.refreshing());
             }
             _ => return (false, false),
         }
         (true, false)
+    }
+
+    pub fn refreshing(&self) -> bool {
+        self.pull.as_ref().is_some_and(|j| matches!(j.job.status, JobStatus::Running | JobStatus::Queued))
     }
 
     pub fn cleaning(&self) -> bool {
@@ -184,6 +192,25 @@ impl StoragePanel {
         );
     }
 
+    fn refresh_bases(&self) {
+        self.note.set_visible(false);
+        let w = self.me.clone();
+        self.link.call(
+            |wadd| async move { wadd.refresh_bases().await },
+            move |r| {
+                let Some(m) = w.upgrade() else { return };
+                match r {
+                    Ok(j) => m.state.borrow_mut().pull = Some(j),
+                    Err(e) => {
+                        m.note.set_label(&e.message);
+                        m.note.set_visible(true);
+                    }
+                }
+                m.queue_draw();
+            },
+        );
+    }
+
     fn clean_up(&self) {
         self.asking.set(true);
         self.note.set_visible(false);
@@ -215,8 +242,8 @@ impl StoragePanel {
         if !st.connected {
             column.append(&kit::hero(
                 "circle-alert",
-                "wadd isn't answering",
-                "Settings shows this machine's disk once wadd, which keeps its images, answers.",
+                "WadOS isn't answering",
+                "This machine\'s disk will show here once it does. If it doesn\'t, restart the computer.",
             ));
             return;
         }
@@ -286,9 +313,32 @@ impl StoragePanel {
         if let Some(b) = &st.bases {
             let g = Group::new(
                 "Base Images",
-                "The Fedora 44 images every wadspace is built on; refreshed every 15 minutes.",
+                "The Fedora 44 images every wadspace is built on; a newer one is looked for once a day.",
             );
             g.root.set_widget_name("group-bases");
+            let busy = st.refreshing();
+            let refresh = kit::button(
+                if busy { "Refreshing…" } else { "Refresh now" },
+                Variant::Secondary,
+                Some("refresh-cw"),
+                true,
+            );
+            refresh.set_widget_name("bases-refresh");
+            refresh.set_sensitive(!busy);
+            let w = self.me.clone();
+            refresh.connect_clicked(move |b| {
+                b.set_sensitive(false);
+                if let Some(m) = w.upgrade() {
+                    m.refresh_bases();
+                }
+            });
+            g.suffix.append(&refresh);
+            if let Some(j) = st.pull.as_ref().filter(|j| busy || j.job.status == JobStatus::Error) {
+                let inset =
+                    gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["kit-inset"]).build();
+                inset.append(&kit::stages(&j.job, None));
+                g.add(&inset);
+            }
             let now = glib::real_time() / 1000;
             for (i, base) in b.bases.iter().enumerate() {
                 let present = !base.missing;

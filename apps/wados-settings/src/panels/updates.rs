@@ -1,20 +1,16 @@
 //! Settings ▸ System ▸ Updates (the spike's Updates app, `apps/updates/`:
 //! `Updates.svelte` and `status.ts`), as a page of System's:
 //!
-//! - **WadSpaces itself**: what's booted, when it last looked; then where
+//! - **WadOS itself**: what's booted, when it last looked; then where
 //!   its update is: up to date (Check now), checking, downloading (Cancel),
 //!   staging, ready (Later, Restart now, Don't apply it), available (one
 //!   turned down, or the sample's: Download), offline (Try again), or the
 //!   download failed (Retry). The version before, with Roll back (asked
 //!   first).
-//! - **Base images**: what every wadspace is built on, each one's size and
-//!   when it was refreshed (or its progress while it is), when the next
-//!   refresh is, Refresh now; a refresh that failed, with Retry.
-//!
-//! wadd's `updates` event says where the update is, its Update and Pull
-//! jobs how far they are; the bases come from `GET /v1/bases` (again when
-//! a refresh ends). Restart now asks logind (`Reboot`, interactive), as the
-//! shell's Restart does (`WADOS_LOGIND_DRY_RUN=1`: it doesn't).
+//! wadd's `updates` event says where the update is, its Update job how far
+//! it is. (The base images are Storage's.) Restart now asks logind
+//! (`Reboot`, interactive), as the shell's Restart does
+//! (`WADOS_LOGIND_DRY_RUN=1`: it doesn't).
 //!
 //! The spike's made-up release notes aren't here: there are none to show.
 //!
@@ -34,7 +30,7 @@ use wad_gtk::Icon;
 use wad_gtk::form;
 use wad_gtk::kit::{self, Tone, Variant};
 use wad_model::{Job, JobKind, JobStatus, PartState};
-use wad_proto::{Bases, Event, JobInfo, SignInRequest, UpdateSource, Updates, Version};
+use wad_proto::{Event, JobInfo, SignInRequest, UpdateSource, Updates, Version};
 use wad_wadd_client::{Failure, Incoming};
 
 use crate::link::Link;
@@ -42,7 +38,7 @@ use crate::panel::Ctx;
 
 // ------------------------------------------------------------ what it reads (status.ts)
 
-/// Where WadSpaces' own update is (`status.ts`'s `HostPhase`, and two of
+/// Where WadOS' own update is (`status.ts`'s `HostPhase`, and two of
 /// wadd's: one available that isn't downloading, a machine bootc doesn't run).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -84,18 +80,6 @@ pub fn phase(u: &Updates, job: Option<&Job>) -> Phase {
         Phase::Available
     } else {
         Phase::Current
-    }
-}
-
-/// "in 5 h", "in 20 min", "soon".
-pub fn until(now_ms: i64, at_ms: i64) -> String {
-    let s = (at_ms - now_ms) as f64 / 1000.0;
-    if s < 60.0 {
-        "soon".into()
-    } else if s < 3600.0 {
-        format!("in {} min", (s / 60.0).round() as i64)
-    } else {
-        format!("in {} h", (s / 3600.0).round() as i64)
     }
 }
 
@@ -189,7 +173,7 @@ pub fn staged_is_back(u: &Updates) -> bool {
 pub fn rollback_text(u: &Updates) -> Option<(String, String)> {
     let r = u.rollback.as_ref()?;
     let mut text = format!(
-        "WadSpaces {} is staged and applies when this machine restarts. {} stays as the previous version, so you can come back to it.",
+        "WadOS {} applies when this machine restarts. {} stays as the previous version, so you can come back to it.",
         r.version, u.booted.version
     );
     if let Some(s) = &u.staged {
@@ -209,8 +193,7 @@ pub fn now_ms() -> i64 {
 pub struct State {
     pub connected: bool,
     pub updates: Option<Updates>,
-    pub bases: Option<Bases>,
-    /// The Update and Pull jobs, by id.
+    /// The Update jobs, by id.
     pub jobs: IndexMap<String, JobInfo>,
     /// Signed in to WadSpaces (None until wadd says).
     pub signed_in: Option<bool>,
@@ -224,24 +207,18 @@ pub enum Go {
 }
 
 impl State {
-    /// One of wadd's events: true if the page shows what it changed; and
-    /// whether the bases should be asked for again (a refresh ended).
-    pub fn apply(&mut self, e: &Event) -> (bool, bool) {
+    /// One of wadd's events: true if the page shows what it changed.
+    pub fn apply(&mut self, e: &Event) -> bool {
         match e {
             Event::Updates(u) => self.updates = Some((**u).clone()),
-            Event::Job { job } if matches!(job.job.kind, JobKind::Update | JobKind::Pull) => {
-                let ended = job.job.kind == JobKind::Pull
-                    && !live(&job.job)
-                    && self.jobs.get(&job.job.id).is_some_and(|j| live(&j.job));
+            Event::Job { job } if job.job.kind == JobKind::Update => {
                 self.jobs.insert(job.job.id.clone(), (**job).clone());
-                return (true, ended);
             }
-            Event::JobGone { id } => return (self.jobs.shift_remove(id).is_some(), false),
-            Event::Storage(_) => return (false, true),
+            Event::JobGone { id } => return self.jobs.shift_remove(id).is_some(),
             Event::Github { account } => self.signed_in = Some(account.is_some()),
-            _ => return (false, false),
+            _ => return false,
         }
-        (true, false)
+        true
     }
 
     /// Updating by hand asks for a sign-in first: signed out, for sure.
@@ -260,19 +237,6 @@ impl State {
     /// The last Update job, whatever became of it.
     pub fn last_host_job(&self) -> Option<&Job> {
         self.jobs.values().rev().find(|j| j.job.kind == JobKind::Update).map(|j| &j.job)
-    }
-
-    pub fn pull(&self) -> Option<&Job> {
-        self.jobs.values().rev().find(|j| j.job.kind == JobKind::Pull && live(&j.job)).map(|j| &j.job)
-    }
-
-    pub fn pull_failed(&self) -> Option<&Job> {
-        self.jobs
-            .values()
-            .rev()
-            .find(|j| j.job.kind == JobKind::Pull)
-            .map(|j| &j.job)
-            .filter(|j| j.status == JobStatus::Error)
     }
 }
 
@@ -312,11 +276,7 @@ button.upd-link:hover { color: var(--fg); }
 .upd-prev { padding-top: 12px; border-top: 1px solid var(--line); }
 .upd-prev > wad-icon { color: var(--muted); }
 .upd-tag { font-size: 11px; padding: 2px 8px; border-radius: 99px; background-color: var(--warn-soft); color: var(--warn); }
-.upd-bases { border: 1px solid var(--line); border-radius: 12px; }
 .upd-sources { margin-top: 2px; }
-.upd-base { padding: 10px 14px; background-color: var(--surface); }
-.upd-base + .upd-base { border-top: 1px solid var(--line); }
-.upd-missing { color: var(--warn); }
 "#;
 
 /// Bold in the text's colour (`--fg`), as the spike's `<b>`.
@@ -472,20 +432,16 @@ pub fn updates_page(ctx: &Ctx) -> Rc<UpdatesPage> {
 impl UpdatesPage {
     /// Each of wadd's events (System's `on_event` hands them on).
     pub fn on_event(&self, i: &Incoming) {
-        let (changed, bases) = match i {
+        let changed = match i {
             Incoming::Event(e) => {
                 let mut st = self.state.borrow_mut();
                 let was = st.connected;
                 st.connected = true;
-                let (c, b) = st.apply(e);
-                (c || !was, b || !was)
+                st.apply(e) || !was
             }
-            Incoming::Disconnected => (std::mem::replace(&mut self.state.borrow_mut().connected, false), false),
-            Incoming::Other(..) => (false, false),
+            Incoming::Disconnected => std::mem::replace(&mut self.state.borrow_mut().connected, false),
+            Incoming::Other(..) => false,
         };
-        if bases {
-            self.fetch_bases();
-        }
         if changed {
             self.queue_draw();
         }
@@ -499,28 +455,13 @@ impl UpdatesPage {
     /// It knows what it shows (`--dump` waits for it).
     pub fn ready(&self) -> bool {
         let st = self.state.borrow();
-        st.connected && st.updates.is_some() && st.bases.is_some()
+        st.connected && st.updates.is_some()
     }
 
     /// What it shows, in words.
     pub fn dump(&self) -> String {
         self.draw();
         crate::panel::dump_labels(&self.root)
-    }
-
-    fn fetch_bases(&self) {
-        let w = self.me.clone();
-        self.link.call(
-            |wadd| async move { wadd.bases().await },
-            move |r| {
-                let Some(m) = w.upgrade() else { return };
-                match r {
-                    Ok(b) => m.state.borrow_mut().bases = Some(b),
-                    Err(e) => tracing::debug!("bases: {}", e.message),
-                }
-                m.queue_draw();
-            },
-        );
     }
 
     /// Drawn again on the next idle (a burst of events is one draw).
@@ -644,17 +585,14 @@ impl UpdatesPage {
         if !st.connected {
             self.column.append(&kit::hero(
                 "circle-alert",
-                "wadd isn't answering",
-                "Settings shows this machine's updates once wadd, which keeps them, answers.",
+                "WadOS isn't answering",
+                "This machine\'s updates will show here once it does. If it doesn\'t, restart the computer.",
             ));
             return;
         }
         self.column.append(&self.note);
         if let Some(u) = &st.updates {
             self.column.append(&self.host(&st, u));
-        }
-        if let Some(b) = &st.bases {
-            self.column.append(&self.bases(&st, b));
         }
     }
 
@@ -664,25 +602,19 @@ impl UpdatesPage {
         let job = st.host_job();
         let ph = phase(u, job);
         let checked = kit::ago(now, u.checked_at.unwrap_or(0));
-        let title = if u.booted.version.is_empty() {
-            "WadSpaces".to_string()
-        } else {
-            format!("WadSpaces {}", u.booted.version)
-        };
+        let title =
+            if u.booted.version.is_empty() { "WadOS".to_string() } else { format!("WadOS {}", u.booted.version) };
         let check = (ph == Phase::Current).then(|| self.check_button());
-        c.append(&head("monitor-cog", &title, &format!("Fedora 44 · bootc · Checked {checked}"), check.as_ref()));
-        // Where a newer one is looked for: GitHub's CI builds, this
-        // machine's own (the WadOS wadspace builds them), or the ones that
-        // wadspace pushed to GitHub's registry.
+        c.append(&head("monitor-cog", &title, &format!("Fedora 44 · Checked {checked}"), check.as_ref()));
         c.append(&self.source_row(u));
         if ph != Phase::Downloading {
             self.seen.set(None);
         }
         match ph {
-            Phase::Current => c.append(&state_line(Some("check"), "WadSpaces is up to date.", true)),
+            Phase::Current => c.append(&state_line(Some("check"), "WadOS is up to date.", true)),
             Phase::Checking => c.append(&state_line(
                 None,
-                &format!("Checking {} for a newer WadSpaces…", registry_of(&u.booted.image)),
+                &format!("Checking {} for a newer WadOS…", registry_of(&u.booted.image)),
                 false,
             )),
             Phase::Downloading => {
@@ -694,7 +626,7 @@ impl UpdatesPage {
                 let p = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
                 let line = gtk::Box::builder().spacing(12).build();
                 let what = u.available.as_ref().map(|a| a.version.clone()).unwrap_or_default();
-                let l = kit::label(&format!("Downloading WadSpaces {what}"), &[]);
+                let l = kit::label(&format!("Downloading WadOS {what}"), &[]);
                 l.set_hexpand(true);
                 line.append(&l);
                 let cancel = kit::button("Cancel", Variant::Ghost, None, true);
@@ -722,9 +654,9 @@ impl UpdatesPage {
                     .get(j.cursor)
                     .map_or(0.0, |s| if s.state == PartState::Done { 1.0 } else { j.progress.clamp(0.0, 1.0) });
                 let p = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-                p.append(&kit::label("Staging it for the next start…", &[]));
+                p.append(&kit::label("Getting it ready for the next start…", &[]));
                 p.append(&progress(done));
-                p.append(&small("Writing the new deployment beside the running one."));
+                p.append(&small("It’s put beside the version that’s running, which stays as it is."));
                 c.append(&p);
             }
             Phase::Ready => {
@@ -751,16 +683,13 @@ impl UpdatesPage {
                     c.append(&notice(
                         "accent",
                         if back { "rotate-ccw" } else { "download" },
-                        &format!(
-                            "<b>WadSpaces {} is ready:</b> it applies when this machine restarts.",
-                            esc(&s.version)
-                        ),
+                        &format!("<b>WadOS {} is ready:</b> it applies when this machine restarts.", esc(&s.version)),
                         &[later, restart],
                     ));
                 } else {
                     c.append(&state_line(
                         Some("clock"),
-                        &format!("WadSpaces {} applies the next time this machine restarts.", s.version),
+                        &format!("WadOS {} applies the next time this machine restarts.", s.version),
                         false,
                     ));
                 }
@@ -789,7 +718,7 @@ impl UpdatesPage {
                     "accent",
                     "download",
                     &format!(
-                        "<b>WadSpaces {} is available.</b> It downloads and gets ready for the next start.",
+                        "<b>WadOS {} is available.</b> It downloads and gets ready for the next start.",
                         esc(&a.version)
                     ),
                     &[get],
@@ -825,7 +754,7 @@ impl UpdatesPage {
             }
             Phase::Unmanaged => c.append(&state_line(
                 Some("circle-alert"),
-                u.error.as_deref().unwrap_or("This machine doesn't update through bootc"),
+                u.error.as_deref().unwrap_or("This machine doesn't update itself"),
                 false,
             )),
         }
@@ -842,8 +771,11 @@ impl UpdatesPage {
             grow.append(&small("Kept so this machine can go back to it."));
             row.append(&grow);
             if u.staged.as_ref().is_some_and(|s| same(s, Some(r))) {
-                let tag =
-                    gtk::Label::builder().label("Staged").css_classes(["upd-tag"]).valign(gtk::Align::Center).build();
+                let tag = gtk::Label::builder()
+                    .label("Next start")
+                    .css_classes(["upd-tag"])
+                    .valign(gtk::Align::Center)
+                    .build();
                 row.append(&tag);
             } else {
                 let b = kit::button("Roll back", Variant::Quiet, None, true);
@@ -863,48 +795,44 @@ impl UpdatesPage {
         c
     }
 
-    /// "Where updates come from": the three sources, the chosen one lit.
+    /// Where updates come from: the published ones, or this machine's own
+    /// builds. (What the WadOS wadspace pushed is the published image too.)
     fn source_row(self: &UpdatesPage, u: &Updates) -> gtk::Box {
         let row = gtk::Box::builder().spacing(6).css_classes(["upd-sources"]).build();
+        let local = u.source == UpdateSource::Local;
         let what = [
-            (UpdateSource::Github, "GitHub", "The builds CI makes (ghcr.io/hunggod/wados-host)"),
-            (UpdateSource::Local, "This machine", "What the WadOS wadspace builds here (host/build.sh image)"),
-            (UpdateSource::Pushed, "Pushed to GitHub", "What the WadOS wadspace pushed to ghcr.io/hunggod/wados-host"),
+            (
+                UpdateSource::Github,
+                !local,
+                "Published",
+                "update-source-github",
+                "What’s released to every WadOS machine",
+            ),
+            (
+                UpdateSource::Local,
+                local,
+                "Built on this machine",
+                "update-source-local",
+                "What you build here, in the WadOS wadspace",
+            ),
         ];
-        for (source, name, tip) in what {
-            let b = kit::button(name, if u.source == source { Variant::Primary } else { Variant::Quiet }, None, true);
+        for (source, on, name, id, tip) in what {
+            let b = kit::button(name, if on { Variant::Primary } else { Variant::Quiet }, None, true);
             b.set_tooltip_text(Some(tip));
-            b.set_widget_name(&format!(
-                "update-source-{}",
-                match source {
-                    UpdateSource::Github => "github",
-                    UpdateSource::Local => "local",
-                    UpdateSource::Pushed => "pushed",
-                }
-            ));
-            if u.source != source {
+            b.set_widget_name(id);
+            if !on {
                 self.act(&b, "source", move |w| async move { w.update_source(source).await });
             }
             row.append(&b);
         }
-        // What the other sources have, when it's known (one's own build is
-        // known without a look: it's podman's, here).
-        let mut note = vec![];
-        if u.source != UpdateSource::Local
-            && let Some(l) = &u.local
-        {
-            note.push(format!("This machine has {}", l.version));
-        }
-        if u.source != UpdateSource::Pushed
-            && let Some(p) = &u.pushed
-        {
-            note.push(format!("Pushed: {}", p.version));
-        }
-        if u.source == UpdateSource::Local && u.local.is_none() {
-            note.push("Nothing built here yet: build it in the WadOS wadspace".into());
-        }
-        if !note.is_empty() {
-            row.append(&small(&note.join(" · ")));
+        // What this machine has built is known without choosing it.
+        let note = match &u.local {
+            Some(l) if !local => Some(format!("Built here: {}", l.version)),
+            None if local => Some("Nothing built here yet: build it in the WadOS wadspace".into()),
+            _ => None,
+        };
+        if let Some(n) = note {
+            row.append(&small(&n));
         }
         row
     }
@@ -975,82 +903,6 @@ impl UpdatesPage {
             }
         });
     }
-
-    fn bases(&self, st: &State, b: &Bases) -> gtk::Box {
-        let c = card("update-bases");
-        let now = now_ms();
-        let pull = st.pull();
-        let mut sub = "What every wadspace is built on. Refreshes once a day".to_string();
-        if let (Some(at), None) = (b.next_refresh_at, pull) {
-            sub.push_str(&format!(", next {}", until(now, at)));
-        }
-        sub.push('.');
-        let refresh = kit::button("Refresh now", Variant::Secondary, Some("refresh-cw"), true);
-        refresh.set_widget_name("bases-refresh");
-        self.act(&refresh, "refresh", |w| async move { w.refresh_bases().await });
-        if pull.is_some() {
-            refresh.set_sensitive(false);
-        }
-        c.append(&head("layers", "Base images", &sub, Some(&refresh)));
-        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["upd-bases"]).build();
-        list.set_overflow(gtk::Overflow::Hidden);
-        for (i, base) in b.bases.iter().enumerate() {
-            let s = pull.and_then(|j| j.stages.iter().find(|s| s.id == format!("base-{i}")));
-            let row = gtk::Box::builder().spacing(14).css_classes(["upd-base"]).build();
-            row.set_widget_name(&format!("base-{i}"));
-            let grow = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).build();
-            grow.append(&kit::label(&base.name, &[]));
-            grow.append(&gtk::Label::builder().label(&base.image).xalign(0.0).css_classes(["upd-code"]).build());
-            row.append(&grow);
-            let size = gtk::Label::builder()
-                .label(base.size.map(bytes).unwrap_or_default())
-                .xalign(1.0)
-                .css_classes(["upd-small"])
-                .valign(gtk::Align::Center)
-                .build();
-            size.set_size_request(64, -1);
-            row.append(&size);
-            let when = gtk::Box::builder().spacing(8).halign(gtk::Align::End).valign(gtk::Align::Center).build();
-            when.set_size_request(150, -1);
-            match s.map(|s| s.state) {
-                Some(PartState::Working) => {
-                    let s = s.expect("a stage");
-                    let part = if s.bytes > 0 { s.done as f64 / s.bytes as f64 } else { 0.0 };
-                    let p = progress(part);
-                    p.set_size_request(100, -1);
-                    when.append(&p);
-                    when.append(&small(&format!("{}%", (part * 100.0).round() as u32)));
-                }
-                Some(PartState::Waiting) => when.append(&small("Waiting")),
-                _ if base.missing => {
-                    let l = small("Missing");
-                    l.add_css_class("upd-missing");
-                    when.append(&l);
-                }
-                _ => when.append(&small(&format!("Refreshed {}", kit::ago(now, base.refreshed_at.unwrap_or(0))))),
-            }
-            // At its end, as the spike's (justify-content: flex-end).
-            if let Some(l) = when.first_child().and_then(|c| c.downcast::<gtk::Label>().ok()) {
-                l.set_hexpand(true);
-                l.set_xalign(1.0);
-            }
-            when.set_hexpand(false);
-            row.append(&when);
-            list.append(&row);
-        }
-        c.append(&list);
-        if let (Some(f), None) = (st.pull_failed(), pull) {
-            let retry = kit::button("Retry", Variant::Secondary, Some("refresh-cw"), true);
-            self.act(&retry, "refresh", |w| async move { w.refresh_bases().await });
-            c.append(&notice(
-                "danger",
-                "circle-alert",
-                &format!("<b>The base images didn’t refresh.</b> {}", esc(f.error.as_deref().unwrap_or_default())),
-                &[retry],
-            ));
-        }
-        c
-    }
 }
 
 #[cfg(test)]
@@ -1066,7 +918,7 @@ mod tests {
     fn updating_by_hand_asks_for_a_sign_in_only_when_signed_out() {
         let mut st = State::default();
         assert!(!st.asks_to_sign_in(), "not known yet");
-        assert_eq!(st.apply(&Event::Github { account: None }), (true, false));
+        assert!(st.apply(&Event::Github { account: None }));
         assert!(st.asks_to_sign_in());
         let account = wad_proto::GithubAccount { login: "sam".into(), name: "Sam".into(), scopes: vec![] };
         st.apply(&Event::Github { account: Some(account) });
@@ -1131,7 +983,7 @@ mod tests {
         assert_eq!(title, "Roll back to 44.20261014.0?");
         assert_eq!(
             text,
-            "WadSpaces 44.20261014.0 is staged and applies when this machine restarts. 44.20261021.0 stays as the previous version, so you can come back to it."
+            "WadOS 44.20261014.0 applies when this machine restarts. 44.20261021.0 stays as the previous version, so you can come back to it."
         );
         let staged = json!({"version": "44.20261028.0", "image": "x", "digest": "sha256:n"});
         let (_, text) = rollback_text(&updates(json!({"rollback": before, "staged": staged}))).unwrap();
@@ -1155,10 +1007,7 @@ mod tests {
     }
 
     #[test]
-    fn says_when_the_next_refresh_is_and_how_much() {
-        assert_eq!(until(0, 30_000), "soon");
-        assert_eq!(until(0, 20 * 60_000), "in 20 min");
-        assert_eq!(until(0, 5 * 3_600_000), "in 5 h");
+    fn says_how_much_and_how_long() {
         assert_eq!(bytes(512), "512 B");
         assert_eq!(bytes(600 * 1_048_576), "600 MB");
         assert_eq!(bytes(1_288_490_189), "1.20 GB");
@@ -1172,17 +1021,13 @@ mod tests {
     fn the_state_takes_its_events() {
         let mut s = State::default();
         let u = updates(json!({}));
-        assert_eq!(s.apply(&Event::Updates(Box::new(u))), (true, false));
-        let pull = |status: &str| {
-            serde_json::from_value::<JobInfo>(json!({"id": "p", "kind": "pull", "status": status, "title": "t",
-                "subject": "bases", "stages": [], "cursor": 0, "progress": 0.0, "doneBytes": 0, "totalBytes": 0, "startedAt": 1,
-                "source": "machine", "lineCount": 0}))
-            .unwrap()
-        };
-        assert_eq!(s.apply(&Event::Job { job: Box::new(pull("running")) }), (true, false));
-        assert!(s.pull().is_some());
-        // A refresh ended: the bases are asked for again.
-        assert_eq!(s.apply(&Event::Job { job: Box::new(pull("error")) }), (true, true));
-        assert!(s.pull().is_none() && s.pull_failed().is_some());
+        assert!(s.apply(&Event::Updates(Box::new(u))));
+        let update = Box::new(serde_json::from_value::<JobInfo>(json!({"id": "p", "kind": "update", "status": "running",
+            "title": "t", "subject": "wados", "stages": [], "cursor": 0, "progress": 0.0, "doneBytes": 0, "totalBytes": 0,
+            "startedAt": 1, "source": "machine", "lineCount": 0}))
+        .unwrap());
+        assert!(s.apply(&Event::Job { job: update }));
+        assert!(s.host_job().is_some());
+        assert!(s.apply(&Event::JobGone { id: "p".into() }) && s.host_job().is_none());
     }
 }

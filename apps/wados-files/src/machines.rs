@@ -40,7 +40,7 @@ impl Files {
             let hero = kit::hero("network", "Join your tailnet to see your other machines", body);
             let b = kit::button("Tailscale settings", Variant::Primary, Some("network"), false);
             b.set_halign(gtk::Align::Center);
-            b.connect_clicked(|_| open_accounts());
+            b.connect_clicked(|_| open_tailscale());
             hero.append(&b);
             self.body.append(&hero);
             return String::new();
@@ -178,7 +178,7 @@ impl Files {
                     }
                 })
             }),
-            ("network", "Tailscale settings", None, Box::new(open_accounts)),
+            ("network", "Tailscale settings", None, Box::new(open_tailscale)),
         ];
         for (icon, label, hint, run) in items {
             let r = gtk::Box::builder().spacing(10).build();
@@ -495,9 +495,9 @@ fn device_icon(k: wad_proto::DeviceKind) -> &'static str {
     }
 }
 
-/// Settings ▸ Accounts (its window, if it's open).
-pub(crate) fn open_accounts() {
-    let args = ["wados-settings", "--page", "accounts"].map(std::ffi::OsStr::new);
+/// Tailscale, in Settings ▸ Network (its window, if it's open).
+pub(crate) fn open_tailscale() {
+    let args = ["wados-settings", "--page", "tailscale"].map(std::ffi::OsStr::new);
     if let Err(e) = gtk::gio::Subprocess::newv(&args, gtk::gio::SubprocessFlags::NONE) {
         tracing::warn!("wados-settings: {e}");
     }

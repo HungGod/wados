@@ -343,8 +343,8 @@ impl BluetoothPage {
             self.toggle.root.set_visible(false);
             col.append(&kit::hero(
                 "circle-alert",
-                "wadd isn't answering",
-                "Settings shows this machine's Bluetooth once wadd, which runs it, answers.",
+                "WadOS isn't answering",
+                "This machine\'s Bluetooth will show here once it does. If it doesn\'t, restart the computer.",
             ));
             return;
         }

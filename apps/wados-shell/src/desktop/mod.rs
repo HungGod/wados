@@ -2023,7 +2023,7 @@ impl Desktop {
             MenuItem::new("open", "Open", "folder-open", self.on(|m| m.open_key("machines"))).entry(),
             MenuItem::new("tailscale", "Tailscale settings", "network", {
                 let s = self.shell.clone();
-                move || crate::peers::open_app(&s, &["wados-settings", "--page", "accounts"])
+                move || crate::peers::open_app(&s, &["wados-settings", "--page", "tailscale"])
             })
             .entry(),
         ]

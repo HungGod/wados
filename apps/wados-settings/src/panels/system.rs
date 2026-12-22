@@ -246,22 +246,6 @@ fn firmware() -> String {
     }
 }
 
-fn kata() -> String {
-    for p in ["/usr/bin/kata-runtime", "/usr/local/bin/kata-runtime"] {
-        if let Ok(o) = std::process::Command::new(p).arg("--version").output()
-            && o.status.success()
-        {
-            let s = String::from_utf8_lossy(&o.stdout);
-            return s
-                .split_whitespace()
-                .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
-                .unwrap_or("Installed")
-                .to_string();
-        }
-    }
-    "Not available".into()
-}
-
 /// Who's signed in: login, full name, an administrator (in wheel).
 fn me() -> (String, String, bool) {
     let login = glib::user_name().to_string_lossy().into_owned();
@@ -366,13 +350,13 @@ impl System {
     fn lines(&self) {
         let Some(ui) = self.ui() else { return };
         let v = self.version();
-        parts::set_subtitle(&ui.about_row, &format!("{} · WadSpaces {v}", self.name()));
+        parts::set_subtitle(&ui.about_row, &format!("{} · WadOS {v}", self.name()));
         ui.device.set_label(&self.name());
         ui.version.set_label(&v);
-        ui.version_hero.set_label(&format!("WadSpaces {v}"));
+        ui.version_hero.set_label(&format!("WadOS {v}"));
         let line = match self.updates.state.borrow().updates.clone() {
-            Some(u) => format!("WadSpaces {v} · {}", update_line(&u, glib::real_time() / 1000)),
-            None => format!("WadSpaces {v}"),
+            Some(u) => format!("WadOS {v} · {}", update_line(&u, glib::real_time() / 1000)),
+            None => format!("WadOS {v}"),
         };
         parts::set_subtitle(&ui.updates_row, &line);
         let s = Settings::load();
@@ -450,13 +434,13 @@ impl System {
         let (title, text) = if nvidia {
             (
                 "Use NVIDIA’s driver?",
-                "WadSpaces with NVIDIA’s own driver is downloaded now and starts when you next restart. If \
+                "WadOS with NVIDIA’s own driver is downloaded now and starts when you next restart. If \
                  something’s wrong with it, Software Updates goes back to the version before.",
             )
         } else {
             (
                 "Use the open driver?",
-                "WadSpaces with the open driver (nouveau) is downloaded now and starts when you next restart.",
+                "WadOS with the open driver (nouveau) is downloaded now and starts when you next restart.",
             )
         };
         let w = self.me.clone();
@@ -497,7 +481,7 @@ impl System {
         Dialog::new("That’s an older version")
             .icon("rotate-ccw", Tone::Warn)
             .text(&format!(
-                "The newest WadSpaces with that driver is {version}, older than the {} you’re on. Switching goes \
+                "The newest WadOS with that driver is {version}, older than the {} you’re on. Switching goes \
                  back to it until a newer one is out.",
                 self.version()
             ))
@@ -650,11 +634,10 @@ impl Panel for System {
         hw.add(&value_row("Disk Capacity", &disk(), false).root);
         about.add(&hw.root);
         let sw = Group::new("Software", "");
-        let ver = value_row("WadSpaces", "", true);
+        let ver = value_row("WadOS", "", true);
         let version = ver.ctl.first_child().and_downcast::<gtk::Label>().expect("a value");
         sw.add(&ver.root);
         sw.add(&value_row("Base", &base, false).root);
-        sw.add(&value_row("Kata Containers", &kata(), false).root);
         sw.add(&value_row("Firmware", &firmware(), false).root);
         about.add(&sw.root);
         stack.add_named(&about.root, Some("about"));
@@ -729,11 +712,7 @@ impl Panel for System {
                 Some(if admin { "shield-check" } else { "user" }),
                 if admin { Tone::Accent } else { Tone::Plain },
                 if admin { "Administrator" } else { "Standard Account" },
-                if admin {
-                    "Created at first boot (there’s no admin baked into the image any more)"
-                } else {
-                    "It can't change the machine's settings"
-                },
+                if admin { "Can change this machine’s settings" } else { "It can't change the machine's settings" },
             )
             .root,
         );
@@ -743,25 +722,14 @@ impl Panel for System {
         parts::clickable(&pw, move || c.open("lock"));
         ug.add(&pw.root);
         users.add(&ug.root);
-        let og = Group::new("Other Users", "");
         let rest = others(&std::fs::read_to_string("/etc/passwd").unwrap_or_default(), &login);
-        if rest.is_empty() {
-            let r = Row::new(
-                None,
-                Tone::Plain,
-                "Nobody else yet",
-                "Adding users comes later: there's one account, made at first boot",
-            );
-            let b = kit::button("Add User…", Variant::Secondary, Some("user-round-plus"), true);
-            b.set_sensitive(false);
-            b.set_tooltip_text(Some("Adding users comes later"));
-            r.ctl.append(&b);
-            og.add(&r.root);
+        if !rest.is_empty() {
+            let og = Group::new("Other Users", "");
+            for (l, n) in rest {
+                og.add(&Row::new(Some("user"), Tone::Plain, &n, &l).root);
+            }
+            users.add(&og.root);
         }
-        for (l, n) in rest {
-            og.add(&Row::new(Some("user"), Tone::Plain, &n, &l).root);
-        }
-        users.add(&og.root);
         stack.add_named(&users.root, Some("users"));
 
         // Software Updates: the Updates agent's page.

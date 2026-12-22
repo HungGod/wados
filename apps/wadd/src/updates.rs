@@ -1198,7 +1198,7 @@ impl HostUpdates {
                 return Err(busy("An update", j));
             }
             let next = me.view(&st).available.ok_or_else(|| ApiError::conflict("Nothing to apply: it's up to date"))?;
-            let title = format!("Updating WadSpaces to {}", next.version);
+            let title = format!("Updating WadOS to {}", next.version);
             let job = me.jobs.create(JobKind::Update, &title, "wados", &labelled(proto::updates::APPLY));
             st.job = Some(job.clone());
             job
@@ -1223,7 +1223,7 @@ impl HostUpdates {
             if let Ok(v) = r {
                 inner.notice(
                     Level::Ok,
-                    format!("WadSpaces {} is ready", v.version),
+                    format!("WadOS {} is ready", v.version),
                     "Restart to start it.",
                     "download",
                     Some(NoticeAction::new("Restart", "power.restart", &[])),
@@ -1246,7 +1246,7 @@ impl HostUpdates {
             if let Some(j) = &st.job {
                 return Err(busy("An update", j));
             }
-            let title = format!("{what}: WadSpaces {}", to.version);
+            let title = format!("{what}: WadOS {}", to.version);
             let job = me.jobs.create(JobKind::Update, &title, "wados", &labelled(proto::updates::APPLY));
             st.job = Some(job.clone());
             job
@@ -2005,7 +2005,7 @@ impl crate::api_phase8::Updates for HostUpdates {
             let found = me
                 .on_registry(&target)
                 .await
-                .map_err(|e| ApiError::conflict(format!("Couldn’t find WadSpaces with that driver ({target}): {e}")))?;
+                .map_err(|e| ApiError::conflict(format!("Couldn’t find WadOS with that driver ({target}): {e}")))?;
             // The tag, not what it has now: later updates follow it.
             (Version { image: target, ..found }, None)
         };
@@ -2046,7 +2046,7 @@ impl crate::api_phase8::Updates for HostUpdates {
             }
         }
         let u = me.refresh().await.map_err(|e| ApiError::new(ErrorCode::Internal, e))?;
-        let title = format!("WadSpaces {} won't be applied", was.version);
+        let title = format!("WadOS {} won't be applied", was.version);
         me.notice(Level::Info, title, &format!("This machine stays on {}.", u.booted.version), "x", None, false);
         Ok(u)
     }
@@ -2072,7 +2072,7 @@ impl crate::api_phase8::Updates for HostUpdates {
         let u = me.refresh().await.map_err(|e| ApiError::new(ErrorCode::Internal, e))?;
         me.notice(
             Level::Info,
-            format!("WadSpaces {} is staged", back.version),
+            format!("WadOS {} is staged", back.version),
             "Restart to go back to it.",
             "rotate-ccw",
             Some(NoticeAction::new("Restart", "power.restart", &[])),

@@ -81,7 +81,7 @@ impl MousePanel {
                 match r {
                     Ok(()) => ui.note.set_visible(false),
                     Err(e) => {
-                        ui.note.set_label(&format!("Saved; labwc hasn't taken it yet: {e}"));
+                        ui.note.set_label(&format!("Saved; the desktop hasn't taken it yet: {e}"));
                         ui.note.set_visible(true);
                     }
                 }

@@ -11,8 +11,12 @@
 //!   clone of their repository on every machine of the account, with Remove;
 //!   and what's asking about files in this machine's clones (a likely one to
 //!   keep, or a kept one changed here), with its answers.
+//!
+//! And Settings ▸ Network's part of it ([`Part::Tailscale`]), with the same
+//! state and calls (Set up WadSpaces shows both):
+//!
 //! - **Tailscale:** where this machine is with the tailnet (a chip), Join
-//!   (a Tailnet job, in the browser) or Leave the Tailnet; this machine's
+//!   (a Tailnet job, in the browser) or Leave; this machine's
 //!   name and address on it; Taildrive, and what the tailnet's policy needs
 //!   when it won't share.
 //! - **Asking to Be Trusted:** devices that called this machine and aren't
@@ -98,8 +102,9 @@ pub const WADSPACES_DESC_NO_ACCOUNT: &str = "Sign in with GitHub to clone your p
 pub const SECRETS_DESC: &str = "Your projects' files kept out of git (.env, keys, local config): put in every clone \
      of their repository, on every machine of your account. A file changed in a clone is never written over.";
 pub const TAILSCALE_DESC: &str = "Your private network: your machines and your phone reach each other over it.";
-pub const ASKS_DESC: &str = "Devices on your tailnet that want to open, stream and build your wadspaces from here.";
-pub const DEVICES_DESC: &str = "On your tailnet. Trusted ones can manage this machine.";
+pub const ASKS_DESC: &str =
+    "Devices on your Tailscale network that want to open, stream and build your wadspaces from here.";
+pub const DEVICES_DESC: &str = "On your Tailscale network. Trusted ones can manage this machine.";
 /// What signing out does (and doesn't: WadOS can't revoke the token without its app's secret).
 pub const SIGN_OUT_NOTE: &str = "Signing out forgets the sign-in on this machine and takes it off your WadSpaces \
      account. GitHub still lists WadOS under your authorized apps until you revoke it there.";
@@ -198,7 +203,7 @@ pub fn state_word(s: TailnetState) -> &'static str {
 pub fn join_subtitle(t: &Tailnet) -> String {
     match t.state {
         TailnetState::Stopped if !t.tailnet.is_empty() => format!("Not on {} right now", t.tailnet),
-        TailnetState::NeedsApproval => "Your tailnet's admin has to approve this machine".into(),
+        TailnetState::NeedsApproval => "Your Tailscale network's admin has to approve this machine".into(),
         TailnetState::Off => "Tailscale isn't running on this machine".into(),
         _ => "Join to reach your other machines and use the phone remote".into(),
     }
@@ -257,16 +262,16 @@ pub fn drive_problem(t: &Tailnet) -> Option<DriveProblem> {
     }
     match t.drive {
         DriveState::NotAllowed => Some(DriveProblem {
-            title: "Taildrive isn't allowed on your tailnet".into(),
-            summary: "Your machines can't browse each other's homes until the tailnet's access controls allow it".into(),
+            title: "Taildrive isn't allowed on your Tailscale network".into(),
+            summary: "Your machines can't browse each other's homes until its access controls allow it".into(),
             button: "How to fix",
             intro: "Your machines browse each other's homes, and wadspaces' folders come over, with Taildrive. \
-                    The tailnet's access controls have to let this machine share (the drive:share node attribute) \
+                    Its access controls have to let this machine share (the drive:share node attribute) \
                     and reach other machines' shares (drive:access, with a grant of tailscale.com/cap/drive). \
                     Until they do, other machines' files can't be browsed from here, nor this one's from them."
                 .into(),
             steps: vec![
-                format!("Open the Tailscale admin console's Access controls, as an admin of the tailnet: {ADMIN_ACLS}"),
+                format!("Open the Tailscale admin console's Access controls, as its admin: {ADMIN_ACLS}"),
                 "Add the two blocks below inside the policy's top-level { }. If it has a \"nodeAttrs\" or \"grants\" \
                  list already, add the entries to that list instead of making a second one."
                     .into(),
@@ -376,9 +381,21 @@ pub fn now_ms() -> i64 {
 
 // ------------------------------------------------------------ the page
 
+/// Which of it a page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The WadSpaces account and its secret files: Settings ▸ Accounts.
+    Account,
+    /// Tailscale and its devices: in Settings ▸ Network's page.
+    Tailscale,
+    /// Both: Set up WadSpaces.
+    Both,
+}
+
 pub struct Accounts {
+    part: Part,
     pub root: gtk::Box,
-    column: gtk::Box,
+    pub column: gtk::Box,
     note: gtk::Label,
     link: Link,
     me: Weak<Accounts>,
@@ -389,7 +406,7 @@ pub struct Accounts {
 }
 
 impl Accounts {
-    pub fn new(link: Link) -> Rc<Self> {
+    pub fn new(link: Link, part: Part) -> Rc<Self> {
         let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
         let bar = gtk::CenterBox::builder().css_classes(["kit-page-bar"]).build();
         bar.set_center_widget(Some(&gtk::Label::builder().label("Accounts").css_classes(["kit-page-title"]).build()));
@@ -408,7 +425,15 @@ impl Accounts {
         outer.append(&column);
         scroll.set_child(Some(&outer));
         root.append(&scroll);
+        // In Network's own column: only the groups.
+        if part == Part::Tailscale {
+            outer.remove(&column);
+            column.remove_css_class("kit-column");
+            column.set_halign(gtk::Align::Fill);
+            column.set_size_request(-1, -1);
+        }
         Rc::new_cyclic(|me| Self {
+            part,
             root,
             column,
             note,
@@ -418,6 +443,26 @@ impl Accounts {
             pending: RefCell::default(),
             queued: std::cell::Cell::new(false),
         })
+    }
+
+    /// One of wadd's events.
+    pub fn on_event(&self, i: &Incoming) {
+        let changed = match i {
+            Incoming::Event(e) => {
+                let mut st = self.state.borrow_mut();
+                let was = st.connected;
+                st.connected = true;
+                st.apply(e.clone()) || !was
+            }
+            Incoming::Disconnected => {
+                let mut st = self.state.borrow_mut();
+                std::mem::replace(&mut st.connected, false)
+            }
+            Incoming::Other(..) => false,
+        };
+        if changed {
+            self.queue_draw();
+        }
     }
 
     /// Drawn again on the next idle (a burst of events is one draw).
@@ -464,17 +509,26 @@ impl Accounts {
         }
         let st = self.state.borrow();
         if !st.connected {
+            // (Network's page says so itself.)
+            if self.part == Part::Tailscale {
+                return;
+            }
             self.column.append(&kit::hero(
                 "circle-alert",
-                "wadd isn't answering",
-                "Settings shows this machine's accounts once wadd, which runs them, answers.",
+                "WadOS isn't answering",
+                "This machine\'s accounts will show here once it does. If it doesn\'t, restart the computer.",
             ));
             return;
         }
         self.column.append(&self.note);
-        self.column.append(&self.wadspaces(&st).root);
-        if let Some(g) = self.secret_files(&st) {
-            self.column.append(&g.root);
+        if self.part != Part::Tailscale {
+            self.column.append(&self.wadspaces(&st).root);
+            if let Some(g) = self.secret_files(&st) {
+                self.column.append(&g.root);
+            }
+        }
+        if self.part == Part::Account {
+            return;
         }
         self.column.append(&self.tailscale(&st).root);
         let t = st.tailnet.clone().unwrap_or_default();
@@ -489,7 +543,7 @@ impl Accounts {
     fn wadspaces(&self, st: &State) -> Group {
         let link = st.account.clone().filter(|a| a.state != AccountState::Off);
         let desc = if link.is_some() { WADSPACES_DESC } else { WADSPACES_DESC_NO_ACCOUNT };
-        let g = Group::new("WadSpaces", desc);
+        let g = Group::new("WadSpaces Account", desc);
         g.root.set_widget_name("group-wadspaces");
         let github = st.github.clone().flatten();
         let job = st.latest(JobKind::Github);
@@ -662,12 +716,12 @@ impl Accounts {
         if t.state == TailnetState::Running {
             let me = format!("{}.{}", t.hostname, t.tailnet);
             g.add(
-                &Row::new(Some("network"), Tone::Accent, &me, "This machine on your tailnet")
+                &Row::new(Some("network"), Tone::Accent, &me, "This machine, on your Tailscale network")
                     .value(&t.ip, true)
                     .named("tailnet-me")
                     .root,
             );
-            g.add(&Row::new(None, Tone::Plain, "Tailnet", "").value(&t.tailnet, true).root);
+            g.add(&Row::new(None, Tone::Plain, "Network", "").value(&t.tailnet, true).root);
             match drive_problem(&t) {
                 Some(p) => {
                     let row = Row::new(Some("triangle-alert"), Tone::Warn, &p.title, &p.summary).named("taildrive");
@@ -691,7 +745,7 @@ impl Accounts {
             let leave = Row::new(
                 None,
                 Tone::Plain,
-                "Leave the Tailnet",
+                "Leave Tailscale",
                 "Your other machines, private streams and the phone remote stop reaching this one",
             );
             let b = kit::button("Leave", Variant::Danger, None, true);
@@ -865,12 +919,12 @@ impl Accounts {
 /// Accounts as Settings' panel: its page is made with it, and keeps up
 /// with wadd's events from the start.
 pub fn make(ctx: &Ctx) -> Rc<dyn Panel> {
-    Rc::new(AccountsPanel(Accounts::new(ctx.link.clone())))
+    Rc::new(AccountsPanel(Accounts::new(ctx.link.clone(), Part::Account)))
 }
 
 /// Accounts as Set up WadSpaces' step: the WadSpaces sign-in and Tailscale.
 pub fn make_for_setup(ctx: &Ctx) -> Rc<dyn Panel> {
-    Rc::new(AccountsPanel(Accounts::new(ctx.link.clone())))
+    Rc::new(AccountsPanel(Accounts::new(ctx.link.clone(), Part::Both)))
 }
 
 struct AccountsPanel(Rc<Accounts>);
@@ -882,23 +936,7 @@ impl Panel for AccountsPanel {
     }
 
     fn on_event(&self, _: &Ctx, i: &Incoming) {
-        let a = &self.0;
-        let changed = match i {
-            Incoming::Event(e) => {
-                let mut st = a.state.borrow_mut();
-                let was = st.connected;
-                st.connected = true;
-                st.apply(e.clone()) || !was
-            }
-            Incoming::Disconnected => {
-                let mut st = a.state.borrow_mut();
-                std::mem::replace(&mut st.connected, false)
-            }
-            Incoming::Other(..) => false,
-        };
-        if changed {
-            a.queue_draw();
-        }
+        self.0.on_event(i);
     }
 
     fn ready(&self) -> bool {
@@ -975,7 +1013,7 @@ mod tests {
         assert_eq!(drive_problem(&t), None);
         t.drive = DriveState::NotAllowed;
         let p = drive_problem(&t).unwrap();
-        assert_eq!(p.title, "Taildrive isn't allowed on your tailnet");
+        assert_eq!(p.title, "Taildrive isn't allowed on your Tailscale network");
         assert!(p.intro.contains("drive:share") && p.intro.contains("drive:access"));
         // The page says a line; the policy and the steps are the popup's.
         assert!(!p.summary.contains("drive:share") && p.summary.len() < 120);

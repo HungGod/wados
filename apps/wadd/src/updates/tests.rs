@@ -525,12 +525,12 @@ async fn a_check_finds_one_downloads_it_and_stages_it() {
     assert!(u.available.is_none() && u.progress.is_none() && u.checked_at.is_some());
     let calls = up.calls();
     assert!(calls.contains(&"bootc upgrade --check".into()) && calls.contains(&UPGRADE.join(" ")));
-    let apply = up.jobs.list().into_iter().find(|j| j.job.title == "Updating WadSpaces to 44.20261105.0").unwrap();
+    let apply = up.jobs.list().into_iter().find(|j| j.job.title == "Updating WadOS to 44.20261105.0").unwrap();
     assert_eq!(apply.job.status, JobStatus::Done);
     assert_eq!(apply.job.total_bytes, 1200, "bootc's progress, in bytes");
     // Ready: a notice to restart, the shell's verb.
     let n = up.notices(&mut rx);
-    assert!(n.contains(&("WadSpaces 44.20261105.0 is ready".into(), Some("power.restart".into()))), "{n:?}");
+    assert!(n.contains(&("WadOS 44.20261105.0 is ready".into(), Some("power.restart".into()))), "{n:?}");
     // Up to date now: nothing more to apply.
     assert_eq!(up.u.apply().await.unwrap_err().code, ErrorCode::Conflict);
 }
@@ -601,7 +601,7 @@ async fn dont_apply_it_undeploys_and_the_next_check_leaves_it() {
     assert!(up.calls().contains(&UNDEPLOY_STAGED.join(" ")));
     // What's on the registry is still there to download, by hand.
     assert_eq!(u.available.as_ref().unwrap().version, "44.20261105.0");
-    assert!(up.notices(&mut rx).contains(&("WadSpaces 44.20261105.0 won't be applied".into(), None)));
+    assert!(up.notices(&mut rx).contains(&("WadOS 44.20261105.0 won't be applied".into(), None)));
     assert_eq!(up.u.cancel().await.unwrap_err().code, ErrorCode::Conflict, "nothing staged");
     // The next check doesn't fetch it again.
     ended_ok(&up).await;
@@ -627,7 +627,7 @@ async fn rolling_back_stages_the_one_before_and_stops_a_download() {
     assert_eq!(u.staged, u.rollback, "the page shows it as Staged");
     assert!(u.available.is_none());
     let n = up.notices(&mut rx);
-    assert!(n.contains(&("WadSpaces 44.20261028.0 is staged".into(), Some("power.restart".into()))), "{n:?}");
+    assert!(n.contains(&("WadOS 44.20261028.0 is staged".into(), Some("power.restart".into()))), "{n:?}");
     assert_eq!(up.u.rollback().await.unwrap_err().code, ErrorCode::Conflict, "staged already");
     // Don't apply it: the order swaps back.
     let u = up.u.cancel().await.unwrap();

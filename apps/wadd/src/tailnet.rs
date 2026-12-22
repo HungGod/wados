@@ -36,7 +36,7 @@
 //! <home>`): my other machines reach it at
 //! `dav://100.100.100.100:8080/<tailnet>/<this machine's name>/home` (the
 //! view's `tailnet` and `hostname`). A tailnet whose policy doesn't allow it
-//! shows `drive: notAllowed` (Settings ▸ Accounts explains `drive:share`).
+//! shows `drive: notAllowed` (Settings ▸ Network explains `drive:share`).
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};

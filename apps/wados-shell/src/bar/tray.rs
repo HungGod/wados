@@ -7,7 +7,7 @@
 //! Real where the machine says: wadd's jobs (with Cancel; a sign-in waiting
 //! in the browser, with Show the browser), this session's notices (with
 //! Undo), the time, the tailnet (More's Tailscale tile: how many machines,
-//! a pip with how many devices ask to be trusted, Settings ▸ Accounts on a
+//! a pip with how many devices ask to be trusted, Settings ▸ Network on a
 //! click; the asks under it, with Deny and Trust), the streams (More's
 //! Streams tile, how many are live; the Streams flyout: each one, its Link
 //! and Stop), read-only the network,
@@ -818,13 +818,13 @@ impl Tray {
             pip.set_can_target(false);
             tailscale_tile.add_overlay(&pip);
         }
-        tailscale.set_tooltip_text(Some("Tailscale: your tailnet, its machines and who wants in"));
+        tailscale.set_tooltip_text(Some("Tailscale: your machines on it, and who wants in"));
         let (w, s) = (Rc::downgrade(self), self.shell.clone());
         tailscale.connect_clicked(move |_| {
             if let Some(m) = w.upgrade() {
                 m.close_all();
             }
-            crate::peers::open_app(&s, &["wados-settings", "--page", "accounts"]);
+            crate::peers::open_app(&s, &["wados-settings", "--page", "tailscale"]);
         });
         grid.attach(&tailscale_tile, 0, 0, 1, 1);
         let tiles = [
