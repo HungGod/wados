@@ -62,7 +62,6 @@ Or headless by hand:
 . tools/headless.sh
 PATH=$PWD/target/debug:$PATH HL_CONFIG=host/etc/xdg/labwc start_labwc 1
 in_labwc env GSK_RENDERER=cairo WADOS_NO_LOCK=1 target/debug/wados-shell &
-in_labwc target/debug/wadsctl page desktop
 shot HEADLESS-1 desktop.png
 stop_labwc
 ```

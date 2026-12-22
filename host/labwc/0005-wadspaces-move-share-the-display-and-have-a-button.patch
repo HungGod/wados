@@ -1,0 +1,943 @@
+WadOS: moving between wadspaces, a part of the display, a space of their own
+
+For the shell (apps/wados-shell/src/wm.rs), through foreign-toplevel's
+set_rectangle, which labwc doesn't use:
+
+- with a size: the part of its display the window has when it's full
+  screen, in thousandths (two wadspaces side by side);
+- with none: how the next activate or minimize moves, by its x (enum
+  motion_kind): in from the right or the left, down onto the desktop, or
+  off it. What moves is a picture of each window (src/motion.c), above the
+  top layer and under the overlay one; the windows are where they end up
+  from the start.
+
+A wadspace's title bar has the AllDesktops button ("desk" in the title
+layout), which rc.xml binds to giving it a space of its own; no other
+window has it. The ring of 0004 is white.
+
+diff --git a/include/foreign-toplevel/wlr-foreign.h b/include/foreign-toplevel/wlr-foreign.h
+index 2da4475..009cee0 100644
+--- a/include/foreign-toplevel/wlr-foreign.h
++++ b/include/foreign-toplevel/wlr-foreign.h
+@@ -15,6 +15,7 @@ struct wlr_foreign_toplevel {
+ 		struct wl_listener request_fullscreen;
+ 		struct wl_listener request_activate;
+ 		struct wl_listener request_close;
++		struct wl_listener set_rectangle;
+ 		struct wl_listener handle_destroy;
+ 	} on;
+ 
+diff --git a/include/motion.h b/include/motion.h
+new file mode 100644
+index 0000000..6c12215
+--- /dev/null
++++ b/include/motion.h
+@@ -0,0 +1,40 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_MOTION_H
++#define LABWC_MOTION_H
++
++#include <stdbool.h>
++
++struct output;
++struct view;
++
++/*
++ * How a full-screen window comes and goes, as WadOS's shell asked for with a
++ * foreign-toplevel set_rectangle of no size, its x one of these. It holds for
++ * the activate or minimize that comes right after.
++ */
++enum motion_kind {
++	MOTION_NONE = 0,
++	/* the window on the screen slides away as this one slides in */
++	MOTION_FROM_RIGHT = 1,
++	MOTION_FROM_LEFT = 2,
++	/* it settles onto the desktop, which stays as it is */
++	MOTION_FROM_DESKTOP = 3,
++	/* it shrinks and fades off the desktop */
++	MOTION_TO_DESKTOP = 4,
++};
++
++void motion_hint(struct view *view, int kind);
++
++/* Raises and focuses the view, moving as hinted (or not at all) */
++void motion_activate(struct view *view);
++
++/* Before a view is minimized: moves as hinted */
++void motion_minimize(struct view *view);
++
++/* Before each frame of an output */
++void motion_tick(struct output *output);
++
++void motion_view_destroyed(struct view *view);
++void motion_output_destroyed(struct output *output);
++
++#endif /* LABWC_MOTION_H */
+diff --git a/include/view.h b/include/view.h
+index 2060af4..f0ea46e 100644
+--- a/include/view.h
++++ b/include/view.h
+@@ -185,6 +185,12 @@ struct view {
+ 	enum ssd_preference ssd_preference;
+ 	bool shaded;
+ 	bool minimized;
++	/* Not shown yet: its picture is still settling (motion.c) */
++	bool held;
++	int motion_kind; /* enum motion_kind, for what's next */
++	int64_t motion_at;
++	/* Its part of the display when full screen, in thousandths (0: all) */
++	struct wlr_box part;
+ 	enum view_axis maximized;
+ 	bool fullscreen;
+ 	bool tearing_hint;
+@@ -333,6 +339,9 @@ struct view *view_from_wlr_surface(struct wlr_surface *surface);
+  */
+ const char *view_get_foreign_app_id(struct view *view);
+ 
++/* A wadspace's window: that app_id is io.wadspaces.<id> */
++bool view_is_wadspace(struct view *view);
++
+ /**
+  * view_query_create() - Create a new heap allocated view query with
+  * all members initialized to their default values (window_type = -1,
+@@ -535,6 +544,9 @@ void view_set_maximized(struct view *view, enum view_axis maximized);
+ void view_set_untiled(struct view *view);
+ void view_maximize(struct view *view, enum view_axis axis);
+ void view_set_fullscreen(struct view *view, bool fullscreen);
++void view_set_part(struct view *view, struct wlr_box part);
++/* Where it is when it's full screen: its display, or its part of it */
++struct wlr_box view_get_fullscreen_box(struct view *view);
+ void view_toggle_maximize(struct view *view, enum view_axis axis);
+ bool view_wants_decorations(struct view *view);
+ void view_toggle_decorations(struct view *view);
+diff --git a/src/desktop.c b/src/desktop.c
+index e5a33a7..d1bc015 100644
+--- a/src/desktop.c
++++ b/src/desktop.c
+@@ -213,7 +213,7 @@ desktop_update_top_layer_visibility(struct server *server)
+ 	 */
+ 	uint64_t outputs_covered = 0;
+ 	for_each_view(view, &server->views, LAB_VIEW_CRITERIA_CURRENT_WORKSPACE) {
+-		if (view->minimized) {
++		if (view->minimized || view->held) {
+ 			continue;
+ 		}
+ 		if (!output_is_usable(view->output)) {
+diff --git a/src/foreign-toplevel/wlr-foreign.c b/src/foreign-toplevel/wlr-foreign.c
+index db49c2e..a7cc0ad 100644
+--- a/src/foreign-toplevel/wlr-foreign.c
++++ b/src/foreign-toplevel/wlr-foreign.c
+@@ -4,6 +4,7 @@
+ #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
+ #include "common/macros.h"
+ #include "labwc.h"
++#include "motion.h"
+ #include "output.h"
+ #include "view.h"
+ 
+@@ -15,6 +16,9 @@ handle_request_minimize(struct wl_listener *listener, void *data)
+ 		wl_container_of(listener, wlr_toplevel, on.request_minimize);
+ 	struct wlr_foreign_toplevel_handle_v1_minimized_event *event = data;
+ 
++	if (event->minimized) {
++		motion_minimize(wlr_toplevel->view);
++	}
+ 	view_minimize(wlr_toplevel->view, event->minimized);
+ }
+ 
+@@ -53,7 +57,32 @@ handle_request_activate(struct wl_listener *listener, void *data)
+ 		wl_container_of(listener, wlr_toplevel, on.request_activate);
+ 
+ 	/* In a multi-seat world we would select seat based on event->seat here. */
+-	desktop_focus_view(wlr_toplevel->view, /*raise*/ true);
++	motion_activate(wlr_toplevel->view);
++}
++
++/*
++ * WadOS's shell: with a size, the part of its display the window has when
++ * it's full screen, in thousandths (1000 x 1000: all of it); with none, how
++ * the next activate or minimize moves (enum motion_kind).
++ */
++static void
++handle_set_rectangle(struct wl_listener *listener, void *data)
++{
++	struct wlr_foreign_toplevel *wlr_toplevel =
++		wl_container_of(listener, wlr_toplevel, on.set_rectangle);
++	struct wlr_foreign_toplevel_handle_v1_set_rectangle_event *event = data;
++
++	if (event->width > 0 && event->height > 0) {
++		if (event->x >= 0 && event->y >= 0
++				&& event->width <= 1000 && event->height <= 1000
++				&& event->x <= 1000 - event->width
++				&& event->y <= 1000 - event->height) {
++			view_set_part(wlr_toplevel->view, (struct wlr_box){
++				event->x, event->y, event->width, event->height });
++		}
++	} else {
++		motion_hint(wlr_toplevel->view, event->x);
++	}
+ }
+ 
+ static void
+@@ -77,6 +106,7 @@ handle_handle_destroy(struct wl_listener *listener, void *data)
+ 	wl_list_remove(&wlr_toplevel->on.request_fullscreen.link);
+ 	wl_list_remove(&wlr_toplevel->on.request_activate.link);
+ 	wl_list_remove(&wlr_toplevel->on.request_close.link);
++	wl_list_remove(&wlr_toplevel->on.set_rectangle.link);
+ 	wl_list_remove(&wlr_toplevel->on.handle_destroy.link);
+ 
+ 	/* Compositor side state changes */
+@@ -217,6 +247,7 @@ wlr_foreign_toplevel_init(struct wlr_foreign_toplevel *wlr_toplevel,
+ 	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, request_fullscreen);
+ 	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, request_activate);
+ 	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, request_close);
++	CONNECT_SIGNAL(wlr_toplevel->handle, &wlr_toplevel->on, set_rectangle);
+ 	wlr_toplevel->on.handle_destroy.notify = handle_handle_destroy;
+ 	wl_signal_add(&wlr_toplevel->handle->events.destroy, &wlr_toplevel->on.handle_destroy);
+ 
+diff --git a/src/meson.build b/src/meson.build
+index a9afdc4..c12f349 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -10,6 +10,7 @@ labwc_sources = files(
+   'layers.c',
+   'magnifier.c',
+   'main.c',
++  'motion.c',
+   'node.c',
+   'output.c',
+   'output-state.c',
+diff --git a/src/motion.c b/src/motion.c
+new file mode 100644
+index 0000000..ae19984
+--- /dev/null
++++ b/src/motion.c
+@@ -0,0 +1,472 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Moving between full-screen windows, and between them and the desktop.
++ *
++ * What moves is a picture of each window, taken as it starts, above the
++ * windows and the top layer and under the overlay layer. The windows
++ * themselves are where they end up from the start, so input, focus and
++ * geometry never wait for a motion; only one settling onto the desktop is
++ * held back (view->held) until its picture has.
++ */
++#include "motion.h"
++#include <assert.h>
++#include <math.h>
++#include <time.h>
++#include <wlr/render/allocator.h>
++#include <wlr/render/swapchain.h>
++#include <wlr/render/wlr_renderer.h>
++#include <wlr/types/wlr_layer_shell_v1.h>
++#include <wlr/types/wlr_output_layout.h>
++#include <wlr/types/wlr_scene.h>
++#include "common/mem.h"
++#include "labwc.h"
++#include "output.h"
++#include "view.h"
++
++#ifndef MOTION_MS
++#define MOTION_MS 280
++#endif
++/* A hint is for what comes right after it */
++#define MOTION_HINT_MS 1000
++/* Windows sharing the screen are asked for one after another */
++#define MOTION_JOIN_MS 120
++/* How long a window may take to draw at its size before it's shown anyway */
++#define MOTION_WAIT_MS 400
++#define MOTION_SCALE 0.88
++#define MOTION_DROP 0.05
++
++struct motion_item {
++	struct wl_list link; /* struct motion.items */
++	struct view *view; /* NULL once it's gone */
++	struct wlr_scene_buffer *picture; /* NULL until it's taken */
++	struct wlr_box box; /* where the window is, in the layout */
++	bool coming;
++};
++
++struct motion {
++	struct wl_list link; /* motions */
++	struct output *output;
++	enum motion_kind kind;
++	struct wlr_scene_tree *tree;
++	struct wl_list items;
++	int64_t asked;
++	int64_t started; /* 0: waiting for a window to draw */
++};
++
++static struct wl_list motions = { &motions, &motions };
++
++static int64_t
++now_ms(void)
++{
++	struct timespec t;
++	clock_gettime(CLOCK_MONOTONIC, &t);
++	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++}
++
++static bool
++no_input(struct wlr_scene_buffer *buffer, double *sx, double *sy)
++{
++	return false;
++}
++
++static void
++draw_node(struct server *server, struct wlr_render_pass *pass,
++		struct wlr_scene_node *node, double x, double y, double scale)
++{
++	if (!node->enabled) {
++		return;
++	}
++	if (node->type == WLR_SCENE_NODE_TREE) {
++		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
++		struct wlr_scene_node *child;
++		wl_list_for_each(child, &tree->children, link) {
++			draw_node(server, pass, child,
++				x + child->x, y + child->y, scale);
++		}
++		return;
++	}
++	if (node->type != WLR_SCENE_NODE_BUFFER) {
++		return;
++	}
++	struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
++	if (!buffer->buffer) {
++		return;
++	}
++	struct wlr_texture *texture =
++		wlr_texture_from_buffer(server->renderer, buffer->buffer);
++	if (!texture) {
++		return;
++	}
++	int width = buffer->dst_width ? buffer->dst_width : buffer->buffer->width;
++	int height = buffer->dst_height ? buffer->dst_height : buffer->buffer->height;
++	wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
++		.texture = texture,
++		.src_box = buffer->src_box,
++		.dst_box = {
++			.x = round(x * scale),
++			.y = round(y * scale),
++			.width = round((x + width) * scale) - round(x * scale),
++			.height = round((y + height) * scale) - round(y * scale),
++		},
++		.transform = buffer->transform,
++	});
++	wlr_texture_destroy(texture);
++}
++
++/* A picture of the window as it is now */
++static struct wlr_scene_buffer *
++take_picture(struct motion *motion, struct view *view)
++{
++	struct wlr_output *wlr_output = motion->output->wlr_output;
++	struct server *server = view->server;
++	double scale = wlr_output->scale;
++	int width = round(view->current.width * scale);
++	int height = round(view->current.height * scale);
++	if (!view->content_tree || !wlr_output->swapchain
++			|| width < 1 || height < 1) {
++		return NULL;
++	}
++	struct wlr_buffer *buffer = wlr_allocator_create_buffer(server->allocator,
++		width, height, &wlr_output->swapchain->format);
++	if (!buffer) {
++		return NULL;
++	}
++	struct wlr_render_pass *pass =
++		wlr_renderer_begin_buffer_pass(server->renderer, buffer, NULL);
++	if (!pass) {
++		wlr_buffer_drop(buffer);
++		return NULL;
++	}
++	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
++		.box = { .width = width, .height = height },
++		.color = { 0, 0, 0, 1 },
++	});
++	/* The content's own offset is its geometry's (shadows are outside) */
++	draw_node(server, pass, &view->content_tree->node,
++		view->content_tree->node.x, view->content_tree->node.y, scale);
++	struct wlr_scene_buffer *picture = NULL;
++	if (wlr_render_pass_submit(pass)) {
++		picture = wlr_scene_buffer_create(motion->tree, buffer);
++	}
++	wlr_buffer_drop(buffer);
++	if (picture) {
++		picture->point_accepts_input = no_input;
++		wlr_scene_node_set_enabled(&picture->node, false);
++	}
++	return picture;
++}
++
++static bool
++part_of_screen(struct view *view)
++{
++	return view->part.width > 0
++		&& (view->part.width < 1000 || view->part.height < 1000);
++}
++
++static bool
++on_screen(struct view *view, struct output *output)
++{
++	return view->mapped && view->fullscreen && !view->minimized
++		&& !view->held && view->output == output;
++}
++
++/* Is it one of the full-screen windows seen on the output (nothing over it)? */
++static bool
++is_seen(struct view *seen, struct output *output)
++{
++	struct view *view;
++	for_each_view(view, &seen->server->views, LAB_VIEW_CRITERIA_CURRENT_WORKSPACE) {
++		if (!on_screen(view, output)) {
++			continue;
++		}
++		if (view == seen) {
++			return true;
++		}
++		if (!part_of_screen(view)) {
++			break;
++		}
++	}
++	return false;
++}
++
++static void
++finish(struct motion *motion)
++{
++	struct server *server = motion->output->server;
++	struct motion_item *item, *next;
++	wl_list_for_each_safe(item, next, &motion->items, link) {
++		struct view *view = item->view;
++		if (view && view->held) {
++			view->held = false;
++			wlr_scene_node_set_enabled(&view->scene_tree->node,
++				view->mapped && !view->minimized);
++		}
++		wl_list_remove(&item->link);
++		free(item);
++	}
++	wlr_scene_node_destroy(&motion->tree->node);
++	wl_list_remove(&motion->link);
++	free(motion);
++	desktop_update_top_layer_visibility(server);
++	cursor_update_focus(server);
++}
++
++static struct motion *
++motion_on(struct output *output)
++{
++	struct motion *motion;
++	wl_list_for_each(motion, &motions, link) {
++		if (motion->output == output) {
++			return motion;
++		}
++	}
++	return NULL;
++}
++
++/* The motion of this kind just begun on the output, or a new one */
++static struct motion *
++begin(struct output *output, enum motion_kind kind, bool *joined)
++{
++	int64_t now = now_ms();
++	struct motion *motion = motion_on(output);
++	*joined = motion && motion->kind == kind
++		&& now - motion->asked < MOTION_JOIN_MS;
++	if (*joined) {
++		return motion;
++	}
++	if (motion) {
++		finish(motion);
++	}
++	motion = znew(*motion);
++	motion->output = output;
++	motion->kind = kind;
++	motion->asked = now;
++	wl_list_init(&motion->items);
++	motion->tree = wlr_scene_tree_create(&output->server->scene->tree);
++	wlr_scene_node_place_below(&motion->tree->node,
++		&output->layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY]->node);
++	wl_list_insert(&motions, &motion->link);
++	return motion;
++}
++
++static struct motion_item *
++add(struct motion *motion, struct view *view, bool coming)
++{
++	struct motion_item *item = znew(*item);
++	item->view = view;
++	item->coming = coming;
++	wl_list_insert(motion->items.prev, &item->link);
++	return item;
++}
++
++static void
++picture(struct motion *motion, struct motion_item *item)
++{
++	item->picture = take_picture(motion, item->view);
++	item->box = item->view->current;
++}
++
++/* Shows the part of a picture at `at` that's on the output */
++static void
++show(struct motion_item *item, const struct wlr_box *screen, struct wlr_fbox at)
++{
++	struct wlr_scene_buffer *pic = item->picture;
++	double left = fmax(at.x, screen->x), top = fmax(at.y, screen->y);
++	double right = fmin(at.x + at.width, screen->x + screen->width);
++	double bottom = fmin(at.y + at.height, screen->y + screen->height);
++	bool seen = right - left >= 1 && bottom - top >= 1;
++	wlr_scene_node_set_enabled(&pic->node, seen);
++	if (!seen) {
++		return;
++	}
++	double sx = pic->buffer->width / at.width, sy = pic->buffer->height / at.height;
++	wlr_scene_buffer_set_source_box(pic, &(struct wlr_fbox){
++		.x = (left - at.x) * sx,
++		.y = (top - at.y) * sy,
++		.width = fmin((right - left) * sx, pic->buffer->width - (left - at.x) * sx),
++		.height = fmin((bottom - top) * sy, pic->buffer->height - (top - at.y) * sy),
++	});
++	int x = round(left), y = round(top);
++	wlr_scene_buffer_set_dest_size(pic, round(right) - x, round(bottom) - y);
++	wlr_scene_node_set_position(&pic->node, x, y);
++}
++
++static void
++place(struct motion *motion, double t)
++{
++	struct wlr_box screen;
++	wlr_output_layout_get_box(motion->output->server->output_layout,
++		motion->output->wlr_output, &screen);
++	double e = 1 - pow(1 - t, 3);
++	struct motion_item *item;
++	wl_list_for_each(item, &motion->items, link) {
++		if (!item->picture) {
++			continue;
++		}
++		struct wlr_fbox at = {
++			item->box.x, item->box.y, item->box.width, item->box.height,
++		};
++		if (motion->kind == MOTION_FROM_RIGHT || motion->kind == MOTION_FROM_LEFT) {
++			double way = motion->kind == MOTION_FROM_RIGHT ? 1 : -1;
++			at.x += way * screen.width * (item->coming ? 1 - e : -e);
++		} else {
++			/* 0: all there, 1: off the desktop */
++			double off = motion->kind == MOTION_TO_DESKTOP ? e : 1 - e;
++			double scale = 1 - (1 - MOTION_SCALE) * off;
++			double cx = screen.x + screen.width / 2.0;
++			double cy = screen.y + screen.height / 2.0;
++			at.x = cx + (at.x - cx) * scale;
++			at.y = cy + (at.y - cy) * scale + screen.height * MOTION_DROP * off;
++			at.width *= scale;
++			at.height *= scale;
++			wlr_scene_buffer_set_opacity(item->picture, 1 - off);
++		}
++		show(item, &screen, at);
++	}
++}
++
++static bool
++has_drawn(struct view *view)
++{
++	return view->mapped && view->current.width == view->pending.width
++		&& view->current.height == view->pending.height;
++}
++
++void
++motion_tick(struct output *output)
++{
++	struct motion *motion = motion_on(output);
++	if (!motion) {
++		return;
++	}
++	int64_t now = now_ms();
++	struct motion_item *item;
++	if (!motion->started) {
++		if (now - motion->asked < MOTION_WAIT_MS) {
++			wl_list_for_each(item, &motion->items, link) {
++				if (item->view && !has_drawn(item->view)) {
++					wlr_output_schedule_frame(output->wlr_output);
++					return;
++				}
++			}
++		}
++		wl_list_for_each(item, &motion->items, link) {
++			if (item->view) {
++				picture(motion, item);
++			}
++		}
++		motion->started = now;
++	}
++	double t = (double)(now - motion->started) / MOTION_MS;
++	if (t >= 1) {
++		finish(motion);
++		return;
++	}
++	place(motion, t);
++	wlr_output_schedule_frame(output->wlr_output);
++}
++
++void
++motion_hint(struct view *view, int kind)
++{
++	view->motion_kind = kind;
++	view->motion_at = now_ms();
++}
++
++static enum motion_kind
++take_hint(struct view *view)
++{
++	enum motion_kind kind = view->motion_kind;
++	view->motion_kind = MOTION_NONE;
++	return now_ms() - view->motion_at < MOTION_HINT_MS ? kind : MOTION_NONE;
++}
++
++void
++motion_activate(struct view *view)
++{
++	struct output *output = view->output;
++	enum motion_kind kind = take_hint(view);
++	if (kind < MOTION_FROM_RIGHT || kind > MOTION_FROM_DESKTOP
++			|| !view->fullscreen || !output_is_usable(output)
++			|| view->held || is_seen(view, output)) {
++		desktop_focus_view(view, /*raise*/ true);
++		return;
++	}
++
++	bool joined;
++	struct motion *motion = begin(output, kind, &joined);
++	if (kind != MOTION_FROM_DESKTOP && !joined) {
++		struct view *other;
++		for_each_view(other, &view->server->views,
++				LAB_VIEW_CRITERIA_CURRENT_WORKSPACE) {
++			if (!on_screen(other, output)) {
++				continue;
++			}
++			picture(motion, add(motion, other, /*coming*/ false));
++			if (!part_of_screen(other)) {
++				break;
++			}
++		}
++		motion->started = motion->asked;
++		place(motion, 0);
++	}
++	desktop_focus_view(view, /*raise*/ true);
++
++	struct motion_item *item = add(motion, view, /*coming*/ true);
++	if (kind == MOTION_FROM_DESKTOP) {
++		view->held = true;
++		wlr_scene_node_set_enabled(&view->scene_tree->node, false);
++		desktop_update_top_layer_visibility(view->server);
++	} else {
++		picture(motion, item);
++		place(motion, 0);
++	}
++	wlr_output_schedule_frame(output->wlr_output);
++}
++
++void
++motion_minimize(struct view *view)
++{
++	struct output *output = view->output;
++	if (take_hint(view) != MOTION_TO_DESKTOP || !view->fullscreen
++			|| !output_is_usable(output)) {
++		return;
++	}
++	/* On its way in still: it just goes */
++	struct motion *motion = motion_on(output);
++	if (motion && motion->kind != MOTION_TO_DESKTOP) {
++		finish(motion);
++	}
++	if (!is_seen(view, output)) {
++		return;
++	}
++	bool joined;
++	motion = begin(output, MOTION_TO_DESKTOP, &joined);
++	picture(motion, add(motion, view, /*coming*/ false));
++	motion->started = motion->asked;
++	place(motion, 0);
++	wlr_output_schedule_frame(output->wlr_output);
++}
++
++void
++motion_view_destroyed(struct view *view)
++{
++	struct motion *motion;
++	wl_list_for_each(motion, &motions, link) {
++		struct motion_item *item;
++		wl_list_for_each(item, &motion->items, link) {
++			if (item->view == view) {
++				item->view = NULL;
++			}
++		}
++	}
++}
++
++void
++motion_output_destroyed(struct output *output)
++{
++	struct motion *motion = motion_on(output);
++	if (motion) {
++		finish(motion);
++	}
++}
+diff --git a/src/output.c b/src/output.c
+index 2e78cca..724dcc1 100644
+--- a/src/output.c
++++ b/src/output.c
+@@ -27,6 +27,7 @@
+ #include "common/scene-helpers.h"
+ #include "config/rcxml.h"
+ #include "labwc.h"
++#include "motion.h"
+ #include "layers.h"
+ #include "node.h"
+ #include "output-state.h"
+@@ -128,6 +129,8 @@ handle_output_frame(struct wl_listener *listener, void *data)
+ 		return;
+ 	}
+ 
++	motion_tick(output);
++
+ 	if (output->gamma_lut_changed) {
+ 		/*
+ 		 * We are not mixing the gamma state with
+@@ -157,6 +160,7 @@ handle_output_destroy(struct wl_listener *listener, void *data)
+ 	struct output *output = wl_container_of(listener, output, destroy);
+ 	struct server *server = output->server;
+ 	struct seat *seat = &server->seat;
++	motion_output_destroyed(output);
+ 	regions_evacuate_output(output);
+ 	regions_destroy(seat, &output->regions);
+ 	if (seat->overlay.active.output == output) {
+diff --git a/src/ssd/ssd-border.c b/src/ssd/ssd-border.c
+index f327687..e8c2f07 100644
+--- a/src/ssd/ssd-border.c
++++ b/src/ssd/ssd-border.c
+@@ -1,7 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ 
+ #include <assert.h>
+-#include <string.h>
+ #include <wlr/types/wlr_scene.h>
+ #include "common/macros.h"
+ #include "labwc.h"
+@@ -13,19 +12,12 @@
+ /*
+  * A WadSpaces wadspace's window (its security context's app_id is
+  * io.wadspaces.<id>, which its container can't change) gets a ring of
+- * WadSpaces' acid green outside its border, so it's told apart from the
++ * white outside its border, so it's told apart from the
+  * machine's own windows. Hidden with the border (maximized, full screen).
+  */
+ #define WADSPACE_RING_WIDTH 3
+ static const float wadspace_ring_color[4] = {
+-	0xc6 / 255.0f, 0xff / 255.0f, 0x1f / 255.0f, 1.0f };
+-
+-static bool
+-is_wadspace(struct view *view)
+-{
+-	const char *app_id = view_get_foreign_app_id(view);
+-	return app_id && !strncmp(app_id, "io.wadspaces.", strlen("io.wadspaces."));
+-}
++	0xf5 / 255.0f, 0xf2 / 255.0f, 0xfa / 255.0f, 1.0f };
+ 
+ /* The ring around the border's outer edge (the border tree's coordinates) */
+ static void
+@@ -54,7 +46,7 @@ ring_place(struct ssd *ssd, int width, int height)
+ static void
+ ring_create(struct ssd *ssd)
+ {
+-	if (!is_wadspace(ssd->view)) {
++	if (!view_is_wadspace(ssd->view)) {
+ 		return;
+ 	}
+ 	struct wlr_scene_tree *ring = wlr_scene_tree_create(ssd->border.tree);
+diff --git a/src/ssd/ssd-titlebar.c b/src/ssd/ssd-titlebar.c
+index 09f5362..c2149b5 100644
+--- a/src/ssd/ssd-titlebar.c
++++ b/src/ssd/ssd-titlebar.c
+@@ -23,6 +23,16 @@ static void set_squared_corners(struct ssd *ssd, bool enable);
+ static void set_alt_button_icon(struct ssd *ssd, enum lab_node_type type, bool enable);
+ static void update_visible_buttons(struct ssd *ssd);
+ 
++/*
++ * WadOS: the all-desktops button gives a wadspace a space of its own
++ * (rc.xml's AllDesktops context), so only wadspaces' windows have it.
++ */
++static bool
++has_button(struct view *view, enum lab_node_type type)
++{
++	return type != LAB_NODE_BUTTON_OMNIPRESENT || view_is_wadspace(view);
++}
++
+ void
+ ssd_titlebar_create(struct ssd *ssd)
+ {
+@@ -91,6 +101,9 @@ ssd_titlebar_create(struct ssd *ssd)
+ 
+ 		for (int b = 0; b < rc.nr_title_buttons_left; b++) {
+ 			enum lab_node_type type = rc.title_buttons_left[b];
++			if (!has_button(view, type)) {
++				continue;
++			}
+ 			struct lab_img **imgs =
+ 				theme->window[active].button_imgs[type];
+ 			attach_ssd_button(&subtree->buttons_left, type, parent,
+@@ -100,8 +113,11 @@ ssd_titlebar_create(struct ssd *ssd)
+ 
+ 		x = width - theme->window_titlebar_padding_width + theme->window_button_spacing;
+ 		for (int b = rc.nr_title_buttons_right - 1; b >= 0; b--) {
+-			x -= theme->window_button_width + theme->window_button_spacing;
+ 			enum lab_node_type type = rc.title_buttons_right[b];
++			if (!has_button(view, type)) {
++				continue;
++			}
++			x -= theme->window_button_width + theme->window_button_spacing;
+ 			struct lab_img **imgs =
+ 				theme->window[active].button_imgs[type];
+ 			attach_ssd_button(&subtree->buttons_right, type, parent,
+@@ -224,8 +240,9 @@ update_visible_buttons(struct ssd *ssd)
+ 	int width = MAX(view->current.width - 2 * theme->window_titlebar_padding_width, 0);
+ 	int button_width = theme->window_button_width;
+ 	int button_spacing = theme->window_button_spacing;
+-	int button_count_left = rc.nr_title_buttons_left;
+-	int button_count_right = rc.nr_title_buttons_right;
++	struct ssd_titlebar_subtree *any = &ssd->titlebar.subtrees[SSD_ACTIVE];
++	int button_count_left = wl_list_length(&any->buttons_left);
++	int button_count_right = wl_list_length(&any->buttons_right);
+ 
+ 	/* Make sure infinite loop never occurs */
+ 	assert(button_width > 0);
+diff --git a/src/view.c b/src/view.c
+index 61880f8..67ff7eb 100644
+--- a/src/view.c
++++ b/src/view.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include "view.h"
+ #include <assert.h>
++#include <string.h>
+ #include <strings.h>
+ #include <wlr/types/wlr_cursor.h>
+ #include <wlr/types/wlr_keyboard_group.h>
+@@ -21,6 +22,7 @@
+ #include "input/keyboard.h"
+ #include "labwc.h"
+ #include "menu/menu.h"
++#include "motion.h"
+ #include "output.h"
+ #include "placement.h"
+ #include "regions.h"
+@@ -91,6 +93,13 @@ view_get_foreign_app_id(struct view *view)
+ 	return view->app_id;
+ }
+ 
++bool
++view_is_wadspace(struct view *view)
++{
++	const char *app_id = view_get_foreign_app_id(view);
++	return app_id && !strncmp(app_id, "io.wadspaces.", strlen("io.wadspaces."));
++}
++
+ struct view_query *
+ view_query_create(void)
+ {
+@@ -1258,6 +1267,27 @@ view_apply_tiled_geometry(struct view *view)
+ 		view->output, view->tiled));
+ }
+ 
++struct wlr_box
++view_get_fullscreen_box(struct view *view)
++{
++	struct wlr_box box = { 0 };
++	wlr_output_layout_get_box(view->server->output_layout,
++		view->output->wlr_output, &box);
++	if (view->part.width > 0 && view->part.height > 0) {
++		/* Its part of the display, in thousandths: edges meet exactly */
++		struct wlr_box part = view->part;
++		int right = box.width * (part.x + part.width) / 1000;
++		int bottom = box.height * (part.y + part.height) / 1000;
++		int left = box.width * part.x / 1000;
++		int top = box.height * part.y / 1000;
++		box = (struct wlr_box){
++			.x = box.x + left, .y = box.y + top,
++			.width = MAX(right - left, 1), .height = MAX(bottom - top, 1),
++		};
++	}
++	return box;
++}
++
+ static void
+ view_apply_fullscreen_geometry(struct view *view)
+ {
+@@ -1265,10 +1295,20 @@ view_apply_fullscreen_geometry(struct view *view)
+ 	assert(view->fullscreen);
+ 	assert(output_is_usable(view->output));
+ 
+-	struct wlr_box box = { 0 };
+-	wlr_output_layout_get_box(view->server->output_layout,
+-		view->output->wlr_output, &box);
+-	view_move_resize(view, box);
++	view_move_resize(view, view_get_fullscreen_box(view));
++}
++
++void
++view_set_part(struct view *view, struct wlr_box part)
++{
++	assert(view);
++	if (wlr_box_equal(&view->part, &part)) {
++		return;
++	}
++	view->part = part;
++	if (view->fullscreen && output_is_usable(view->output)) {
++		view_apply_fullscreen_geometry(view);
++	}
+ }
+ 
+ static void
+@@ -2389,7 +2429,7 @@ mappable_disconnect(struct mappable *mappable)
+ void
+ view_update_visibility(struct view *view)
+ {
+-	bool visible = view->mapped && !view->minimized;
++	bool visible = view->mapped && !view->minimized && !view->held;
+ 	if (visible == view->scene_tree->node.enabled) {
+ 		return;
+ 	}
+@@ -2505,6 +2545,7 @@ view_destroy(struct view *view)
+ 	struct server *server = view->server;
+ 
+ 	wl_signal_emit_mutable(&view->events.destroy, NULL);
++	motion_view_destroyed(view);
+ 	snap_constraints_invalidate(view);
+ 
+ 	if (view->mappable.connected) {
+diff --git a/src/xdg.c b/src/xdg.c
+index d377480..4b6e507 100644
+--- a/src/xdg.c
++++ b/src/xdg.c
+@@ -151,9 +151,7 @@ center_fullscreen_if_needed(struct view *view)
+ 		return;
+ 	}
+ 
+-	struct wlr_box output_box = {0};
+-	wlr_output_layout_get_box(view->server->output_layout,
+-		view->output->wlr_output, &output_box);
++	struct wlr_box output_box = view_get_fullscreen_box(view);
+ 	box_center(view->current.width, view->current.height, &output_box,
+ 		&output_box, &view->current.x, &view->current.y);
+ 
+@@ -162,7 +160,7 @@ center_fullscreen_if_needed(struct view *view)
+ 	view->pending.y = view->current.y;
+ 
+ 	if (view->current.width >= output_box.width
+-			&& view->current.width >= output_box.height) {
++			&& view->current.height >= output_box.height) {
+ 		disable_fullscreen_bg(view);
+ 		return;
+ 	}

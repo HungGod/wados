@@ -263,7 +263,7 @@ const CSS: &str = r#"
 .upd-state.ok wad-icon { color: var(--accent); }
 .upd-notice { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-strong); }
 .upd-notice-text { color: var(--muted); }
-.upd-notice.accent { background-color: var(--accent-soft); border-color: rgb(198 255 31 / 0.3); }
+.upd-notice.accent { background-color: var(--accent-soft); border-color: rgb(255 255 255 / 0.3); }
 .upd-notice.accent > wad-icon { color: var(--accent); }
 .upd-notice.warn { background-color: var(--warn-soft); border-color: rgb(232 195 106 / 0.3); }
 .upd-notice.warn > wad-icon { color: var(--warn); }

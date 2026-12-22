@@ -163,10 +163,12 @@ impl State {
             tracing::warn!("wm: no window {}", who.0);
             return;
         };
+        tracing::debug!("wm: {cmd:?}");
         match cmd {
+            // Out of the background too: unminimizing it first would show it
+            // at once, with nothing left to move.
             Cmd::Activate(_) => {
                 if let Some(seat) = &self.seat {
-                    h.unset_minimized();
                     h.activate(seat);
                 }
             }

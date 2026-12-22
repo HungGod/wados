@@ -125,7 +125,7 @@ button.blk-save {
   font-size: 12.5px;
   box-shadow: none;
 }
-button.blk-save:hover { background: #d4ff52; }
+button.blk-save:hover { background: #dcd6e6; }
 "#;
 
 fn install_css() {

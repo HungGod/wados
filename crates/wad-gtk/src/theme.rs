@@ -18,9 +18,9 @@ pub const TOKENS: &str = "window, window.background, dnd {
   --muted: rgb(245 242 250 / 0.62);
   --faint: rgb(245 242 250 / 0.4);
 
-  --accent: #c6ff1f;
+  --accent: #ffffff;
   --accent-fg: #0a0614;
-  --accent-soft: rgb(198 255 31 / 0.2);
+  --accent-soft: rgb(255 255 255 / 0.14);
   --accent-2: #ff3d81;
   --accent-2-soft: rgb(255 61 129 / 0.24);
   --danger: #ff5d7a;
@@ -28,15 +28,15 @@ pub const TOKENS: &str = "window, window.background, dnd {
   --warn: #e8c36a;
   --warn-soft: rgb(232 195 106 / 0.16);
   --unbuilt: #ffb36b;
-  --ok: #c6ff1f;
+  --ok: #ffffff;
 
   --c-app: #7fd3ff;
-  --c-ext: #c6ff1f;
+  --c-ext: #b9a2ff;
   --c-key: #ff3d81;
   --c-custom: #ffffff;
 
-  --glow-ring: rgb(198 255 31 / 0.35);
-  --glow-haze: rgb(198 255 31 / 0.25);
+  --glow-ring: rgb(255 255 255 / 0.35);
+  --glow-haze: rgb(255 255 255 / 0.12);
   --shadow: rgb(3 2 8 / 0.85);
   --dim: rgb(3 2 8 / 0.62);
 }
@@ -54,6 +54,28 @@ pub const BASE: &str = "window, window.background, dnd {
 .muted { color: var(--muted); }
 .faint { color: var(--faint); }
 ";
+
+/// The window's own buttons (GTK's, in a title bar): a dash, the arrows that
+/// fill the desktop (and bring it back), an x: as labwc draws them on the
+/// windows it decorates (host/usr/share/themes/WadOS/openbox-3).
+pub const CONTROLS: &str = r#"
+windowcontrols > button.minimize > image, windowcontrols > button.maximize > image, windowcontrols > button.close > image { opacity: 0; }
+windowcontrols > button.minimize, windowcontrols > button.maximize, windowcontrols > button.close {
+  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;
+}
+windowcontrols > button.minimize, windowcontrols > button.minimize:hover {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 24 24' fill='none' stroke='%23d8d2e2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+}
+windowcontrols > button.maximize, windowcontrols > button.maximize:hover {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 24 24' fill='none' stroke='%23d8d2e2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 9 5-5 5 5M7 15l5 5 5-5'/%3E%3C/svg%3E");
+}
+window.maximized windowcontrols > button.maximize, window.maximized windowcontrols > button.maximize:hover {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 24 24' fill='none' stroke='%23d8d2e2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 4 5 5 5-5M7 20l5-5 5 5'/%3E%3C/svg%3E");
+}
+windowcontrols > button.close, windowcontrols > button.close:hover {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 24 24' fill='none' stroke='%23d8d2e2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");
+}
+"#;
 
 /// The radii (px), as the spike's `--r-*` (GTK CSS has no var() in
 /// border-radius before 4.16's custom properties reach every property; these
@@ -75,6 +97,10 @@ pub fn install(display: &gdk::Display) {
     add_css(display, TOKENS);
     add_css(display, BASE);
     add_css(display, crate::tile::CSS);
+    let controls = gtk::CssProvider::new();
+    controls.load_from_string(CONTROLS);
+    // Above each app's own look for them (`background: …` takes a picture away).
+    gtk::style_context_add_provider_for_display(display, &controls, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 }
 
 /// A stylesheet of an app's own, above the theme's.

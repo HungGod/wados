@@ -313,7 +313,7 @@ fn draw_ring(cr: &gtk::cairo::Context, w: f64, h: f64, value: f64) {
     let v = value.clamp(0.0, 1.0);
     if v > 0.0 {
         cr.set_line_cap(gtk::cairo::LineCap::Round);
-        cr.set_source_rgb(0xc6 as f64 / 255.0, 1.0, 0x1f as f64 / 255.0);
+        cr.set_source_rgb(1.0, 1.0, 1.0);
         let start = -std::f64::consts::FRAC_PI_2;
         cr.arc(cx, cy, r, start, start + v * std::f64::consts::TAU);
         let _ = cr.stroke();

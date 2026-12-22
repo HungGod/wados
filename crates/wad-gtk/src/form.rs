@@ -1294,7 +1294,7 @@ impl Hue {
         };
         match self {
             Hue::App => hex(0x7fd3ff),
-            Hue::Accent => hex(0xc6ff1f),
+            Hue::Accent => hex(0xffffff),
             Hue::Magenta => hex(0xff3d81),
             Hue::Warn => hex(0xe8c36a),
             Hue::Danger => hex(0xff5d7a),
@@ -1602,7 +1602,7 @@ mod tests {
         let p = [part("Base images", 20.0, Hue::App), part("Wadspaces", 30.0, Hue::Accent)];
         assert_eq!(free(100.0, &p), 50.0);
         assert_eq!(free(40.0, &p), 0.0);
-        assert_eq!(Hue::Accent.rgba(), (198.0 / 255.0, 1.0, 31.0 / 255.0, 1.0));
+        assert_eq!(Hue::Accent.rgba(), (1.0, 1.0, 1.0, 1.0));
     }
 
     #[test]

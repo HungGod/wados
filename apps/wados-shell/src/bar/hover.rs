@@ -403,6 +403,7 @@ impl Divider {
             .build();
         let column = side.column;
         if column {
+            bar.add_css_class("column");
             bar.set_size_request(size.0, THICK);
             grip.set_size_request(44, 4);
         } else {

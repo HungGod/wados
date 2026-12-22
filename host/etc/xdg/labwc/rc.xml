@@ -3,7 +3,7 @@
   The machine's labwc (/etc/xdg/labwc/rc.xml). There are no <default/>
   keybinds: every shortcut belongs to the shell, which labwc tells with
   wadsctl (apps/wadsctl). Shortcuts are Ctrl+Alt, except Super+Tab (the
-  running wadspaces) and Alt+Space (search), as the spike has them.
+  running wadspaces and the desktop) and Alt+Space (search), as the spike has them.
 
   Keyboard and mouse settings are the user's ~/.config/labwc/rc.xml, which
   Settings writes (labwc merges it over this one).
@@ -24,6 +24,9 @@
        (/usr/share/themes/WadOS/openbox-3/themerc, the image's). -->
   <theme>
     <name>WadOS</name>
+    <!-- Minimize, fill the desktop (or go back), a space of its own (only on
+         a wadspace's window), close. -->
+    <titlebar><layout>:iconify,max,desk,close</layout></titlebar>
   </theme>
 
   <windowRules>
@@ -69,5 +72,18 @@
     <keybind key="W-C-A-S-F13"><action name="MoveToOutput" direction="right" wrap="yes"/></keybind>
     <keybind key="W-C-A-S-F14"><action name="MoveToOutput" direction="left" wrap="yes"/></keybind>
   </keyboard>
+
+  <!-- labwc's own, and the title bar's third button gives the wadspace a
+       space of its own (labwc's would put the window on every workspace;
+       there is only one). -->
+  <mouse>
+    <default/>
+    <context name="AllDesktops">
+      <mousebind button="Left" action="Click">
+        <action name="Focus"/>
+        <action name="Execute" command="wadsctl own"/>
+      </mousebind>
+    </context>
+  </mouse>
 
 </labwc_config>

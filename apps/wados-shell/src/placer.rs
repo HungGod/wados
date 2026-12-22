@@ -260,15 +260,17 @@ impl Placer {
         (SessionDisplay::Screen, place)
     }
 
-    /// Already as wadd now says, for it was done here first.
+    /// Done here first: as wadd now says, or it hasn't heard yet (the run may
+    /// change in other ways meanwhile, and what the windows were told stands).
     fn is_ahead(&self, ws: &str) -> bool {
         let mut all = self.ahead.borrow_mut();
         let Some(a) = all.get_mut(ws).filter(|a| a.at.elapsed() < AHEAD) else { return false };
-        let same = self.store.display(ws) == Some(a.now);
-        if same {
+        let says = self.store.display(ws);
+        if says == Some(a.now) {
             a.was = None;
+            return true;
         }
-        same
+        says.is_some() && says == a.was
     }
 
     /// A wadspace's run changed (it may be shown another way now).

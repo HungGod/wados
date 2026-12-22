@@ -27,6 +27,7 @@ start_labwc() {
   mkdir -m 700 -p "$hl_rt"
   env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$hl_rt" WLR_BACKENDS=headless WLR_RENDERER=pixman \
     WLR_HEADLESS_OUTPUTS="$outputs" WLR_LIBINPUT_NO_DEVICES=1 \
+    XDG_DATA_DIRS="$hl_root/host/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
     "${HL_LABWC:-$hl_labwc}" -C "${HL_CONFIG:-$hl_root/host/etc/xdg/labwc}" >"$hl_rt/labwc.log" 2>&1 &
   hl_pid=$!
   for _ in $(seq 100); do [ -S "$hl_rt/wayland-0" ] && break; sleep 0.05; done

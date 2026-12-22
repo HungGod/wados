@@ -782,7 +782,7 @@ mod tests {
     fn the_shared_files_are_served() {
         let (css, mime) = resource("pages.css").unwrap();
         assert_eq!(mime, "text/css");
-        assert!(std::str::from_utf8(css).unwrap().contains("--accent: #c6ff1f"));
+        assert!(std::str::from_utf8(css).unwrap().contains("--accent: #ffffff"));
         assert_eq!(resource("/pages.js").unwrap().1, "text/javascript");
         assert_eq!(resource("wadbrowser://res/fonts/Inter-Variable.ttf").unwrap().1, "font/ttf");
         assert!(resource("fonts/SpaceGrotesk-Variable.ttf?v=1").unwrap().0.len() > 10_000);

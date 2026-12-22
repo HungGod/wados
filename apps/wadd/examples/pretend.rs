@@ -33,7 +33,9 @@ impl Hands for Windows {
 
     fn listen(&self, comp: &Compositor, socket: &Path, app_id: &str, instance: &str) -> Result<Guard, String> {
         let _quiet = self.0.listen(comp, socket, app_id, instance)?;
-        let hue = app_id.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
+        let hue =
+            app_id.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into())).wrapping_mul(2_654_435_761)
+                >> 8;
         let colour = format!("{:02x}{:02x}{:02x}", 30 + hue % 90, 30 + hue / 90 % 90, 60 + hue / 8100 % 90);
         let foot = Command::new("foot")
             .args(["--app-id", app_id, "--title", app_id, "-o", &format!("colors.background={colour}")])

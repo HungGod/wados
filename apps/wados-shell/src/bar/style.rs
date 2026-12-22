@@ -66,9 +66,11 @@ window.wados-hover, window.wados-divider { background: transparent; }
 .wb-hover { padding: 10px 14px 0; }
 .wb-line { min-width: 120px; min-height: 4px; border-radius: 4px; background-color: rgb(255 255 255 / 0.55); box-shadow: 0 0 3px rgb(0 0 0 / 0.6); transition: opacity 160ms; }
 .wb-tip { padding: 4px 12px; border-radius: 99px; background-color: rgb(14 9 25 / 0.94); border: 1px solid var(--line-strong); font-size: 13px; font-weight: 600; color: var(--fg); }
-.wb-divider { background-color: #000; }
+/* It lies over both edges (the grab), so only a line of it shows. */
+.wb-divider { background: linear-gradient(#000, #000) center / 2px 100% no-repeat; }
+.wb-divider.column { background-size: 100% 2px; }
 .wb-divider:hover { background-color: #15101f; }
-.wb-grip { border-radius: 4px; background-color: rgb(255 255 255 / 0.5); }
+.wb-grip { border-radius: 4px; background-color: rgb(255 255 255 / 0.75); box-shadow: 0 0 0 2px rgb(0 0 0 / 0.6); }
 .wb-divider:hover .wb-grip { background-color: #fff; }
 
 /* ---- sharing the screen */

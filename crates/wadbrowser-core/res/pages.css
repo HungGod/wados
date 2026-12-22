@@ -29,9 +29,9 @@
   --muted: rgb(245 242 250 / 0.62);
   --faint: rgb(245 242 250 / 0.4);
 
-  --accent: #c6ff1f;
+  --accent: #ffffff;
   --accent-fg: #0a0614;
-  --accent-soft: rgb(198 255 31 / 0.2);
+  --accent-soft: rgb(255 255 255 / 0.14);
   --accent-2: #ff3d81;
   --accent-2-soft: rgb(255 61 129 / 0.24);
   --danger: #ff5d7a;
@@ -453,7 +453,7 @@ ul.visits .host {
   padding: 24px 24px 18vh;
   gap: 8px;
   background:
-    radial-gradient(ellipse 520px 260px at 50% 30%, rgb(198 255 31 / 0.07), transparent 70%),
+    radial-gradient(ellipse 520px 260px at 50% 30%, rgb(255 255 255 / 0.07), transparent 70%),
     var(--bg-2);
 }
 /* The logo's own picture has room round it (880×560, as WadSpaces'). */

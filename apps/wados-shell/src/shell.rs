@@ -286,13 +286,18 @@ impl Shell {
         let (me, id) = (Rc::downgrade(self), id.to_string());
         self.link.build(&id.clone(), move |_| {
             let Some(shell) = me.upgrade() else { return };
+            let built = |s: &Store, id: &str| s.build(id).is_some_and(|b| b.image.is_some() && b.job.is_none());
+            // A quick one is done before wadd's answer is read.
+            if built(&shell.store, &id) {
+                return then();
+            }
             let done = std::cell::Cell::new(false);
             shell.store.watch(move |c| {
                 if done.get() {
                     return;
                 }
                 let (Some(me), crate::store::Change::Build(b)) = (me.upgrade(), c) else { return };
-                if *b == id && me.store.build(&id).is_some_and(|b| b.image.is_some() && b.job.is_none()) {
+                if *b == id && built(&me.store, &id) {
                     done.set(true);
                     then();
                 }
