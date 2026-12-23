@@ -144,6 +144,14 @@ image_of() {
     esac
 }
 
+# In a wadspace on NVIDIA's driver, with a file mounted over part of /proc
+# (WadOS before 44.20261223), a container can't mount one of its own: it
+# gets this one's.
+PROC=()
+if grep -q ' /proc/driver/nvidia/' /proc/self/mountinfo; then
+    PROC=(-v /proc:/proc)
+fi
+
 # ------------------------------------------------------------ the binaries
 # wadd, the shell, wadsctl, the clipboard bridge, WadBrowser, Settings and Files, release
 # builds for Fedora 44, built in the host's builder with the checkout
@@ -156,11 +164,11 @@ image_of() {
 # the image's `share` context (/usr/share).
 build_bins() {
     log "building ${BUILDER} (host/builder)"
-    podman build -q -t "${BUILDER}" "${HERE}/builder" > /dev/null
+    podman build "${PROC[@]}" -q -t "${BUILDER}" "${HERE}/builder" > /dev/null
     mkdir -p "${BUILD}/cargo/registry" "${BUILD}/cargo/git" "${BUILD}/target"
     rm -rf "${BUILD}/bin" "${BUILD}/debug" "${BUILD}/share" && mkdir -p "${BUILD}/bin" "${BUILD}/debug"
     log "building wadd, wados-shell, wadsctl, wadspaces-clipboard, wadbrowser, wados-settings, wados-files and wados-installer (cargo -j${JOBS}, in the builder)"
-    podman run --rm --security-opt label=disable \
+    podman run --rm "${PROC[@]}" --security-opt label=disable \
         -v "${ROOT}:/src:ro" \
         --tmpfs /src/host/secrets:notmpcopyup \
         -v "${BUILD}/cargo/registry:/usr/local/cargo/registry" \
@@ -192,7 +200,7 @@ ossl() {
     if command -v openssl > /dev/null; then
         openssl "$@"
     else
-        podman run --rm --security-opt label=disable -v "${ROOT}/.build:${ROOT}/.build" \
+        podman run --rm "${PROC[@]}" --security-opt label=disable -v "${ROOT}/.build:${ROOT}/.build" \
             "${IMAGE_BASE}:unchunked" openssl "$@"
     fi
 }
@@ -278,7 +286,7 @@ rechunk() {
     while IFS= read -r l; do
         [[ -n "${l}" && "${l}" != containers.bootc=* && "${l}" != ostree.bootable=* ]] && labels+=(--label "${l}")
     done < <(podman image inspect --format '{{range $k, $v := .Labels}}{{$k}}={{$v}}{{"\n"}}{{end}}' "${raw}")
-    podman run --rm --privileged --security-opt label=disable \
+    podman run --rm "${PROC[@]}" --privileged --security-opt label=disable \
         --mount "type=image,source=${raw},destination=/rootfs" -v "${out}:/out" \
         "${BOOTC}" \
         rpm-ostree compose build-chunked-oci --bootc --format-version=1 --max-layers 64 \
@@ -295,7 +303,7 @@ rechunk() {
 build_images() {
     build_bins
     log "building ${IMAGE_BASE}:unchunked (host/Containerfile)"
-    podman build --jobs 1 -f "${HERE}/Containerfile" \
+    podman build "${PROC[@]}" --jobs 1 -f "${HERE}/Containerfile" \
         --build-context "bin=${BUILD}/bin" \
         --build-context "share=${BUILD}/share" \
         --build-context "assets=${ROOT}/assets" \
@@ -308,7 +316,7 @@ build_images() {
         log "building ${IMAGE_BASE}-nvidia (host/Containerfile.nvidia: NVIDIA's modules are compiled, a while)"
         # The key and its certificate as build secrets: in /run/secrets
         # for the signing step only, never in a layer.
-        podman build --jobs 1 -f "${HERE}/Containerfile.nvidia" \
+        podman build "${PROC[@]}" --jobs 1 -f "${HERE}/Containerfile.nvidia" \
             --build-arg "BASE=${IMAGE_BASE}:unchunked" \
             --build-arg "MOK=${MOK_KIND}" \
             --secret "id=mok_key,src=${MOK_KEY}" \

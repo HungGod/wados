@@ -79,11 +79,19 @@ RUN dnf -y install --setopt=install_weak_deps=False \
 # 1.20.2's specs stop containers with ids of their own, as wadspaces have,
 # from starting. Its repository's signed, its packages aren't checked on
 # their own (NVIDIA's own .repo file says so too).
+# One of its hooks stays out of the spec: it mounts a file over
+# /proc/driver/nvidia/params (so nothing in a container makes the card's
+# device nodes, which a wadspace can't anyway), and a container in a wadspace
+# can't mount its own /proc while something covers part of the one it's in:
+# `podman run` there fails, "mount `proc` to `proc`: Operation not permitted".
 RUN curl -fsSL https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo \
       -o /etc/yum.repos.d/nvidia-container-toolkit.repo \
     && dnf -y install --setopt=install_weak_deps=False 'nvidia-container-toolkit-base >= 1.20.3' \
     && rm /etc/yum.repos.d/nvidia-container-toolkit.repo && dnf clean all \
     && command -v nvidia-smi nvidia-ctk nvidia-cdi-hook \
+    && printf '%s\n' '# WadOS: nothing mounted over /proc (host/Containerfile.nvidia).' \
+      'NVIDIA_CTK_CDI_GENERATE_DISABLED_HOOKS=disable-device-node-modification' \
+      >> /etc/nvidia-container-toolkit/nvidia-cdi-refresh.env \
     && systemctl enable nvidia-cdi-refresh.service nvidia-cdi-refresh.path
 # SELinux: wadspaces may use the card's device nodes.
 COPY usr/share/selinux/packages/wados/wados-nvidia.cil /usr/share/selinux/packages/wados/wados-nvidia.cil
