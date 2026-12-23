@@ -420,7 +420,9 @@ pub fn stages(job: &Job, extra: Option<&gtk::Widget>) -> gtk::Box {
             b.append(&p);
         }
         JobStatus::Error => {
-            b.append(&label(job.error.as_deref().unwrap_or("It didn’t work"), &["kit-err"]));
+            let why = label(job.error.as_deref().unwrap_or("It didn’t work"), &["kit-err"]);
+            why.set_selectable(true);
+            b.append(&why);
         }
         _ => {}
     }

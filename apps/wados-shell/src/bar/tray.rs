@@ -1,7 +1,7 @@
 //! The tray, at the bar's right end (`Tray.svelte`, `Flyout.svelte`,
-//! `Notifications.svelte`): "show hidden icons", the jobs' ring while
-//! something builds, this machine's streams while it streams, the clipboard, what's plugged in, Bluetooth, brightness, sound, the
-//! network, the bell and the clock; and, on a machine that has one, its
+//! `Notifications.svelte`): "show hidden icons", this machine's streams while it streams, the clipboard, what's plugged in, Bluetooth, brightness, sound, the
+//! network, the bell (Activity: the notices and the jobs in one, with a ring
+//! while something builds) and the clock; and, on a machine that has one, its
 //! battery, and a new version of WadOS when there's one. Each opens its
 //! flyout under it.
 //!
@@ -22,15 +22,16 @@ use std::time::{Duration, Instant};
 use gtk::{glib, prelude::*};
 use wad_gtk::{Icon, Svg};
 use wad_model::{JobKind, JobStatus};
-use wad_proto::{JobInfo, SignInProvider, Tailnet, TailnetAsk, TailnetState};
+use wad_proto::{SignInProvider, Tailnet, TailnetAsk, TailnetState};
 
-use super::notices::{ago, level_class};
-use super::shared::{Shared, Topic, now};
+use super::shared::{Shared, Topic};
 use super::system;
 use super::ui::{self, label, later, set_class};
 use crate::shell::Shell;
 use crate::store::Change;
 
+/// The bell's flyout: the notices, and what's building and downloading.
+mod activity;
 /// The Devices flyout: what's plugged in by USB.
 mod devices;
 /// The network and Bluetooth flyouts (wadd's).
@@ -100,10 +101,9 @@ thread_local! {
 }
 
 /// The flyouts, by name (what `wadsctl bar flyout <name>` opens).
-pub const FLYOUTS: [&str; 12] = [
+pub const FLYOUTS: [&str; 11] = [
     "hidden",
     "battery",
-    "jobs",
     "streams",
     "clipboard",
     "devices",
@@ -111,9 +111,17 @@ pub const FLYOUTS: [&str; 12] = [
     "brightness",
     "volume",
     "network",
-    "notifications",
+    "activity",
     "clock",
 ];
+
+/// A flyout by the name it goes by now (the jobs and the notifications were two).
+fn known_as(name: &str) -> &str {
+    match name {
+        "jobs" | "notifications" => "activity",
+        n => n,
+    }
+}
 
 struct Fly {
     name: &'static str,
@@ -127,9 +135,15 @@ pub struct Tray {
     shell: Rc<Shell>,
     shared: Rc<Shared>,
     flys: RefCell<Vec<Rc<Fly>>>,
-    /// What a flyout shows (the hidden icons' flyout can show the jobs').
+    /// What a flyout shows (the hidden icons' flyout can show the streams').
     showing: RefCell<Vec<(&'static str, &'static str)>>,
     jobs_ring: Ring,
+    /// What the jobs were when Activity was last drawn, and their bars in it.
+    jobs_shape: RefCell<String>,
+    moving: RefCell<Vec<activity::Moving>>,
+    /// When Activity was last opened, and cleared (ms).
+    seen: Cell<i64>,
+    cleared: Cell<i64>,
     streams_n: gtk::Label,
     net_icon: Icon,
     bt_icon: Icon,
@@ -153,6 +167,7 @@ impl Tray {
             wad_gtk::theme::add_css(&d, CSS);
             wad_gtk::theme::add_css(&d, radios::CSS);
             wad_gtk::theme::add_css(&d, devices::CSS);
+            wad_gtk::theme::add_css(&d, activity::CSS);
         }
         let root = gtk::Box::builder().spacing(1).valign(gtk::Align::Center).build();
         let jobs_ring = Ring::new(18);
@@ -163,6 +178,10 @@ impl Tray {
             flys: RefCell::default(),
             showing: RefCell::default(),
             jobs_ring,
+            jobs_shape: RefCell::default(),
+            moving: RefCell::default(),
+            seen: Cell::new(glib::real_time() / 1000),
+            cleared: Cell::new(0),
             streams_n: gtk::Label::builder().css_classes(["st-tray-n"]).build(),
             net_icon: Icon::new("wifi", 17),
             bt_icon: Icon::new("bluetooth", 17),
@@ -203,9 +222,6 @@ impl Tray {
         if let Some(b) = me.button("updates") {
             b.set_visible(false);
         }
-        let ring = gtk::Box::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).build();
-        ring.append(&me.jobs_ring.area);
-        me.add("jobs", ring.upcast(), "Downloads and builds");
         let live = gtk::Box::builder().spacing(4).valign(gtk::Align::Center).build();
         live.append(&Icon::new("radio", 16));
         live.append(&me.streams_n);
@@ -232,7 +248,11 @@ impl Tray {
         bell_icon.set_size_request(18, 36);
         bell.set_child(Some(&bell_icon));
         bell.add_overlay(&me.bell_badge);
-        me.add("notifications", bell.upcast(), "Notifications");
+        let bell_and_ring = gtk::Box::builder().spacing(6).build();
+        me.jobs_ring.area.set_valign(gtk::Align::Center);
+        bell_and_ring.append(&me.jobs_ring.area);
+        bell_and_ring.append(&bell);
+        me.add("activity", bell_and_ring.upcast(), "Activity");
         let clock = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
         clock.append(&me.clock_t);
         clock.append(&me.clock_d);
@@ -258,8 +278,9 @@ impl Tray {
         let w = Rc::downgrade(&me);
         shared.on(Topic::Notices, move || {
             if let Some(m) = w.upgrade() {
-                m.bell_badge.set_visible(m.shared.notices.borrow().unread() > 0);
-                m.refill_open("notifications");
+                m.bell_badge.set_visible(m.news() > 0);
+                m.refill_open("activity");
+                m.refill_open("hidden");
             }
         });
         let w = Rc::downgrade(&me);
@@ -269,7 +290,7 @@ impl Tray {
                 m.tailnet_changed();
             }
             if matches!(c, Change::SignIn(_) | Change::PeerSpaces(_)) {
-                m.refill_open("jobs");
+                m.refill_open("activity");
                 m.refill_open("hidden");
             }
             if matches!(c, Change::Streams | Change::PeerSpaces(_) | Change::Peers | Change::Library) {
@@ -288,7 +309,7 @@ impl Tray {
             }
             // Focusing: the bell's countdown, and the bar's Focus button.
             if matches!(c, Change::Focus) {
-                m.refill_open("notifications");
+                m.refill_open("activity");
             }
         });
         me.jobs_changed();
@@ -364,10 +385,11 @@ impl Tray {
             crate::peers::open_app(&self.shell, &["wados-settings", "--page", "updates"]);
             return true;
         }
+        let name = known_as(name);
         let Some(f) = self.fly(name) else { return false };
         if !f.button.is_visible() {
-            // The jobs' ring (or the streams') isn't there with nothing running: the hidden icons show them.
-            if name == "jobs" || name == "streams" {
+            // The streams' isn't there with nothing streaming: the hidden icons show them.
+            if name == "streams" {
                 return self.open_as("hidden", name);
             }
             return false;
@@ -392,20 +414,27 @@ impl Tray {
         f.button.add_css_class("wb-on");
         ui::aim(&f.pop, &f.button, self.root.parent(), true, 10);
         f.pop.popup();
-        if what == "notifications" {
+        if what == "activity" {
+            self.seen.set(glib::real_time() / 1000);
             self.shared.notices.borrow_mut().read_all();
             self.shared.emit(Topic::Notices);
         }
         true
     }
 
-    /// A flyout showing `what` is drawn again (its data changed).
+    /// A flyout showing `what` is drawn again (its data changed), unless
+    /// some of its text is selected (to copy it): the next change does.
     fn refill_open(self: &Rc<Self>, what: &str) {
+        self.refill(what, false);
+    }
+
+    fn refill(self: &Rc<Self>, what: &str, selected_too: bool) {
         let open: Vec<&'static str> =
             self.showing.borrow().iter().filter(|(_, w)| *w == what).map(|(a, _)| *a).collect();
         for at in open {
             if let Some(f) = self.fly(at)
                 && f.pop.is_visible()
+                && (selected_too || !f.pop.child().is_some_and(|c| activity::selected(&c)))
             {
                 f.pop.set_child(Some(&self.content(what)));
             }
@@ -422,24 +451,6 @@ impl Tray {
             let long = n.format("%A, %-d %B").map(|s| s.to_string()).unwrap_or_default();
             b.set_tooltip_text(Some(&format!("{long}: the calendar")));
         }
-    }
-
-    fn jobs_changed(self: &Rc<Self>) {
-        let jobs = self.shared.running_jobs();
-        let Some(b) = self.button("jobs") else { return };
-        b.set_visible(!jobs.is_empty());
-        if !jobs.is_empty() {
-            let p = jobs.iter().map(|j| j.job.progress).sum::<f64>() / jobs.len() as f64;
-            self.jobs_ring.set(p);
-            b.set_tooltip_text(Some(&format!("Downloads and builds: {} running", jobs.len())));
-        }
-        if jobs.is_empty()
-            && let Some(f) = self.fly("jobs")
-        {
-            f.pop.popdown();
-        }
-        self.refill_open("jobs");
-        self.refill_open("hidden");
     }
 
     /// This machine's streams: the tray's button (how many), and the flyouts.
@@ -529,7 +540,7 @@ impl Tray {
 
     fn content(self: &Rc<Self>, what: &str) -> gtk::Widget {
         let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
-        col.set_size_request(if what == "notifications" { 392 } else { WIDTH }, -1);
+        col.set_size_request(if what == "activity" { 420 } else { WIDTH }, -1);
         let st = self.shared.system.borrow().clone();
         match what {
             "network" => self.network_content(&col, &st),
@@ -542,95 +553,12 @@ impl Tray {
                 col.append(&head("Clipboard", None));
                 col.append(&later("Your copied items aren't kept yet."));
             }
-            "jobs" => self.jobs_content(&col),
             "streams" => self.streams_content(&col),
-            "notifications" => self.notices_content(&col),
+            "activity" => self.activity_content(&col),
             "clock" => self.clock_content(&col),
             _ => self.hidden_content(&col, &st),
         }
         col.upcast()
-    }
-
-    fn jobs_content(self: &Rc<Self>, col: &gtk::Box) {
-        col.append(&head("Activity", None));
-        let mut jobs: Vec<JobInfo> = self.shared.jobs.borrow().values().filter(|j| j.job.visible).cloned().collect();
-        // Newest first, the last eight.
-        jobs.sort_by_key(|j| std::cmp::Reverse(j.job.started_at));
-        jobs.truncate(8);
-        if jobs.is_empty() {
-            col.append(&ui::label("Nothing's downloading or building.", &["wb-p"]));
-            return;
-        }
-        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
-        for j in jobs {
-            let job = &j.job;
-            let b =
-                gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["wb-job"]).build();
-            let t = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-            let title = label(&crate::peers::job_title(&self.shell.store, &j), &["wb-job-t"]);
-            title.set_wrap(true);
-            t.append(&title);
-            let (status, err) = match job.status {
-                JobStatus::Queued => ("Waiting its turn".into(), false),
-                JobStatus::Running => (job.stages.get(job.cursor).map(|s| s.label.clone()).unwrap_or_default(), false),
-                JobStatus::Error => (job.error.clone().unwrap_or_else(|| "It didn't work".into()), true),
-                JobStatus::Done => ("Done".into(), false),
-                JobStatus::Cancelled => ("Cancelled".into(), false),
-            };
-            let s = label(&status, &["wb-small-t"]);
-            s.set_wrap(true);
-            if err {
-                s.add_css_class("wb-err");
-            }
-            t.append(&s);
-            b.append(&t);
-            if job.status == JobStatus::Running {
-                // Waiting for a sign-in in the browser: a way back to its window.
-                if let Some(p) = waiting_sign_in(job) {
-                    let s = self.shell.clone();
-                    let w = Rc::downgrade(self);
-                    let code = job.params.get("code").and_then(|c| c.as_str()).map(String::from);
-                    let code = code.or_else(|| self.shell.store.sign_in(p).and_then(|s| s.code));
-                    b.append(&wad_gtk::kit::in_browser(p.name(), code.as_deref(), move || {
-                        if let Some(m) = w.upgrade() {
-                            m.close_all();
-                        }
-                        crate::signin::show(&s, p);
-                    }));
-                }
-                let p = gtk::ProgressBar::builder()
-                    .fraction(job.progress.clamp(0.0, 1.0))
-                    .css_classes(["wb-progress"])
-                    .build();
-                b.append(&p);
-                if job.total_bytes > 0 {
-                    b.append(&label(
-                        &format!("{} of {}", bytes(job.done_bytes), bytes(job.total_bytes)),
-                        &["wb-small-t"],
-                    ));
-                }
-                let row = gtk::Box::builder().halign(gtk::Align::End).build();
-                let cancel = gtk::Button::builder().label("Cancel").css_classes(["wb-ghost"]).build();
-                let (s, id) = (self.shell.clone(), job.id.clone());
-                cancel.connect_clicked(move |c| {
-                    c.set_sensitive(false);
-                    let id = id.clone();
-                    let sh = s.clone();
-                    s.link.call(
-                        move |w| async move { w.cancel_job(&id).await },
-                        move |r| {
-                            if let Err(e) = r {
-                                sh.toast(wad_proto::Level::Error, &format!("Couldn't cancel it: {}", e.message), None);
-                            }
-                        },
-                    );
-                });
-                row.append(&cancel);
-                b.append(&row);
-            }
-            list.append(&b);
-        }
-        col.append(&list);
     }
 
     /// The Streams flyout: each stream (here, and from my other machines), how it is, its Link and Stop.
@@ -681,98 +609,6 @@ impl Tray {
         col.append(&rows);
     }
 
-    fn notices_content(self: &Rc<Self>, col: &gtk::Box) {
-        let header = gtk::Box::builder().spacing(10).css_classes(["wb-fly-head"]).build();
-        let h = gtk::Box::builder().spacing(8).hexpand(true).build();
-        h.append(&Icon::new("bell", 16));
-        h.append(&label("Notifications", &["wb-h3"]));
-        header.append(&h);
-        // Focusing: how long is left, and what it is (the bar a full-screen
-        // wadspace used to have is gone; this and the covers say it now).
-        if let Some(f) = self.shell.store.focus() {
-            let left = f.until - glib::real_time() / 1000;
-            let timer = gtk::Button::builder()
-                .label(format!("Focus · {} left", super::super::overlays::focus::left_words(left)))
-                .css_classes(["wb-ghost"])
-                .build();
-            let s = self.shell.clone();
-            timer.connect_clicked(move |_| s.focus_ui(|f| f.held()));
-            header.append(&timer);
-        }
-        let empty = self.shared.notices.borrow().is_empty();
-        if !empty {
-            let clear = gtk::Button::builder().label("Clear").css_classes(["wb-ghost"]).build();
-            let w = Rc::downgrade(self);
-            clear.connect_clicked(move |_| {
-                if let Some(m) = w.upgrade() {
-                    m.shared.notices.borrow_mut().clear();
-                    m.shared.emit(Topic::Notices);
-                }
-            });
-            header.append(&clear);
-        }
-        col.append(&header);
-        let list = self.shared.notices.borrow().newest(14);
-        if list.is_empty() {
-            col.append(&ui::label("Nothing yet.", &["wb-p"]));
-            return;
-        }
-        let t = now();
-        for n in list {
-            let ev = gtk::Box::builder().spacing(10).css_classes(["wb-ev", level_class(n.level)]).build();
-            let ic = gtk::Box::builder().css_classes(["wb-eic"]).homogeneous(true).valign(gtk::Align::Start).build();
-            ic.append(&Icon::new(n.icon(), 14));
-            ev.append(&ic);
-            let text = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .spacing(2)
-                .hexpand(true)
-                .valign(gtk::Align::Center)
-                .build();
-            let title = label(&n.title, &["wb-ev-title"]);
-            title.set_wrap(true);
-            title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-            text.append(&title);
-            if let Some(b) = &n.body {
-                let body = label(b, &["wb-ev-body"]);
-                body.set_wrap(true);
-                body.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-                text.append(&body);
-            }
-            ev.append(&text);
-            let side =
-                gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).halign(gtk::Align::End).build();
-            let when = label(&ago(t, n.at), &["wb-ev-time"]);
-            when.set_xalign(1.0);
-            side.append(&when);
-            if let Some(a) = n.action.clone().filter(|a| crate::verbs::known(&a.verb)) {
-                let b = gtk::Button::builder().label(&a.label).css_classes(["wb-ghost"]).build();
-                let (w, s) = (Rc::downgrade(self), self.shell.clone());
-                b.connect_clicked(move |_| {
-                    if let Some(m) = w.upgrade() {
-                        m.close_all();
-                    }
-                    crate::verbs::run(&s, &a.verb, &a.args);
-                });
-                side.append(&b);
-            }
-            if let Some(undo) = n.undo.clone() {
-                let b = gtk::Button::builder().label("Undo").css_classes(["wb-ghost"]).build();
-                let (w, s) = (Rc::downgrade(self), self.shell.clone());
-                b.connect_clicked(move |_| {
-                    s.undo(&undo);
-                    if let Some(m) = w.upgrade() {
-                        m.shared.notices.borrow_mut().undone(&undo);
-                        m.close_all();
-                    }
-                });
-                side.append(&b);
-            }
-            ev.append(&side);
-            col.append(&ev);
-        }
-    }
-
     fn clock_content(self: &Rc<Self>, col: &gtk::Box) {
         let Ok(n) = glib::DateTime::now_local() else { return };
         let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["wb-fly-head"]).build();
@@ -806,11 +642,11 @@ impl Tray {
         }
         col.append(&cal);
         let foot = gtk::Box::builder().halign(gtk::Align::End).css_classes(["wb-foot"]).build();
-        let b = quiet("bell", "Notifications");
+        let b = quiet("bell", "Activity");
         let w = Rc::downgrade(self);
         b.connect_clicked(move |_| {
             if let Some(m) = w.upgrade() {
-                m.open("notifications");
+                m.open("activity");
             }
         });
         foot.append(&b);
@@ -829,7 +665,7 @@ impl Tray {
             gtk::Button::builder().child(&b).css_classes(["wb-tile"]).build()
         };
         let jobs = self.shared.running_jobs().len();
-        let unread = self.shared.notices.borrow().unread();
+        let news = self.news();
         let asks = self.asks();
         let online = self.shell.store.peers().iter().filter(|p| p.peer.online).count();
         let tailnet = self.shell.store.tailnet();
@@ -875,9 +711,13 @@ impl Tray {
                 (b, Some("updates"), UPDATES_TIP)
             },
             (
-                tile(Icon::new("activity", 20).upcast(), "Activity", &format!("{jobs} running")),
-                Some("jobs"),
-                "Activity: what's downloading and building",
+                tile(
+                    Icon::new("bell", 20).upcast(),
+                    "Activity",
+                    &if jobs > 0 { format!("{jobs} running") } else { format!("{news} new") },
+                ),
+                Some("activity"),
+                "Activity: what’s happened, and what’s building or downloading",
             ),
             (
                 tile(
@@ -897,11 +737,6 @@ impl Tray {
                 None,
                 "The battery (UPower)",
             ),
-            (
-                tile(Icon::new("bell", 20).upcast(), "Notifications", &format!("{unread} new")),
-                Some("notifications"),
-                "Notifications",
-            ),
         ];
         for (i, (b, goes, tip)) in tiles.into_iter().enumerate() {
             let i = i + 1;
@@ -916,7 +751,7 @@ impl Tray {
                         crate::peers::open_app(&s, &["wados-settings", "--page", "updates"]);
                     });
                 }
-                Some(what @ ("jobs" | "streams")) => {
+                Some(what @ "streams") => {
                     let w = Rc::downgrade(self);
                     b.connect_clicked(move |_| {
                         if let Some(m) = w.upgrade() {

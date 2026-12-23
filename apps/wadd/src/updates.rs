@@ -95,6 +95,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wad_model::{JobKind, PartState};
+use wad_podman::sign_in_refused as refused;
 use wad_proto as proto;
 use wad_proto::{
     ApiError, Base, Bases, ErrorCode, Event, JobInfo, Level, NoticeAction, UpdateProgress, UpdateSource, Version,
@@ -231,8 +232,6 @@ const OFFLINE: &[&str] = &[
     "dns error",
     "error sending request",
 ];
-/// ... and that it wants a login.
-const REFUSED: &[&str] = &["unauthorized", "authentication required", "denied", "401", "403"];
 
 // ------------------------------------------------------------ bootc
 
@@ -469,11 +468,6 @@ pub fn failure(prog: &str, stderr: &str, code: Option<i32>) -> String {
 fn offline(e: &str) -> bool {
     let e = e.to_lowercase();
     OFFLINE.iter().any(|w| e.contains(w))
-}
-
-fn refused(e: &str) -> bool {
-    let e = e.to_lowercase();
-    REFUSED.iter().any(|w| e.contains(w))
 }
 
 // ------------------------------------------------------------ bootc's status
@@ -725,11 +719,18 @@ podman tag "$2" "$3""#;
     }
 
     async fn remote(&self, reference: &str, token: Option<String>) -> Res<Version> {
-        registry_version(reference, token.as_deref()).await
+        match registry_version(reference, token.as_deref()).await {
+            Err(e) if token.is_some() && refused(&e) => registry_version(reference, None).await,
+            r => r,
+        }
     }
 
     async fn published_created(&self, reference: &str, token: Option<String>) -> Res<f64> {
-        registry_created(reference, token.as_deref()).await
+        match registry_created(reference, token.as_deref()).await {
+            // Public ones are anyone's, without a sign-in it refuses.
+            Err(e) if token.is_some() && refused(&e) => registry_created(reference, None).await,
+            r => r,
+        }
     }
 }
 
@@ -1140,6 +1141,28 @@ impl HostUpdates {
                 Ok(false) => tracing::info!("updates: the base images here are up to date"),
                 Err(e) => tracing::info!("updates: the base images weren't looked at: {e}"),
             }
+        }
+    }
+
+    /// Refreshes the bases if one's newer where it's published, and waits
+    /// for it (a build needs it; one under way already is waited for):
+    /// whether there was a newer one.
+    pub async fn get_newer_bases(&self) -> Result<bool, String> {
+        let going = self.0.st.lock().unwrap().bases_job.clone();
+        let job = match going {
+            Some(j) => j,
+            None if self.0.any_base_newer().await? => self.refresh_job().map_err(|e| e.message)?.job.id,
+            None => return Ok(false),
+        };
+        loop {
+            let j = self.0.jobs.info(&job).ok_or("the refresh went")?.job;
+            if crate::jobs::finished(j.status) {
+                return match j.status {
+                    wad_model::JobStatus::Done => Ok(true),
+                    _ => Err(j.error.unwrap_or_else(|| "the refresh was cancelled".into())),
+                };
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
 
@@ -1850,9 +1873,20 @@ impl Inner {
             }
             let auth = token.as_ref().filter(|_| b.published.starts_with(&format!("{GHCR}/")));
             let auth = auth.map(|t| wad_podman::registry_auth(REGISTRY_USER, t, GHCR));
-            let (jobs, id, st) = (self.jobs.clone(), job.to_string(), stage.clone());
-            let on: OnBytes = Box::new(move |d, t| jobs.bytes(&id, &st, d, t));
-            let r = match self.images.pull_newer(&b.published, auth, on).await {
+            let on = || -> OnBytes {
+                let (jobs, id, st) = (self.jobs.clone(), job.to_string(), stage.clone());
+                Box::new(move |d, t| jobs.bytes(&id, &st, d, t))
+            };
+            let signed_in = auth.is_some();
+            let mut pulled = self.images.pull_newer(&b.published, auth, on()).await;
+            if let Err(e) = &pulled
+                && signed_in
+                && refused(e)
+            {
+                self.jobs.line(job, crate::packages::REFUSED);
+                pulled = self.images.pull_newer(&b.published, None, on()).await;
+            }
+            let r = match pulled {
                 Ok(id) if b.local != b.published => self.images.tag(&id, &b.local).await,
                 Ok(_) => Ok(()),
                 Err(e) => Err(e),

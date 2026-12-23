@@ -189,6 +189,14 @@ pub fn registry_auth(user: &str, password: &str, server: &str) -> String {
     base64::engine::general_purpose::URL_SAFE.encode(json.to_string())
 }
 
+/// Whether a registry turned a pull's sign-in down. ghcr does that to a
+/// token GitHub no longer takes even for a public image, which it gives to
+/// anyone without one.
+pub fn sign_in_refused(error: &str) -> bool {
+    let e = error.to_lowercase();
+    ["unauthorized", "authentication required", "denied", "401", "403"].iter().any(|w| e.contains(w))
+}
+
 /// "repo:tag" → (repo, tag); no tag (or only a registry's port): "latest".
 fn repo_tag(r: &str) -> (&str, &str) {
     match r.rsplit_once(':') {
@@ -401,14 +409,16 @@ impl Podman {
     }
 
     /// As `pull`, but asks the registry: a newer image under the same name
-    /// is downloaded (the same one costs only its manifest).
+    /// is downloaded (the same one costs only its manifest). Podman's own
+    /// "newer" isn't it: that says it's done when the registry refuses, as
+    /// long as there's an image here.
     pub async fn pull_newer(
         &self,
         reference: &str,
         auth: Option<&str>,
         on_bytes: impl FnMut(u64, u64),
     ) -> Result<String, Error> {
-        self.pull_with(reference, auth, "newer", on_bytes).await
+        self.pull_with(reference, auth, "always", on_bytes).await
     }
 
     async fn pull_with(

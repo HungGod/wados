@@ -607,6 +607,11 @@ fn host_system(
         bus.clone(),
         hooks,
     );
+    let newer = u.clone();
+    builds.set_newer_base(Box::new(move || {
+        let u = newer.clone();
+        Box::pin(async move { u.get_newer_bases().await })
+    }));
     (u, st)
 }
 

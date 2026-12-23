@@ -79,6 +79,12 @@ fn main() {
     config.daemon.state_dir = state;
     let fake = Fake::new();
     fake.add_image(BASE_IMAGE, &[(labels::ABI, "fedora44.1"), (labels::EXTRAS, "1")]);
+    // PRETEND_FAIL=<part of a Dockerfile>: builds with it fail (Activity's errors).
+    if let Ok(f) = std::env::var("PRETEND_FAIL") {
+        let mut st = fake.state.lock().unwrap();
+        st.fail_builds.push(f);
+        st.fail_lines = vec!["No match for argument: made-up-package".into(), "Error: Unable to find a match".into()];
+    }
     let parts = wadd::Parts {
         backend: Arc::new(fake),
         hands: Arc::new(Windows(FakeHands::default())),

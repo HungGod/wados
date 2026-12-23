@@ -184,6 +184,31 @@ async fn packages_are_pulled_when_ci_published_them_and_built_when_offline() {
     );
 }
 
+/// A sign-in GitHub no longer takes doesn't stand in the way of what's public.
+#[tokio::test]
+async fn a_refused_sign_in_pulls_without_it() {
+    let rig = rig_with(Options { pull: true, ..Default::default() });
+    let remote = format!("ghcr.io/hunggod/wados-pkg-nodejs@sha256:{}", "d".repeat(64));
+    let image = rig.fake.publish(&remote, &[(labels::PKG, "nodejs"), (labels::PKG_ABI, ABI)]);
+    let index = serde_json::json!({
+        "version": 1, "registry": "ghcr.io/hunggod",
+        "abis": {ABI: {"packages": {"nodejs": {"digest": format!("sha256:{}", "d".repeat(64)), "imageId": image}}}}
+    });
+    {
+        let mut st = rig.fake.state.lock().unwrap();
+        st.documents.insert(INDEX.into(), serde_json::to_vec(&index).unwrap());
+        st.secrets.insert(wadd::packages::GITHUB_SECRET.into(), "gho_old".into());
+        st.refuses_sign_in = true;
+    }
+    let id = rig.wadspace("Node", &[AppId::Terminal], &["terminal:nodejs"]);
+    let job = rig.builds.request(&id).await.unwrap().job.unwrap().job.id;
+    assert_eq!(rig.finished(&job).await, JobStatus::Done);
+    let lines = rig.jobs.get(&job, 0).unwrap().lines;
+    assert!(lines.iter().any(|l| l == wadd::packages::REFUSED), "{lines:?}");
+    assert_eq!(rig.fake.calls().iter().filter(|c| **c == format!("pull {remote}")).count(), 2);
+    assert!(!builds_of(&rig).contains(&"localhost/wados-pkg-nodejs:building".to_string()));
+}
+
 #[tokio::test]
 async fn a_pull_that_fails_is_built_here_instead() {
     let rig = rig_with(Options { pull: true, ..Default::default() });
@@ -263,6 +288,56 @@ async fn a_build_can_be_cancelled_and_a_failed_one_says_why() {
     assert!(info.job.error.as_deref().unwrap().contains("building the python package"), "{:?}", info.job.error);
     assert_eq!(info.job.stages[0].state, wad_model::PartState::Error);
     assert_eq!(rig.builds.state_of(&rig.docs.wadspace(&id).unwrap()).state.built, Built::Never);
+}
+
+/// A base from before a package's recipe: the newer one is got, and it builds on that.
+#[tokio::test]
+async fn a_package_the_base_is_too_old_for_gets_the_newer_base() {
+    let rig = rig();
+    let id = rig.wadspace("Phone", &[AppId::Terminal], &["terminal:python"]);
+    {
+        let mut st = rig.fake.state.lock().unwrap();
+        st.fail_builds.push("wadspaces-feature python".into());
+        st.fail_lines = vec!["STEP 2/9: RUN".into(), "unknown feature: python (have: rust steam)".into()];
+    }
+    // No newer one: it says what to do, in words.
+    let job = rig.builds.request(&id).await.unwrap().job.unwrap().job.id;
+    assert_eq!(rig.finished(&job).await, JobStatus::Error);
+    let e = rig.jobs.info(&job).unwrap().job.error.unwrap();
+    assert!(e.contains("too old to build") && e.contains("Check now"), "{e}");
+
+    let was = rig.builds.base().unwrap().id;
+    let fake = rig.fake.clone();
+    rig.builds.set_newer_base(Box::new(move || {
+        let fake = fake.clone();
+        Box::pin(async move {
+            fake.state.lock().unwrap().fail_builds.clear();
+            fake.add_image(BASE_IMAGE, &[(labels::ABI, common::ABI), (labels::EXTRAS, "1")]);
+            Ok(true)
+        })
+    }));
+    let job = rig.builds.request(&id).await.unwrap().job.unwrap().job.id;
+    assert_eq!(rig.finished(&job).await, JobStatus::Done, "{:?}", rig.jobs.info(&job));
+    let now = rig.builds.base().unwrap().id;
+    assert_ne!(now, was);
+    let st = rig.builds.state_of(&rig.docs.wadspace(&id).unwrap());
+    assert_eq!((st.state.built, st.job), (Built::Built, None));
+}
+
+/// Podman's error names the step; the reason is what it printed last.
+#[tokio::test]
+async fn a_failed_build_says_what_it_printed_last() {
+    let rig = rig();
+    let id = rig.wadspace("Broken", &[AppId::Terminal], &["terminal:python"]);
+    {
+        let mut st = rig.fake.state.lock().unwrap();
+        st.fail_builds.push("wadspaces-feature python".into());
+        st.fail_lines = vec!["No match for argument: python9".into(), "--> 0123".into(), "".into()];
+    }
+    let job = rig.builds.request(&id).await.unwrap().job.unwrap().job.id;
+    assert_eq!(rig.finished(&job).await, JobStatus::Error);
+    let e = rig.jobs.info(&job).unwrap().job.error.unwrap();
+    assert!(e.starts_with("building the python package: No match for argument: python9 (the build"), "{e}");
 }
 
 #[tokio::test]

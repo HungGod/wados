@@ -86,6 +86,7 @@ impl Notices {
         self.list.clear();
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }

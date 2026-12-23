@@ -303,9 +303,29 @@ impl Packages {
         };
         let auth = token.map(|t| wad_podman::registry_auth(REGISTRY_USER, &t, &server));
         watch.line(&format!("» {}: downloading {:.1} MB", packages::name(id), e.size as f64 / 1e6));
+        let signed_in = auth.is_some();
+        let mut res = self.pull(id, &reference, auth, watch).await;
+        if let Err(e) = &res
+            && signed_in
+            && wad_podman::sign_in_refused(e)
+        {
+            watch.line(REFUSED);
+            res = self.pull(id, &reference, None, watch).await;
+        }
+        let image_id = short(&res?).to_string();
+        // It's the package it says it is.
+        let info = self.backend.image_info(&image_id).await?.ok_or("it isn't here after its download")?;
+        if label(&info, labels::PKG) != id {
+            return Err(format!("{reference} isn't the {id} package"));
+        }
+        Ok(image_id)
+    }
+
+    /// One pull, its bytes told as they come; its image id.
+    async fn pull(&self, id: &str, reference: &str, auth: Option<String>, watch: &mut dyn Watch) -> Res<String> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let pull = self.backend.pull(
-            &reference,
+            reference,
             auth,
             Box::new(move |d, t| {
                 let _ = tx.send((d, t));
@@ -321,13 +341,7 @@ impl Packages {
         while let Ok((done, total)) = rx.try_recv() {
             watch.bytes(id, done, total);
         }
-        let image_id = short(&res?).to_string();
-        // It's the package it says it is.
-        let info = self.backend.image_info(&image_id).await?.ok_or("it isn't here after its download")?;
-        if label(&info, labels::PKG) != id {
-            return Err(format!("{reference} isn't the {id} package"));
-        }
-        Ok(image_id)
+        res
     }
 
     /// Builds the package here from its recipe, on the packages it needs.
@@ -354,9 +368,22 @@ impl Packages {
         let mut args = Map::new();
         args.insert("BASE_IMAGE".into(), Value::String(base.image.clone()));
         watch.line(&format!("» {}: building it here", packages::name(id)));
-        let built = build_lines(self.backend.as_ref(), tar.finish(), &building, args, labels, |l| watch.line(l))
-            .await
-            .map_err(|e| format!("building the {id} package: {e}"))?;
+        let mut old_base = false;
+        let built = build_lines(self.backend.as_ref(), tar.finish(), &building, args, labels, |l| {
+            old_base |= no_recipe(l);
+            watch.line(l);
+        })
+        .await;
+        let built = match built {
+            Ok(id) => id,
+            Err(_) if old_base => {
+                return Err(format!(
+                    "{OLD_BASE} {}: get the newer one in Settings ▸ Updates ▸ Base images ▸ Check now, then build again",
+                    packages::name(id)
+                ));
+            }
+            Err(e) => return Err(format!("building the {id} package: {e}")),
+        };
         let image_id = short(&built).to_string();
         let image = packages::local_ref(id, &image_id);
         self.backend.tag(&image_id, &image).await?;
@@ -365,6 +392,31 @@ impl Packages {
         self.backend.remove_image(&building).await?;
         Ok(Got { id: id.into(), image, how: How::Built })
     }
+}
+
+/// What a job says when a download goes on without the sign-in.
+pub const REFUSED: &str =
+    "  GitHub didn't take this machine's sign-in: trying without it (Settings ▸ Accounts signs in again)";
+
+/// How an error says the base image here is from before a package's recipe
+/// (`wadspaces-feature` doesn't have it): a newer base has it (builds.rs
+/// gets it, and builds again).
+const OLD_BASE: &str = "The base image on this machine is too old to build";
+
+/// Whether a build stopped for want of a newer base.
+pub fn needs_newer_base(error: &str) -> bool {
+    error.starts_with(OLD_BASE)
+}
+
+/// Whether a build's line says the base has no such recipe.
+fn no_recipe(line: &str) -> bool {
+    line.trim_start().starts_with("unknown feature: ")
+}
+
+/// A failed build's error with what it printed last: podman's own names the
+/// step and "exit status 1", and the reason is the line before.
+fn because(error: String, last: &str) -> String {
+    if last.is_empty() || error.contains(last) { error } else { format!("{last} ({error})") }
 }
 
 fn parse_index(bytes: &[u8]) -> Result<Index, String> {
@@ -379,7 +431,8 @@ pub fn label<'a>(i: &'a ImageInfo, k: &str) -> &'a str {
     i.labels.get(k).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// A build whose lines go to `sink` as they come; its image id.
+/// A build whose lines go to `sink` as they come; its image id. One that
+/// fails says what it printed last.
 pub async fn build_lines(
     backend: &dyn Backend,
     context: Vec<u8>,
@@ -399,14 +452,23 @@ pub async fn build_lines(
         }),
     );
     tokio::pin!(build);
+    let mut last = String::new();
+    let mut take = |l: &str| {
+        let t = l.trim();
+        // Not podman's own: the step, and its layers.
+        if !t.is_empty() && !t.starts_with("STEP ") && !t.starts_with("--> ") {
+            last = t.to_string();
+        }
+        sink(l);
+    };
     let res = loop {
         tokio::select! {
             r = &mut build => break r,
-            Some(l) = rx.recv() => sink(&l),
+            Some(l) = rx.recv() => take(&l),
         }
     };
     while let Ok(l) = rx.try_recv() {
-        sink(&l);
+        take(&l);
     }
-    res
+    res.map_err(|e| because(e, &last))
 }

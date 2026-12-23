@@ -288,6 +288,8 @@ struct FakeImages {
     /// When the registry's were built (Unix seconds); none: later than any here.
     remote_created: Mutex<HashMap<String, f64>>,
     token: Option<String>,
+    /// The registry refuses `token` (GitHub no longer takes it).
+    refuses_sign_in: bool,
     pulls: Mutex<Vec<(String, bool)>>,
     /// Images this machine built (a WadOS wadspace's): reference → (id, version).
     built: Mutex<Vec<(String, String, String)>>,
@@ -327,6 +329,9 @@ impl Images for FakeImages {
 
     async fn pull_newer(&self, reference: &str, auth: Option<String>, mut on_bytes: OnBytes) -> Res<String> {
         self.pulls.lock().unwrap().push((reference.into(), auth.is_some()));
+        if self.refuses_sign_in && auth.is_some() {
+            return Err("received unexpected HTTP status: 403 Forbidden".into());
+        }
         let (id, size) =
             self.remote.lock().unwrap().get(reference).cloned().ok_or(format!("{reference}: manifest unknown"))?;
         on_bytes(size / 2, size);
@@ -1010,6 +1015,28 @@ async fn the_daily_look_is_quiet_unless_a_newer_base_is_published() {
     assert_eq!(pulls.len(), 1, "one refresh");
     let j = up.ended(&pulls[0]).await;
     assert_eq!(j.job.status, JobStatus::Done);
+    assert_eq!(up.images.here.lock().unwrap()["localhost/wados-base:44"].0, "sha256:base-published");
+}
+
+/// A sign-in GitHub no longer takes: the bases come without it.
+#[tokio::test]
+async fn a_refused_sign_in_still_refreshes_the_bases() {
+    let images = FakeImages { token: Some("gho_old".into()), refuses_sign_in: true, ..bases_at(1_000.0, 5_000.0) };
+    let up = up_with(machine(), images, |_, _| {});
+    let j = up.ended(&up.u.refresh_bases().await.unwrap()).await;
+    assert_eq!(j.job.status, JobStatus::Done, "{:?}", j.job.error);
+    assert_eq!(up.images.here.lock().unwrap()["localhost/wados-base:44"].0, "sha256:base-published");
+    assert!(up.images.pulls.lock().unwrap().iter().any(|(_, signed_in)| !signed_in));
+}
+
+/// A build that needs a newer base waits for it, if there's one.
+#[tokio::test]
+async fn a_build_gets_the_newer_bases() {
+    let up = up_with(machine(), bases_at(1_000.0, 1_000.0), |_, _| {});
+    assert_eq!(up.u.get_newer_bases().await, Ok(false));
+    assert!(pulls_of(&up).is_empty());
+    let up = up_with(machine(), bases_at(1_000.0, 5_000.0), |_, _| {});
+    assert_eq!(up.u.get_newer_bases().await, Ok(true));
     assert_eq!(up.images.here.lock().unwrap()["localhost/wados-base:44"].0, "sha256:base-published");
 }
 

@@ -16,13 +16,15 @@
 //! its layer and image), so `Set::state` says built, update or never: an
 //! edit to its packages or commands, or a newer base, makes another key,
 //! and it shows as an update (running the image it has) until it's built
-//! again. Nothing builds by itself. Wadspaces with the same key share one
+//! again. A package whose recipe the base here doesn't have yet gets the
+//! newer base first ([`Builds::set_newer_base`]). Nothing builds by itself. Wadspaces with the same key share one
 //! image: a build records it for all of them, and a build of a set that's
 //! here already is no build at all.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -35,8 +37,11 @@ use crate::backend::{Backend, Res};
 use crate::events::Bus;
 use crate::jobs::{Jobs, now_ms};
 use crate::library::Docs;
-use crate::packages::{Base, Got, How, Packages, Watch, build_lines, label};
+use crate::packages::{Base, Got, How, Packages, Watch, build_lines, label, needs_newer_base};
 use crate::tar::{Tar, add_path};
+
+/// Gets the newer base images, if there are any: whether it did.
+pub type NewerBase = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Res<bool>> + Send>> + Send + Sync>;
 
 /// Builds at once (the rest wait their turn, queued).
 pub const AT_ONCE: usize = 2;
@@ -137,6 +142,8 @@ pub struct Builds {
     /// two asks for the same set make one build.
     asking: tokio::sync::Mutex<()>,
     published: Mutex<HashMap<String, WadspaceBuild>>,
+    /// How to get a newer base (updates.rs), when a package needs one.
+    newer_base: OnceLock<NewerBase>,
     me: Weak<Self>,
 }
 
@@ -173,12 +180,18 @@ impl Builds {
             slots: tokio::sync::Semaphore::new(AT_ONCE),
             asking: tokio::sync::Mutex::new(()),
             published: Mutex::default(),
+            newer_base: OnceLock::new(),
             me: me.clone(),
         })
     }
 
     pub fn set_home(&self, home: Home) {
         *self.home.lock().unwrap() = Some(home);
+    }
+
+    /// How to get a newer base when a package needs one (set once).
+    pub fn set_newer_base(&self, f: NewerBase) {
+        let _ = self.newer_base.set(f);
     }
 
     // ------------------------------------------------------------ the base
@@ -393,12 +406,20 @@ impl Builds {
         self.publish(id);
     }
 
-    async fn run(self: Arc<Self>, job: String, ws_id: String, name: String, set: Set, base: Base) {
+    async fn run(self: Arc<Self>, job: String, ws_id: String, name: String, mut set: Set, mut base: Base) {
         let _turn = self.slots.acquire().await;
         self.jobs.running(&job);
         self.publish(&ws_id);
         let started = std::time::Instant::now();
-        let r = self.go(&job, &name, &set, &base).await;
+        let mut r = self.go(&job, &name, &set, &base).await;
+        // The base here is from before one of its packages: the newer one, and once more.
+        if let Err(e) = &r
+            && needs_newer_base(e)
+            && let Some((s, b)) = self.on_newer_base(&job, &ws_id, &base).await
+        {
+            (set, base) = (s, b);
+            r = self.go(&job, &name, &set, &base).await;
+        }
         match r {
             Ok((image, size_mb)) => {
                 self.jobs.line(&job, &format!("✓ built {image} in {:.0} s", started.elapsed().as_secs_f64()));
@@ -413,6 +434,34 @@ impl Builds {
             }
         }
         self.publish(&ws_id);
+    }
+
+    /// Gets the newer base for a build that needs one: the wadspace's set on
+    /// it, and it (none: there's no newer one to have, said in the job).
+    async fn on_newer_base(&self, job: &str, ws_id: &str, was: &Base) -> Option<(Set, Base)> {
+        let get = self.newer_base.get()?;
+        self.jobs.line(job, "» the base image here is too old for this: getting the newer one");
+        match get().await {
+            Ok(true) => {}
+            Ok(false) => {
+                self.jobs.line(job, "✗ no newer base image is published");
+                return None;
+            }
+            Err(e) => {
+                self.jobs.line(job, &format!("✗ the newer base image didn't come: {e}"));
+                return None;
+            }
+        }
+        self.refresh_base().await;
+        let base = self.base_for_sets().await.ok().filter(|b| b.id != was.id)?;
+        let set = Set::of(&self.docs.wadspace(ws_id)?, &base.id);
+        let key = set.key.clone()?;
+        self.jobs.update(job, true, |j| {
+            j.params.insert("image".into(), Value::String(set_image(&key)));
+            j.params.insert("key".into(), Value::String(key));
+        });
+        self.publish(ws_id);
+        Some((set, base))
     }
 
     /// The build: its image and size when it's done.

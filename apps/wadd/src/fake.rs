@@ -60,6 +60,10 @@ pub struct State {
     pub secrets: BTreeMap<String, String>,
     /// Builds whose Dockerfile has this fail.
     pub fail_builds: Vec<String>,
+    /// What a build that fails prints first.
+    pub fail_lines: Vec<String>,
+    /// The registry refuses a pull that's signed in (a token GitHub no longer takes).
+    pub refuses_sign_in: bool,
     /// No network: pulls and fetches fail.
     pub offline: bool,
     /// Podman doesn't answer.
@@ -330,7 +334,15 @@ impl Backend for Fake {
         if self.holding.load(Ordering::SeqCst) {
             let _ = self.hold.acquire().await;
         }
-        if let Some(f) = self.state.lock().unwrap().fail_builds.iter().find(|f| dockerfile.contains(f.as_str())) {
+        let failing = {
+            let st = self.state.lock().unwrap();
+            let f = st.fail_builds.iter().find(|f| dockerfile.contains(f.as_str())).cloned();
+            f.map(|f| (f, st.fail_lines.clone()))
+        };
+        if let Some((f, lines)) = failing {
+            for l in &lines {
+                on_line(l);
+            }
             return Err(format!("the build failed ({f})"));
         }
         on_line("STEP 2/2: done");
@@ -362,9 +374,12 @@ impl Backend for Fake {
         Ok(id)
     }
 
-    async fn pull(&self, reference: &str, _auth: Option<String>, mut on_bytes: OnBytes) -> Res<String> {
+    async fn pull(&self, reference: &str, auth: Option<String>, mut on_bytes: OnBytes) -> Res<String> {
         self.call(format!("pull {reference}"));
         let mut st = self.state.lock().unwrap();
+        if st.refuses_sign_in && auth.is_some() {
+            return Err("received unexpected HTTP status: 403 Forbidden".into());
+        }
         if st.offline {
             return Err("no network".into());
         }

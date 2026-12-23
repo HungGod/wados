@@ -93,7 +93,10 @@ pub mod radius {
 /// with [`add_css`].
 pub fn install(display: &gdk::Display) {
     crate::fonts::install();
-    gtk::Settings::for_display(display).set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    let settings = gtk::Settings::for_display(display);
+    settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    // Text that can be selected isn't selected for being the first to have the keys.
+    settings.set_gtk_label_select_on_focus(false);
     add_css(display, TOKENS);
     add_css(display, BASE);
     add_css(display, crate::tile::CSS);
