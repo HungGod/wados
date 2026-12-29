@@ -18,19 +18,25 @@ actions).
 - anything else: the file handed to its launcher, as Open with does.
 
 <how>: 'desktop' (on its desktop, as any window), 'fullscreen',
-'second-screen' (full screen on the second of its screens, if it has two)
-or 'alone' (full screen, its desktop ending when it closes): then
+'second-screen' (full screen on the second of its screens, if it has two),
+'all-screens' (a window full screen on each: MORE's apps open one for each,
+any other fills the first) or 'alone' (full screen, its desktop ending when it closes): then
 `wadspaces-session place` waits for its window, one whose app id has one of
 <window>'s names in it ('code', 'gamescope|steam_app').
+
+WadBrowser is told to open full screen, so it's never seen as a window first.
 """
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
 
 PROJECTS = "/config/Desktop/Projects"
+# What opens another window when it's opened again, and the flag that asks for one.
+MORE = {"wadbrowser": ["--new-window"], "vscode": ["--new-window"], "terminal": []}
 
 
 def log(msg: str) -> None:
@@ -85,25 +91,116 @@ def command(app: str, launcher: str, path: str | None) -> list[str]:
     return ["gio", "launch", launcher, *([path] if path else [])]
 
 
+def exec_of(launcher: str) -> list[str]:
+    """Its launcher's command, without what it's to open (%U)."""
+    section = ""
+    with open(launcher) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("["):
+                section = line
+            elif section == "[Desktop Entry]" and line.startswith("Exec="):
+                words = shlex.split(line[len("Exec=") :])
+                return [w.replace("%%", "%") for w in words if not (len(w) == 2 and w[0] == "%" and w != "%%")]
+    raise ValueError(f"{launcher} has no Exec")
+
+
+def opening(app: str, launcher: str, path: str | None, full: str | None, another: bool) -> list[str]:
+    """What opens its window: full screen from the start if it can (`full`:
+    its flag, WadBrowser's), or `another` one of an app that's open."""
+    # Another terminal in the same folder; another browser or editor, empty.
+    cmd = command(app, launcher, path if not another or app == "terminal" else None)
+    flags = [full] if full and app == "wadbrowser" else []
+    if another:
+        flags += MORE[app]
+    if flags:
+        # gio passes no flags on: the launcher's own command, with them.
+        cmd = exec_of(launcher) + flags + cmd[3:]
+    return cmd
+
+
+def run(cmd: list[str]) -> int:
+    """Opens it, without waiting for it to close (gio launch doesn't)."""
+    try:
+        if cmd[0] == "gio":
+            return subprocess.call(cmd)
+        subprocess.Popen(cmd, start_new_session=True)
+        return 0
+    except OSError as e:
+        log(str(e))
+        return 127
+
+
+def screens() -> int:
+    """How many its desktop has."""
+    try:
+        r = subprocess.run(["wadspaces-session", "screens"], capture_output=True, text=True, timeout=10)
+        return max(1, int(r.stdout))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 1
+
+
+def found(watch: subprocess.Popen) -> bool:
+    """Waits until it has its window (False: none opened in time)."""
+    return watch.stdout.readline().strip() == "found"
+
+
+def on_all(app: str, launcher: str, path: str | None, window: str) -> int:
+    """A window on each screen, one after another: each is there before the next opens."""
+    n = screens() if app in MORE else 1
+    watches = []
+    for screen in range(1, n + 1):
+        place = ["wadspaces-session", "place", "--window", window, "--fullscreen", "--screen", str(screen)]
+
+        def watching(*more: str) -> subprocess.Popen:
+            return subprocess.Popen([*place, *more], stdout=subprocess.PIPE, text=True)
+
+        if screen > 1 and app == "vscode":
+            # It opens the windows it had last time by itself: one of those first.
+            watch = watching("--open", "--timeout", "3")
+            if found(watch):
+                watches.append(watch)
+                continue
+            watch.wait()
+        watch = watching(*(["--timeout", "30"] if screen > 1 else []))
+        time.sleep(0.3)
+        r = run(opening(app, launcher, path, f"--fullscreen={screen}", screen > 1))
+        if r != 0:
+            log(f"{launcher} didn't open ({r})")
+            watch.terminate()
+            return r
+        watches.append(watch)
+        if not found(watch):
+            log(f"no window for screen {screen}")
+            break
+    return max([w.wait() for w in watches], default=0)
+
+
 def main() -> int:
     if len(sys.argv) not in (5, 6):
         print(__doc__, file=sys.stderr)
         return 2
     app, launcher, how, window = sys.argv[1:5]
     path = sys.argv[5] if len(sys.argv) == 6 else None
+    if how == "all-screens":
+        return on_all(app, launcher, path, window)
     place = ["wadspaces-session", "place", "--window", window]
+    full = "--fullscreen"
     if how == "fullscreen":
         place.append("--fullscreen")
     elif how == "second-screen":
         place += ["--fullscreen", "--screen", "2"]
+        full = "--fullscreen=2"
     elif how == "alone":
         place.append("--alone")
-    elif how != "desktop":
-        log(f"no way to show it {how!r}: on its desktop")
+    else:
+        full = None
+        if how != "desktop":
+            log(f"no way to show it {how!r}: on its desktop")
     # Watching for its window before it opens, so it's new to the watch.
-    watch = subprocess.Popen(place) if len(place) > 4 else None
+    watch = subprocess.Popen(place, stdout=subprocess.DEVNULL) if full else None
     time.sleep(0.3 if watch else 0)
-    r = subprocess.call(command(app, launcher, path))
+    r = run(opening(app, launcher, path, full, False))
     if r != 0:
         log(f"{launcher} didn't open ({r})")
         if watch:

@@ -9,6 +9,7 @@
 //! ```text
 //! default = focus         # full (an address bar) or focus (none)
 //! blocker = on            # the ad and tracker blocker
+//! buttons = on            # its windows' minimize, maximize and close
 //! groups = social-media   # blocker groups on: the machine's
 //! block = x.com reddit.com
 //! ```
@@ -29,7 +30,7 @@ pub const FILE: &str = "wadbrowser.conf";
 pub struct Conf {
     /// What the browser's windows open as: Full (an address bar) or Focus.
     pub default_mode: Mode,
-    /// Its address bar, blocker and blocker groups.
+    /// Its address bar, blocker, windows' buttons and blocker groups.
     pub prefs: BrowserPrefs,
     /// The sites that don't open: `block`'s (a wadspace's file has its
     /// groups' in it), and the sites of the groups on, from the groups file.

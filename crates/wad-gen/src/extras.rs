@@ -128,7 +128,7 @@ struct Start {
     /// What it opens, inside the wadspace (none: nothing).
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
-    /// 'desktop', 'fullscreen', 'second-screen', 'alone'.
+    /// 'desktop', 'fullscreen', 'second-screen', 'all-screens', 'alone'.
     how: &'static str,
     /// Its window's app id has one of these in it ('|' between them): the window to show the way it says.
     window: &'static str,
@@ -212,6 +212,7 @@ fn starts(ws: &Wadspace) -> Vec<Start> {
     start::actions_of(ws)
         .into_iter()
         .filter_map(|a| {
+            let web = a.what.starts_with("web:");
             let (desktop, app, is_game, path) = match a.what.split_once(':')? {
                 ("app", id) => {
                     let app = AppId::parse(id).filter(|x| ws.has_app(*x))?;
@@ -231,7 +232,9 @@ fn starts(ws: &Wadspace) -> Vec<Start> {
                 }
                 _ => return None,
             };
-            Some(Start { app: app.to_string(), desktop, path, how: a.how.as_str(), window: window_of(app, is_game) })
+            // A web app's windows have an app id of their own (wadbrowser's cli.rs).
+            let window = if web { "wadspaces-webapp" } else { window_of(app, is_game) };
+            Some(Start { app: app.to_string(), desktop, path, how: a.how.as_str(), window })
         })
         .collect()
 }
@@ -283,8 +286,8 @@ pub fn games_json<'a>(ws: &Wadspace, discs: impl IntoIterator<Item = &'a DiscIma
     (!out.is_empty()).then(|| serde_json::Value::Array(out).to_string())
 }
 
-/// wadbrowser.conf, with WadBrowser: its address bar, its blocker and
-/// its blocker groups (the Builder's add-ons: `Wadspace::browser`), their
+/// wadbrowser.conf, with WadBrowser: its address bar, its blocker, its
+/// windows' buttons and its blocker groups (the Builder's add-ons: `Wadspace::browser`), their
 /// sites (those of `groups` it has on) written in: the browser in a
 /// wadspace needs nothing else, and wadd writes it again when they change.
 /// An older design's Focus add-on, not yet upgraded, is the address bar off.
@@ -572,6 +575,17 @@ mod tests {
                 serde_json::json!({"app": "steam", "desktop": "wadspaces-game-stardew-valley.desktop",
                     "how": "alone", "window": "gamescope|steam_app"}),
             ]
+        );
+        // A web app's windows go by their own app id; a terminal's by foot's.
+        x.exts.push(wad_model::Ext {
+            url: Some("https://claude.ai".into()),
+            ..wad_model::Ext::new(AppId::Wadbrowser, "claude")
+        });
+        x.look.start = vec![a("s1", "web:claude", None, StartHow::AllScreens)];
+        assert_eq!(
+            starts_of(&x),
+            [serde_json::json!({"app": "wadbrowser", "desktop": "wadspaces-webapp-claude.desktop",
+                "how": "all-screens", "window": "wadspaces-webapp"})]
         );
         // Its projects are in its Projects folder; Open with's, on the desktop.
         let mounts: Mounts = [

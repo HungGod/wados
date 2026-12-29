@@ -48,8 +48,15 @@ pub fn how_label(h: StartHow) -> (&'static str, &'static str) {
         StartHow::Desktop => ("On its desktop", "monitor"),
         StartHow::Fullscreen => ("Full screen", "fullscreen"),
         StartHow::SecondScreen => ("Full screen, second screen", "monitor-up"),
+        StartHow::AllScreens => ("Full screen, every screen", "columns-2"),
         StartHow::Alone => ("Alone: full screen, no desktop", "monitor-play"),
     }
+}
+
+/// How it can show, on a machine with this many `displays`: on every screen
+/// only where there's more than one (or it's what it's set to already).
+pub fn hows(displays: usize, now: StartHow) -> impl Iterator<Item = StartHow> {
+    StartHow::ALL.into_iter().filter(move |h| *h != StartHow::AllScreens || displays > 1 || now == StartHow::AllScreens)
 }
 
 /// The thing an action opens, as the Builder draws things ('app:krita' → its app; a game, its cover).
@@ -103,6 +110,7 @@ pub fn summary(x: &Wadspace, a: &StartAction) -> String {
         StartHow::Desktop => "on its desktop",
         StartHow::Fullscreen => "full screen",
         StartHow::SecondScreen => "full screen on its second screen",
+        StartHow::AllScreens => "full screen on every screen",
         StartHow::Alone => "alone, with no desktop",
     };
     match a.with.as_deref() {
@@ -563,7 +571,7 @@ impl Start {
             return Err("it can't change here".into());
         }
         let mut choices = vec![Choice::Heading("It shows".into())];
-        for h in StartHow::ALL {
+        for h in hows(b.shell.displays().len(), a.how) {
             let (label, icon) = how_label(h);
             choices.push(Choice::Item(Pick {
                 id: format!("start-how:{}", h.as_str()),
@@ -783,7 +791,18 @@ mod tests {
         assert_eq!(summary(&x, &a), "Opens Art/cats/tabby.kra, full screen on its second screen");
         let none = StartAction { with: None, how: StartHow::Desktop, ..a };
         assert_eq!(summary(&x, &none), "Opens on its desktop");
+        let all = StartAction { how: StartHow::AllScreens, ..none };
+        assert_eq!(summary(&x, &all), "Opens full screen on every screen");
         assert!(types_hint(AppId::Krita).unwrap().starts_with("Krita opens .kra .krz"));
+    }
+
+    #[test]
+    fn every_screen_is_offered_where_theres_more_than_one() {
+        let offered = |n, now| hows(n, now).any(|h| h == StartHow::AllScreens);
+        assert!(!offered(1, StartHow::Alone) && offered(2, StartHow::Alone) && offered(3, StartHow::Desktop));
+        // Set on a machine with two, then one unplugged: still what it says.
+        assert!(offered(1, StartHow::AllScreens));
+        assert_eq!(hows(1, StartHow::Desktop).count(), StartHow::ALL.len() - 1);
     }
 
     fn tempfile_dir() -> PathBuf {

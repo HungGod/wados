@@ -209,6 +209,29 @@ fn apply_conf(state: &AppState, conf: Conf) {
     window::sync_all();
 }
 
+/// A new window, up: full screen before it's first drawn when it's asked to
+/// be (`cli::Request::fullscreen`), so it's never seen as a window first.
+fn show(w: &adw::ApplicationWindow, fullscreen: Option<usize>) {
+    if let Some(n) = fullscreen {
+        match n.checked_sub(1).and_then(|at| nth_screen(&gtk::prelude::WidgetExt::display(w), at)) {
+            Some(m) => w.fullscreen_on_monitor(&m),
+            None => w.fullscreen(),
+        }
+    }
+    w.present();
+}
+
+/// The screen `at` (from 0), by its connector's number (WL-1, WL-2: a
+/// wadspace's), as wadspaces-session has them; the first if there's none.
+fn nth_screen(display: &gtk::gdk::Display, at: usize) -> Option<gtk::gdk::Monitor> {
+    let mut all: Vec<_> = display.monitors().iter::<gtk::gdk::Monitor>().flatten().collect();
+    all.sort_by_key(|m| {
+        let name = m.connector().unwrap_or_default();
+        name.rsplit('-').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(u32::MAX)
+    });
+    all.get(at).or(all.first()).cloned()
+}
+
 /// Opens what `req` asks for, in a window already open where that fits
 /// (`modes::plan`). An error is what to tell the launch.
 fn carry_out(app: &adw::Application, state: &Rc<AppState>, req: &Request, first: bool) -> Result<(), String> {
@@ -240,7 +263,7 @@ fn carry_out(app: &adw::Application, state: &Rc<AppState>, req: &Request, first:
             }
             let urls: Vec<String> = urls.iter().map(|u| page(u)).collect();
             remember_signin(state, &spec, urls.first());
-            window::build_window_as(app, state.clone(), spec, urls, 0).present();
+            show(&window::build_window_as(app, state.clone(), spec, urls, 0), req.fullscreen);
         }
         Plan::Restore { spec } => {
             // Its home, unless --restore asks for the last session's tabs.
@@ -248,7 +271,7 @@ fn carry_out(app: &adw::Application, state: &Rc<AppState>, req: &Request, first:
             let home = spec.home(NEW_TAB_URI).to_string();
             let (urls, active) = restored.unwrap_or_else(|| (vec![home], 0));
             info!("starting a window with {} tab(s)", urls.len());
-            window::build_window_as(app, state.clone(), spec, urls, active).present();
+            show(&window::build_window_as(app, state.clone(), spec, urls, active), req.fullscreen);
         }
         Plan::SignIn { window, url, code } => {
             let url = page(&url);

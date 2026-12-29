@@ -17,6 +17,8 @@
 //! wadbrowser --instance <id> [...]           a WadBrowser of its own (crate::instance)
 //! wadbrowser --ephemeral [...]               a run that keeps nothing (as it starts;
 //!                                            with --instance, a browser of its own)
+//!   --fullscreen[=<n>]                       a new window's full screen from the start,
+//!                                            on the n-th screen (1 is the first)
 //!   --new-window  --profile <name>  --gpu auto|on|off  --config <kalebrowser.json>
 //!   --restore | --no-restore  -v, --verbose  -V, --version  -h, --help
 //! ```
@@ -47,6 +49,8 @@ pub struct Request {
     /// The kind of window the wadspace chose (the link handler).
     pub default: bool,
     pub new_window: bool,
+    /// A new window full screen from the start: on this screen (from 1; 0: wherever it opens).
+    pub fullscreen: Option<usize>,
     pub private: bool,
     pub profile: Option<String>,
     /// A picture for the web app's window (absolute path).
@@ -81,7 +85,7 @@ usage: wadbrowser [--no-urlbar | --default] [--private] [--new-window] [URL...]
        wadbrowser --signin <github|tailscale> --url <url> [--code <code>]
        wadbrowser --signin <github|tailscale> --show | --done
        wadbrowser --instance <id> [--ephemeral] [...]
-options: --profile <name>  --gpu auto|on|off  --config <kalebrowser.json>
+options: --fullscreen[=<screen>]  --profile <name>  --gpu auto|on|off  --config <kalebrowser.json>
          --restore | --no-restore  -v, --verbose  -V, --version  -h, --help";
 
 pub fn help_text() -> String {
@@ -131,6 +135,8 @@ where
             "--no-urlbar" | "--focus" => req.no_urlbar = true,
             "--default" => req.default = true,
             "--new-window" => req.new_window = true,
+            // Its screen only with =: a word after it is a page.
+            "--fullscreen" => req.fullscreen = Some(inline.and_then(|n| n.parse().ok()).unwrap_or(0)),
             "--private" | "-p" => req.private = true,
             "--profile" => req.profile = Some(value("--profile")?).filter(|p| web_app_id(p)),
             "--gpu" => req.gpu = Some(value("--gpu")?).filter(|g| matches!(g.as_str(), "auto" | "on" | "off")),
@@ -302,6 +308,10 @@ mod tests {
         assert!(p(&["--focus"]).no_urlbar);
         let r = p(&["--default", "--new-window", "https://x.example"]);
         assert!(r.default && r.new_window);
+        assert_eq!(p(&["--fullscreen"]).fullscreen, Some(0));
+        let r = p(&["--fullscreen=2", "--new-window", "2"]);
+        assert_eq!((r.fullscreen, r.new_window, r.urls), (Some(2), true, vec!["2".to_string()]));
+        assert_eq!(p(&["--fullscreen=big"]).fullscreen, Some(0));
         let r = p(&["--private", "https://x.example"]);
         assert!(r.private);
         assert!(p(&["-p"]).private);

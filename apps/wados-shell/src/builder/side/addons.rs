@@ -1,7 +1,7 @@
 //! The sidebar's Add-ons tab (the spike's `SideAddons.svelte`; its lists
 //! are [`addon_list`]'s, `addons.ts`): only the add-ons of the apps in it,
 //! by app: web apps for WadBrowser (the usual sites, your own, **Add a
-//! site**) and its settings (the address bar, the ad blocker, and what it
+//! site**) and its settings (the address bar, the ad blocker, its windows' buttons, and what it
 //! blocks: the machine's blocker groups a tap each, each one's sites
 //! changed in a popup (its pencil), and **New group**), VS Code's
 //! extensions, the command line (its tools, then its own **commands**,
@@ -50,6 +50,8 @@ struct BrowserPart {
     /// On unless it has the Focus add-on.
     address: gtk::Button,
     blocker: gtk::Button,
+    /// Its windows' minimize, maximize and close.
+    buttons: gtk::Button,
     /// The machine's blocker groups: lit when on in it; each with its pencil.
     groups: Wrap,
     group_new: gtk::Button,
@@ -396,6 +398,7 @@ impl Panel {
         let me = self.me.clone();
         lit(&b.address, addon_list::address_bar(x));
         lit(&b.blocker, x.browser.ad_blocker);
+        lit(&b.buttons, x.browser.window_buttons);
         let open = self.open_group.borrow().clone();
         let groups: Vec<(String, (BlockGroup, bool, bool))> = addon_list::group_pills(&lib, x)
             .into_iter()
@@ -415,9 +418,14 @@ impl Panel {
         if (gone || !editable) && b.editor.is_open() {
             b.editor.close();
         }
-        for w in [b.address.upcast_ref::<gtk::Widget>(), b.blocker.upcast_ref(), b.group_new.upcast_ref()]
-            .into_iter()
-            .chain(b.groups.keyed().iter().map(|(_, w)| w))
+        for w in [
+            b.address.upcast_ref::<gtk::Widget>(),
+            b.blocker.upcast_ref(),
+            b.buttons.upcast_ref(),
+            b.group_new.upcast_ref(),
+        ]
+        .into_iter()
+        .chain(b.groups.keyed().iter().map(|(_, w)| w))
         {
             w.set_sensitive(editable);
         }
@@ -631,6 +639,7 @@ impl ctl::Rows for Panel {
             let on = |w: &gtk::Button| w.has_css_class("in");
             out.push(Row::new("browser:address-bar", &b.address, "Address bar").lit(on(&b.address)));
             out.push(Row::new("browser:ad-blocker", &b.blocker, "Ad blocker").lit(on(&b.blocker)));
+            out.push(Row::new("browser:window-buttons", &b.buttons, "Window buttons").lit(on(&b.buttons)));
             for (k, w) in b.groups.keyed() {
                 let (Some(pill), Some(pencil)) = (w.first_child(), w.last_child()) else { continue };
                 let (me2, w2, id) = (self.me.clone(), pill.clone(), k.clone());
@@ -838,7 +847,7 @@ fn placeholder(k: CommandKind) -> &'static str {
     }
 }
 
-/// WadBrowser's settings: its address bar and ad blocker (switches), its
+/// WadBrowser's settings: its address bar, ad blocker and windows' buttons (switches), its
 /// search engine (one of them), and the sites it blocks.
 fn browser_part(me: &Weak<Panel>) -> BrowserPart {
     let root =
@@ -849,7 +858,13 @@ fn browser_part(me: &Weak<Panel>) -> BrowserPart {
     let address = pill_button("globe", "Address bar", "Tabs and an address bar (off: its tabs alone)");
     let blocker = pill_button("shield-check", "Ad blocker", "Blocks ads and trackers (EasyList and EasyPrivacy)");
     switches.append(&address);
+    let buttons = pill_button(
+        "app-window",
+        "Window buttons",
+        "Minimize, maximize and close in its corner (off: none, for when it fills the screen)",
+    );
     switches.append(&blocker);
+    switches.append(&buttons);
     root.append(&switches);
     let w = me.clone();
     address.connect_clicked(move |_| {
@@ -861,6 +876,12 @@ fn browser_part(me: &Weak<Panel>) -> BrowserPart {
     blocker.connect_clicked(move |_| {
         if let Some(p) = w.upgrade() {
             p.browser_click(addon_list::blocker_toggle);
+        }
+    });
+    let w = me.clone();
+    buttons.connect_clicked(move |_| {
+        if let Some(p) = w.upgrade() {
+            p.browser_click(addon_list::buttons_toggle);
         }
     });
 
@@ -898,7 +919,7 @@ fn browser_part(me: &Weak<Panel>) -> BrowserPart {
             p.group_editor_closed();
         }
     });
-    BrowserPart { root, address, blocker, groups, group_new, editor }
+    BrowserPart { root, address, blocker, buttons, groups, group_new, editor }
 }
 
 /// A blocker group's pill, one container: its name (a tap turns it on in

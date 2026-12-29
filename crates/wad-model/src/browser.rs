@@ -11,6 +11,7 @@
 //! ```text
 //! default = full          # full (an address bar) or focus (none)
 //! blocker = on            # the ad and tracker blocker
+//! buttons = on            # its windows' minimize, maximize and close
 //! groups = social-media   # blocker groups: their sites don't open
 //! block = x.com reddit.com  # sites of its own that don't open
 //! ```
@@ -145,6 +146,9 @@ pub struct BrowserPrefs {
     /// The ad and tracker blocker. (It searches with DuckDuckGo: that's
     /// not a setting; a `search` an older file has is skipped.)
     pub ad_blocker: bool,
+    /// Minimize, maximize and close in its windows' corner (off: none, for
+    /// one that fills the screen). A sign-in's window always has them.
+    pub window_buttons: bool,
     /// The blocker groups on (their ids): their sites don't open.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
@@ -156,7 +160,7 @@ pub struct BrowserPrefs {
 
 impl Default for BrowserPrefs {
     fn default() -> Self {
-        BrowserPrefs { address_bar: true, ad_blocker: true, groups: vec![], old_sites: vec![] }
+        BrowserPrefs { address_bar: true, ad_blocker: true, window_buttons: true, groups: vec![], old_sites: vec![] }
     }
 }
 
@@ -327,12 +331,22 @@ pub fn blocked_site<'a>(blocked: &'a [String], host: &str) -> Option<&'a str> {
     blocked.iter().map(String::as_str).find(|s| h == *s || h.ends_with(&format!(".{s}")))
 }
 
+/// `on` or `off` (none: neither, so the line's skipped).
+fn on_or_off(value: &str) -> Option<bool> {
+    match value {
+        "on" | "true" | "yes" => Some(true),
+        "off" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
 /// What a `wadbrowser.conf` says (each key it has; the rest are None).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConfText {
     /// `default`: the address bar (true) or not (focus).
     pub address_bar: Option<bool>,
     pub ad_blocker: Option<bool>,
+    pub window_buttons: Option<bool>,
     pub groups: Option<Vec<String>>,
     /// `block`: the sites that don't open (a wadspace's: its groups'
     /// already; an older machine file's: sites of its own).
@@ -352,11 +366,8 @@ impl ConfText {
                     "focus" | "lite" => c.address_bar = Some(false),
                     _ => {}
                 },
-                "blocker" => match value {
-                    "on" | "true" | "yes" => c.ad_blocker = Some(true),
-                    "off" | "false" | "no" => c.ad_blocker = Some(false),
-                    _ => {}
-                },
+                "blocker" => c.ad_blocker = on_or_off(value).or(c.ad_blocker),
+                "buttons" => c.window_buttons = on_or_off(value).or(c.window_buttons),
                 "groups" => {
                     c.groups =
                         Some(value.split([' ', ',', '\t']).filter(|s| !s.is_empty()).map(String::from).collect());
@@ -379,6 +390,9 @@ impl ConfText {
         if let Some(b) = self.ad_blocker {
             prefs.ad_blocker = b;
         }
+        if let Some(b) = self.window_buttons {
+            prefs.window_buttons = b;
+        }
         if let Some(g) = &self.groups {
             prefs.groups = g.clone();
         }
@@ -399,6 +413,8 @@ pub fn conf(about: &str, prefs: &BrowserPrefs, sites: &[String]) -> String {
     out.push_str(&format!("default = {}\n", if prefs.address_bar { "full" } else { "focus" }));
     out.push_str("# The ad and tracker blocker.\n");
     out.push_str(&format!("blocker = {}\n", if prefs.ad_blocker { "on" } else { "off" }));
+    out.push_str("# Minimize, maximize and close in its windows.\n");
+    out.push_str(&format!("buttons = {}\n", if prefs.window_buttons { "on" } else { "off" }));
     out.push_str("# Blocker groups on (their sites don't open): the machine's, by id.\n");
     out.push_str(&format!("groups = {}\n", prefs.groups.join(" ")));
     out.push_str("# Sites that don't open (and their subdomains).\n");
@@ -455,6 +471,7 @@ mod tests {
         let prefs = BrowserPrefs {
             address_bar: false,
             ad_blocker: false,
+            window_buttons: false,
             groups: vec![SOCIAL_MEDIA.into(), "mine".into()],
             ..Default::default()
         };
@@ -470,8 +487,9 @@ mod tests {
     #[test]
     fn a_later_file_changes_only_what_it_names() {
         let mut p = BrowserPrefs::default();
-        ConfText::parse("blocker = off\nblock = x.com, tiktok.com\n").over(&mut p);
+        ConfText::parse("buttons = off\nbuttons = sideways\nblocker = off\nblock = x.com, tiktok.com\n").over(&mut p);
         ConfText::parse("default = focus # mine\nsearch = wikipedia\nnonsense\n").over(&mut p);
+        assert!(!p.window_buttons, "a value it can't read changes nothing");
         assert!(!p.ad_blocker && !p.address_bar, "an older file's search is skipped");
         assert_eq!(ConfText::parse("block = https://www.X.com/ x.com\n").blocked, Some(vec!["x.com".into()]));
     }

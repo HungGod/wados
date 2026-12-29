@@ -328,18 +328,22 @@ pub enum StartHow {
     Fullscreen,
     /// Full screen on its second screen, when the machine has two (else its first).
     SecondScreen,
+    /// Full screen on each of its screens: a window of its own on each (an app that only ever opens one fills the first).
+    AllScreens,
     /// Full screen with no desktop at all: it's all the wadspace is, and closing it closes the wadspace.
     Alone,
 }
 
 impl StartHow {
-    pub const ALL: [StartHow; 4] = [StartHow::Desktop, StartHow::Fullscreen, StartHow::SecondScreen, StartHow::Alone];
+    pub const ALL: [StartHow; 5] =
+        [StartHow::Desktop, StartHow::Fullscreen, StartHow::SecondScreen, StartHow::AllScreens, StartHow::Alone];
 
     pub fn as_str(self) -> &'static str {
         match self {
             StartHow::Desktop => "desktop",
             StartHow::Fullscreen => "fullscreen",
             StartHow::SecondScreen => "second-screen",
+            StartHow::AllScreens => "all-screens",
             StartHow::Alone => "alone",
         }
     }

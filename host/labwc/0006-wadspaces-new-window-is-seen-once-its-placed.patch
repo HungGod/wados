@@ -1,0 +1,228 @@
+WadOS: a wadspace's new window isn't seen until it's where it goes
+
+A wadspace's desktop opens as a small window, and the shell makes it full
+screen (or leaves it a window, or puts it in the background) once it hears
+of it. That window showed for a moment first. Now it's kept out of sight
+until the shell says, and then until it has drawn at that size, so one
+that opens full screen is only ever seen full screen. If the shell says
+nothing within a second it's shown as it is.
+
+diff --git a/include/view.h b/include/view.h
+index f0ea46e..1296f0d 100644
+--- a/include/view.h
++++ b/include/view.h
+@@ -187,6 +187,9 @@ struct view {
+ 	bool minimized;
+ 	/* Not shown yet: its picture is still settling (motion.c) */
+ 	bool held;
++	/* New, and the shell hasn't said how it's shown yet: not seen till then */
++	bool unplaced;
++	struct wl_event_source *unplaced_timer;
+ 	int motion_kind; /* enum motion_kind, for what's next */
+ 	int64_t motion_at;
+ 	/* Its part of the display when full screen, in thousandths (0: all) */
+@@ -339,6 +342,15 @@ struct view *view_from_wlr_surface(struct wlr_surface *surface);
+  */
+ const char *view_get_foreign_app_id(struct view *view);
+ 
++/*
++ * A new wadspace's window isn't shown at the size it opens with: the shell
++ * says how it's shown (full screen, a window, in the background) a moment
++ * later. If it doesn't, it's shown anyway.
++ */
++void view_await_placing(struct view *view);
++/* The shell has said (or it's going): whether it was waiting for that */
++bool view_placed(struct view *view);
++
+ /* A wadspace's window: that app_id is io.wadspaces.<id> */
+ bool view_is_wadspace(struct view *view);
+ 
+diff --git a/src/desktop.c b/src/desktop.c
+index d1bc015..777d433 100644
+--- a/src/desktop.c
++++ b/src/desktop.c
+@@ -213,7 +213,7 @@ desktop_update_top_layer_visibility(struct server *server)
+ 	 */
+ 	uint64_t outputs_covered = 0;
+ 	for_each_view(view, &server->views, LAB_VIEW_CRITERIA_CURRENT_WORKSPACE) {
+-		if (view->minimized || view->held) {
++		if (view->minimized || view->held || view->unplaced) {
+ 			continue;
+ 		}
+ 		if (!output_is_usable(view->output)) {
+diff --git a/src/foreign-toplevel/wlr-foreign.c b/src/foreign-toplevel/wlr-foreign.c
+index a7cc0ad..327022b 100644
+--- a/src/foreign-toplevel/wlr-foreign.c
++++ b/src/foreign-toplevel/wlr-foreign.c
+@@ -18,6 +18,7 @@ handle_request_minimize(struct wl_listener *listener, void *data)
+ 
+ 	if (event->minimized) {
+ 		motion_minimize(wlr_toplevel->view);
++		view_placed(wlr_toplevel->view);
+ 	}
+ 	view_minimize(wlr_toplevel->view, event->minimized);
+ }
+diff --git a/src/motion.c b/src/motion.c
+index ae19984..81d8b9d 100644
+--- a/src/motion.c
++++ b/src/motion.c
+@@ -6,7 +6,8 @@
+  * windows and the top layer and under the overlay layer. The windows
+  * themselves are where they end up from the start, so input, focus and
+  * geometry never wait for a motion; only one settling onto the desktop is
+- * held back (view->held) until its picture has.
++ * held back (view->held) until its picture has. A new one just opened is
++ * held back too, until it has drawn at its size, and then is simply there.
+  */
+ #include "motion.h"
+ #include <assert.h>
+@@ -51,6 +52,7 @@ struct motion {
+ 	struct wl_list items;
+ 	int64_t asked;
+ 	int64_t started; /* 0: waiting for a window to draw */
++	bool still; /* a new window: nothing moves, it's there once it has drawn */
+ };
+ 
+ static struct wl_list motions = { &motions, &motions };
+@@ -167,7 +169,7 @@ static bool
+ on_screen(struct view *view, struct output *output)
+ {
+ 	return view->mapped && view->fullscreen && !view->minimized
+-		&& !view->held && view->output == output;
++		&& !view->held && !view->unplaced && view->output == output;
+ }
+ 
+ /* Is it one of the full-screen windows seen on the output (nothing over it)? */
+@@ -345,11 +347,22 @@ motion_tick(struct output *output)
+ 		if (now - motion->asked < MOTION_WAIT_MS) {
+ 			wl_list_for_each(item, &motion->items, link) {
+ 				if (item->view && !has_drawn(item->view)) {
++					/* Not shown, so nothing else tells it to draw */
++					struct timespec t;
++					clock_gettime(CLOCK_MONOTONIC, &t);
++					if (item->view->surface) {
++						wlr_surface_send_frame_done(
++							item->view->surface, &t);
++					}
+ 					wlr_output_schedule_frame(output->wlr_output);
+ 					return;
+ 				}
+ 			}
+ 		}
++		if (motion->still) {
++			finish(motion);
++			return;
++		}
+ 		wl_list_for_each(item, &motion->items, link) {
+ 			if (item->view) {
+ 				picture(motion, item);
+@@ -386,15 +399,27 @@ motion_activate(struct view *view)
+ {
+ 	struct output *output = view->output;
+ 	enum motion_kind kind = take_hint(view);
++	bool fresh = view_placed(view);
++	if (fresh) {
++		if (!view->fullscreen || !output_is_usable(output)) {
++			view_update_visibility(view);
++			desktop_focus_view(view, /*raise*/ true);
++			return;
++		}
++		kind = MOTION_FROM_DESKTOP;
++	}
+ 	if (kind < MOTION_FROM_RIGHT || kind > MOTION_FROM_DESKTOP
+ 			|| !view->fullscreen || !output_is_usable(output)
+-			|| view->held || is_seen(view, output)) {
++			|| view->held || (!fresh && is_seen(view, output))) {
+ 		desktop_focus_view(view, /*raise*/ true);
+ 		return;
+ 	}
+ 
+ 	bool joined;
+ 	struct motion *motion = begin(output, kind, &joined);
++	if (fresh && !joined) {
++		motion->still = true;
++	}
+ 	if (kind != MOTION_FROM_DESKTOP && !joined) {
+ 		struct view *other;
+ 		for_each_view(other, &view->server->views,
+diff --git a/src/view-impl-common.c b/src/view-impl-common.c
+index 23f3732..0de6b9d 100644
+--- a/src/view-impl-common.c
++++ b/src/view-impl-common.c
+@@ -9,6 +9,9 @@
+ void
+ view_impl_map(struct view *view)
+ {
++	if (!view->been_mapped) {
++		view_await_placing(view);
++	}
+ 	view_update_visibility(view);
+ 
+ 	/* Leave minimized, if minimized before map */
+diff --git a/src/view.c b/src/view.c
+index 67ff7eb..cc26f1c 100644
+--- a/src/view.c
++++ b/src/view.c
+@@ -100,6 +100,44 @@ view_is_wadspace(struct view *view)
+ 	return app_id && !strncmp(app_id, "io.wadspaces.", strlen("io.wadspaces."));
+ }
+ 
++/* How long the shell has to say how a new window's shown */
++#define UNPLACED_MS 1000
++
++bool
++view_placed(struct view *view)
++{
++	if (!view->unplaced) {
++		return false;
++	}
++	view->unplaced = false;
++	wl_event_source_remove(view->unplaced_timer);
++	view->unplaced_timer = NULL;
++	return true;
++}
++
++static int
++handle_unplaced_timeout(void *data)
++{
++	struct view *view = data;
++	view_placed(view);
++	view_update_visibility(view);
++	return 0;
++}
++
++void
++view_await_placing(struct view *view)
++{
++	if (view->unplaced || !view_is_wadspace(view)) {
++		return;
++	}
++	view->unplaced_timer = wl_event_loop_add_timer(
++		view->server->wl_event_loop, handle_unplaced_timeout, view);
++	if (view->unplaced_timer) {
++		view->unplaced = true;
++		wl_event_source_timer_update(view->unplaced_timer, UNPLACED_MS);
++	}
++}
++
+ struct view_query *
+ view_query_create(void)
+ {
+@@ -2429,7 +2467,8 @@ mappable_disconnect(struct mappable *mappable)
+ void
+ view_update_visibility(struct view *view)
+ {
+-	bool visible = view->mapped && !view->minimized && !view->held;
++	bool visible = view->mapped && !view->minimized && !view->held
++		&& !view->unplaced;
+ 	if (visible == view->scene_tree->node.enabled) {
+ 		return;
+ 	}
+@@ -2546,6 +2585,7 @@ view_destroy(struct view *view)
+ 
+ 	wl_signal_emit_mutable(&view->events.destroy, NULL);
+ 	motion_view_destroyed(view);
++	view_placed(view);
+ 	snap_constraints_invalidate(view);
+ 
+ 	if (view->mappable.connected) {

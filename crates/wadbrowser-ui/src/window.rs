@@ -1099,9 +1099,10 @@ pub(crate) fn set_default_mode(mode: Mode) {
     }
 }
 
-/// Every window's address bar again (the search engine changed).
+/// Every window's chrome again (wadbrowser.conf changed).
 pub(crate) fn sync_all() {
     for ctx in all_windows() {
+        sync_controls(&ctx);
         sync_chrome(&ctx);
         wire::sync_shield(&ctx);
     }
@@ -1331,14 +1332,17 @@ fn show_mode(ctx: &WindowCtx) {
 }
 
 /// The window's buttons (minimize, maximize, close) on the top row: the
-/// tab bar's, or the header bar's when the tab bar's hidden.
+/// tab bar's, or the header bar's when the tab bar's hidden. None when its
+/// settings say so (wadbrowser.conf's `buttons`), but in a sign-in's window.
 fn sync_controls(ctx: &WindowCtx) {
     if ctx.state.signins_only {
         ctx.tabs.root.set_visible(false);
     }
     let tabs = ctx.tabs.root.get_visible();
-    ctx.tabs.controls.set_visible(tabs);
-    ctx.header.controls.set_visible(!tabs);
+    let on =
+        ctx.state.signins_only || ctx.spec.borrow().signin.is_some() || ctx.state.conf.borrow().prefs.window_buttons;
+    ctx.tabs.controls.set_visible(on && tabs);
+    ctx.header.controls.set_visible(on && !tabs);
 }
 
 /// A page joining the window: its kind's scripts, and its chrome kept up
