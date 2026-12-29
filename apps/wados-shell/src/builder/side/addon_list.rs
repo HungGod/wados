@@ -255,6 +255,11 @@ pub fn blocker_toggle(x: &Wadspace) -> Op {
     browser_op(x, |p| p.ad_blocker = !p.ad_blocker)
 }
 
+/// Its windows' minimize, maximize and close, there or not.
+pub fn buttons_toggle(x: &Wadspace) -> Op {
+    browser_op(x, |p| p.window_buttons = !p.window_buttons)
+}
+
 /// The machine's blocker groups, each with whether it's on in `x`.
 pub fn group_pills(lib: &Library, x: &Wadspace) -> Vec<(BlockGroup, bool)> {
     lib.block_groups.iter().map(|g| (g.clone(), x.browser.groups.contains(&g.id))).collect()
@@ -702,6 +707,8 @@ mod tests {
         assert!(!address_bar(&x));
         let Op::SetBrowser { prefs, .. } = blocker_toggle(&x) else { panic!("an op") };
         assert!(!prefs.ad_blocker);
+        let Op::SetBrowser { prefs, .. } = buttons_toggle(&x) else { panic!("an op") };
+        assert!(!prefs.window_buttons);
         // An older design's Focus add-on is the address bar off.
         let mut old = wad_model::ops::blank("o", "O", "m", 0, 0);
         old.exts.push(wad_model::Ext::new(AppId::Wadbrowser, "focus"));

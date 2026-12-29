@@ -14,13 +14,17 @@
 //!       was in one. Nothing noted (labwc started for any other reason):
 //!       nothing to do.
 //!
-//!   wadspaces-session place [--window <a|b>] [--fullscreen] [--screen <n>] [--alone] [--timeout <seconds>]
+//!   wadspaces-session place [--window <a|b>] [--fullscreen] [--screen <n>] [--alone] [--open] [--timeout <seconds>]
 //!       (wadspaces-start, a start action's) Waits for a new window whose
 //!       app id has one of the --window names in it (any new one, without),
 //!       and shows it full screen: on the n-th screen (1 is the first;
 //!       without, where it opened), or the first if there's no n-th.
 //!       --alone: full screen, and its desktop ends when it closes (the
 //!       wadspace with it), unless it's moving to or from a stream.
+//!       --open: one that's open already will do, if it isn't full screen.
+//!       Prints "found" once it has the window, and carries on.
+//!   wadspaces-session screens
+//!       How many screens its desktop has.
 //!
 //! Terminals aren't noted: their jobs are in tmux sessions (wadspaces-term,
 //! /etc/tmux.conf), which outlive them; a session's `destroy-unattached`
@@ -70,6 +74,16 @@ fn main() -> ExitCode {
             switch(Duration::from_secs(timeout), force)
         }
         Some("restore") => restore(),
+        Some("screens") => match connect() {
+            Ok((_, _, w)) => {
+                println!("{}", w.outputs.len());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("wadspaces-session: {e}");
+                ExitCode::from(1)
+            }
+        },
         Some("place") => {
             let value = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
             let hints = value("--window")
@@ -81,14 +95,15 @@ fn main() -> ExitCode {
                 fullscreen: alone || args.iter().any(|a| a == "--fullscreen"),
                 screen: value("--screen").and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0),
                 alone,
+                open: args.iter().any(|a| a == "--open"),
                 timeout: Duration::from_secs(value("--timeout").and_then(|t| t.parse().ok()).unwrap_or(180)),
             };
             place.run()
         }
         _ => {
             eprintln!(
-                "usage: wadspaces-session switch [--timeout <seconds>] [--force] | restore | \
-                 place [--window <a|b>] [--fullscreen] [--screen <n>] [--alone] [--timeout <seconds>] | --version"
+                "usage: wadspaces-session switch [--timeout <seconds>] [--force] | restore | screens | \
+                 place [--window <a|b>] [--fullscreen] [--screen <n>] [--alone] [--open] [--timeout <seconds>] | --version"
             );
             ExitCode::from(2)
         }
@@ -357,6 +372,8 @@ struct Place {
     /// The screen it's on, from 1.
     screen: Option<usize>,
     alone: bool,
+    /// One that was open before will do, when it isn't full screen.
+    open: bool,
     /// How long it may take to open.
     timeout: Duration,
 }
@@ -364,7 +381,11 @@ struct Place {
 impl Place {
     fn fits(&self, win: &Window) -> bool {
         let id = win.app_id.to_lowercase();
-        !NOT_APPS.contains(&win.app_id.as_str()) && (self.hints.is_empty() || self.hints.iter().any(|h| id.contains(h)))
+        // Named, a terminal's is one to place too.
+        if self.hints.is_empty() {
+            return !NOT_APPS.contains(&win.app_id.as_str());
+        }
+        self.hints.iter().any(|h| id.contains(h))
     }
 
     fn run(&self) -> ExitCode {
@@ -375,8 +396,9 @@ impl Place {
                 return ExitCode::from(1);
             }
         };
-        // What was open before it: not its window.
-        let before: BTreeSet<u32> = w.open.keys().copied().collect();
+        // What was open before it: not its window (but --open's, one nothing has placed).
+        let placed = |win: &Window| !self.open || win.fullscreen;
+        let before: BTreeSet<u32> = w.open.iter().filter(|(_, (_, win))| placed(win)).map(|(id, _)| *id).collect();
         let deadline = Instant::now() + self.timeout;
         let found = loop {
             let new = w.open.iter().find(|(id, (_, win))| !before.contains(id) && self.fits(win));
@@ -391,6 +413,7 @@ impl Place {
             eprintln!("wadspaces-session: its window didn't open in {} s", self.timeout.as_secs());
             return ExitCode::from(3);
         };
+        println!("found");
         if self.fullscreen {
             let screens = screens(&w.outputs);
             let picked = self.screen.and_then(|n| screens.get(n - 1).or(screens.first())).cloned();

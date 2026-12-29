@@ -553,7 +553,7 @@ fn its_extra_folder() {
     assert_eq!(
         demo["start"],
         serde_json::json!([{"app": "wadbrowser", "desktop": "wadspaces-webapp-claude.desktop", "how": "desktop",
-            "window": "io.wados.browser|wadbrowser"}])
+            "window": "wadspaces-webapp"}])
     );
     // An icon its look's order doesn't name still comes (after the rest).
     let mut w = ws(&lib, "desk-lab").clone();
@@ -582,10 +582,12 @@ fn its_extra_folder() {
     let mut travel = ws(&lib, "travel").clone();
     travel.browser.groups = vec![wad_model::browser::SOCIAL_MEDIA.into()];
     travel.browser.address_bar = false;
+    travel.browser.window_buttons = false;
     let c = extras::wadbrowser_conf(&travel, groups).unwrap();
     let block = c.lines().find(|l| l.starts_with("block = ")).unwrap();
     assert!(block.contains("reddit.com") && block.ends_with(" bsky.app"), "{block}");
     assert!(c.contains("\ndefault = focus\n"), "the address bar off");
+    assert!(c.contains("\nbuttons = off\n"), "its windows' buttons off");
     assert!(c.contains("\ngroups = \n"), "the groups already counted in: {c}");
 
     let files = extras::files(ws(&lib, "desk-lab"), &lib.keys, &lib.block_groups, &Mounts::new());

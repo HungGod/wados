@@ -21,7 +21,7 @@ they're only harmless.
 
 What it does as it starts runs from /etc/wadspaces/autostart.d/50-layout.sh: each
 start action, in order, through wadspaces-start (its app, with its file or folder,
-on its desktop, full screen, on its second screen, or alone), then any app icon
+on its desktop, full screen, on its second screen, on all of them, or alone), then any app icon
 marked autostart (Dolphin's game list, when nothing else opens). An action that
 starts alone leaves the desktop out (/etc/wadspaces/alone: labwc-autostart
 doesn't draw its icons and panel).
@@ -47,7 +47,7 @@ ALONE = f"{CONF}/alone"
 STOCK = "/usr/share/wadspaces/stock-apps.list"
 HIDDEN = f"{CONF}/menu-hidden.list"
 TERMINAL = "foot.desktop"
-HOWS = ("desktop", "fullscreen", "second-screen", "alone")
+HOWS = ("desktop", "fullscreen", "second-screen", "all-screens", "alone")
 
 
 def log(msg: str) -> None:

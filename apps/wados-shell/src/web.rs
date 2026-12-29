@@ -32,9 +32,13 @@ thread_local! {
     static MAKING: RefCell<Option<(How, Vec<String>)>> = const { RefCell::new(None) };
 }
 
-/// Whether `x` is WadBrowser's: it starts straight into it.
+/// Whether `x` is WadBrowser's: it starts straight into it, alone or (and
+/// nothing else with it) on every screen.
 fn is_browser(x: &Wadspace) -> bool {
-    start::actions_of(x).iter().any(|a| a.how == StartHow::Alone && a.what == "app:wadbrowser")
+    let all = start::actions_of(x);
+    all.iter().any(|a| {
+        a.what == "app:wadbrowser" && (a.how == StartHow::Alone || a.how == StartHow::AllScreens && all.len() == 1)
+    })
 }
 
 /// WadBrowser's wadspace: one that's running, else the first one made.
@@ -159,6 +163,16 @@ mod tests {
         let (a, b) = (made(&mut lib, 2, true), made(&mut lib, 3, true));
         assert_eq!(pick(&lib.wadspaces, |_| false).as_ref(), Some(&a), "the first one made");
         assert_eq!(pick(&lib.wadspaces, |id| id == b).as_ref(), Some(&b), "the one that's running");
+        // On every screen instead of alone: WadBrowser's still, unless something else starts too.
+        use wad_model::StartAction;
+        let what =
+            |what: &str| StartAction { id: "s1".into(), what: what.into(), with: None, how: StartHow::AllScreens };
+        let x = lib.wadspaces.iter_mut().find(|x| x.id == a).unwrap();
+        (x.look.launch, x.look.start) = (None, vec![what("app:wadbrowser")]);
+        assert!(is_browser(x));
+        x.apps.push(wad_model::types::AppIn::new(AppId::Terminal));
+        x.look.start.push(StartAction { id: "s2".into(), ..what("app:terminal") });
+        assert!(!is_browser(x));
     }
 
     #[test]
