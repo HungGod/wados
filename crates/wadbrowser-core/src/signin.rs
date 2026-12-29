@@ -18,8 +18,8 @@
 //!     when it wasn't open.
 //! ```
 //!
-//! Providers: `github` ("Sign in to WadSpaces", with GitHub) and `tailscale` ("Sign in to
-//! Tailscale"). A sign-in window is like a web app's: no address bar, the
+//! Providers: `github` ("Sign in to WadSpaces", with GitHub), `tailscale` ("Sign in to
+//! Tailscale") and `network` ("Sign in to the network": a hotel's or a café's page). A sign-in window is like a web app's: no address bar, the
 //! sign-in's title, its own window (one per provider), in the default
 //! profile, so what it signs in to stays signed in in the browser. It isn't
 //! part of the saved session. Where it is (its address and code) is kept in
@@ -52,10 +52,12 @@ use std::path::PathBuf;
 pub enum Provider {
     Github,
     Tailscale,
+    /// A network that wants a sign-in before it lets you online (the shell's portal.rs).
+    Network,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 2] = [Provider::Github, Provider::Tailscale];
+    pub const ALL: [Provider; 3] = [Provider::Github, Provider::Tailscale, Provider::Network];
 
     pub fn parse(s: &str) -> Option<Provider> {
         Provider::ALL.into_iter().find(|p| p.id() == s)
@@ -66,6 +68,7 @@ impl Provider {
         match self {
             Provider::Github => "github",
             Provider::Tailscale => "tailscale",
+            Provider::Network => "network",
         }
     }
 
@@ -74,6 +77,7 @@ impl Provider {
         match self {
             Provider::Github => "WadSpaces",
             Provider::Tailscale => "Tailscale",
+            Provider::Network => "the network",
         }
     }
 
@@ -216,6 +220,7 @@ mod tests {
         assert_eq!(Provider::parse("GitHub"), None);
         assert_eq!(Provider::Github.title(), "Sign in to WadSpaces");
         assert_eq!(Provider::Tailscale.title(), "Sign in to Tailscale");
+        assert_eq!(Provider::parse("network").map(Provider::title).as_deref(), Some("Sign in to the network"));
     }
 
     #[test]

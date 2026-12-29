@@ -316,7 +316,11 @@ impl Panel for BrowserPanel {
 
         let main = Group::new(
             "WadBrowser",
-            "The browser on this machine. A wadspace’s has its own, in its Builder’s add-ons.",
+            if wad_wadd_client::signins_only() {
+                "What a new WadBrowser wadspace starts with. One you have already has its own, in its Builder’s add-ons."
+            } else {
+                "The browser on this machine. A wadspace’s has its own, in its Builder’s add-ons."
+            },
         );
         let w = self.me.clone();
         let address = Toggle::new(c.prefs.address_bar, move |on| {
@@ -376,8 +380,14 @@ impl Panel for BrowserPanel {
         groups.root.append(&new);
         page.add(&groups.root);
 
-        let web =
-            Group::new("Web Apps", "Made from pages in WadBrowser (right-click a page: Create app from this page).");
+        let web = Group::new(
+            "Web Apps",
+            if wad_wadd_client::signins_only() {
+                "In the start menu; each opens in WadBrowser’s wadspace."
+            } else {
+                "Made from pages in WadBrowser (right-click a page: Create app from this page)."
+            },
+        );
         web.list.set_visible(false);
         let apps = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["kit-list"]).build();
         web.root.append(&apps);

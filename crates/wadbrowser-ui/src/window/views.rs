@@ -265,6 +265,8 @@ fn download_news(view: Option<&WebView>, ev: &DownloadEvent) {
     crate::downloads::tell(ev);
     let Some(ctx) = view.and_then(window_of).or_else(any_window) else { return };
     match ev {
+        // No downloads button to open there.
+        DownloadEvent::Started { .. } if ctx.state.signins_only => show_toast(&ctx, "Downloading to Downloads"),
         DownloadEvent::Started { .. } => {
             // After the button's shown (its first download) and placed.
             let ctx = Rc::downgrade(&ctx);

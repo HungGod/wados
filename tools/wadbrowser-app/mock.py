@@ -4,6 +4,7 @@
     mock.py PORT LOG
 
 /a.html /b.html /c.html   plain pages (their titles: Page A, B, C)
+/popup-opener.html        opens /popup.html as a popup after a moment
 /app/                     a web app's start page; /app/?wander=1 goes to
                           http://localhost:PORT/elsewhere.html after a moment
                           (another site: 127.0.0.1 and localhost differ)
@@ -106,6 +107,11 @@ class H(BaseHTTPRequestHandler):
         if p in ("/a.html", "/b.html", "/c.html", "/elsewhere.html"):
             name = {"/a.html": "Page A", "/b.html": "Page B", "/c.html": "Page C", "/elsewhere.html": "Elsewhere"}[p]
             return self.send(200, PAGE.format(title=name, body=f"<p>{p}</p>"))
+        if p == "/popup-opener.html":
+            js = "<script>setTimeout(() => window.open('/popup.html', 'x', 'width=480,height=600'), 500)</script>"
+            return self.send(200, PAGE.format(title="Opener", body=js))
+        if p == "/popup.html":
+            return self.send(200, PAGE.format(title="Popup", body="<p>A sign-in's own window.</p>"))
         if p == "/app/":
             body = "<p>The app's own page.</p>"
             if q.get("wander"):

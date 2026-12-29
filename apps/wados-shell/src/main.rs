@@ -38,6 +38,7 @@ mod surface;
 mod verbs;
 mod wadd;
 mod wallpaper;
+mod web;
 mod wm;
 
 use std::rc::Rc;
@@ -136,6 +137,7 @@ fn activate(app: &gtk::Application, with_builder: bool) {
     signin::start(&shell);
     // A hotel's (a café's) sign-in page, when its network wants one.
     portal::start(&shell);
+    web::start(&shell);
     let session = session::Session::new(&shell, &lock);
     first_run(&shell, &lock);
     // The lock screen's notifications: the unread ones, unless Settings turned them off.

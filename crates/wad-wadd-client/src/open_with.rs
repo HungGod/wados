@@ -6,8 +6,9 @@
 
 use std::time::Duration;
 
+use wad_model::browser::BrowserPrefs;
 use wad_model::edit::{NewVariant, Op};
-use wad_model::{AppId, JobStatus, SessionDisplay};
+use wad_model::{AppId, JobStatus, SessionDisplay, catalog};
 use wad_proto::WadspaceRun;
 
 use crate::{Failure, Wadd};
@@ -62,6 +63,24 @@ impl Wadd {
             None => self.open(&id, SessionDisplay::Screen).await?,
         };
         Ok((id, run))
+    }
+
+    /// A new wadspace that is WadBrowser, called `name`: only it, straight
+    /// into it, with `prefs`; built, so it opens. Its id.
+    pub async fn new_browser(&self, name: &str, prefs: BrowserPrefs) -> Result<String, Failure> {
+        let app = AppId::Wadbrowser;
+        let id =
+            self.op(Op::ForApp { app }).await?.created.ok_or_else(|| failed("wadd made no wadspace for it".into()))?;
+        let launch = Some(format!("app:{}", app.as_str()));
+        self.op(Op::SetLaunch { ws: id.clone(), launch }).await?;
+        if name != catalog::app_name(app) {
+            self.op(Op::Rename { ws: id.clone(), name: name.to_string() }).await?;
+        }
+        if !prefs.is_default() {
+            self.op(Op::SetBrowser { ws: id.clone(), prefs }).await?;
+        }
+        self.built(&id).await?;
+        Ok(id)
     }
 
     /// Until `id` has an image to run (built now, if it has none).

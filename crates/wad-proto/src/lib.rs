@@ -394,6 +394,13 @@ impl OpenRequest {
     }
 }
 
+/// A page for a wadspace's WadBrowser (`POST /v1/wadspaces/{id}/browse`): a
+/// web address, opened there once its desktop is up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowseRequest {
+    pub url: String,
+}
+
 /// A wadspace's run on this machine (the `run` event, `GET /v1/runs`):
 /// wad_model's [`RunState`] (idle, starting, waiting for its desktop,
 /// ready, stopping, error; since when; what it's doing or what went wrong)

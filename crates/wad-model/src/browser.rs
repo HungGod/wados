@@ -31,6 +31,17 @@ pub const MACHINE_GROUPS: &str = "/run/wados/browser/groups.conf";
 /// Social media's group, made at first: its id.
 pub const SOCIAL_MEDIA: &str = "social-media";
 
+/// `url` as a page a wadspace's WadBrowser can be given: a web address (not
+/// a file, which would be this machine's), with nothing in it a command
+/// line or a log could trip on.
+pub fn web_page(url: &str) -> bool {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    let rest = ["https://", "http://"].iter().find(|s| lower.starts_with(*s)).map(|s| &url[s.len()..]);
+    rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/'))
+        && url.len() <= 8192
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// Social media's sites (its group's at first).
 pub const SUGGESTED_BLOCKS: [&str; 12] = [
     "facebook.com",
@@ -398,6 +409,16 @@ pub fn conf(about: &str, prefs: &BrowserPrefs, sites: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_web_addresses_are_pages_for_a_wadspace() {
+        assert!(web_page("https://a.example/x?y=1#z") && web_page("HTTP://a.example"));
+        for bad in ["", "https://", "https:///x", "file:///etc/passwd", "a.example", "--private", "javascript:1"] {
+            assert!(!web_page(bad), "{bad}");
+        }
+        assert!(!web_page("https://a.example/a b") && !web_page("https://a.example/\n") && !web_page("é"));
+        assert!(!web_page(&format!("https://a.example/{}", "x".repeat(9000))));
+    }
 
     #[test]
     fn a_site_is_its_bare_host() {

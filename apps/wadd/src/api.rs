@@ -161,6 +161,7 @@ pub fn router(app: Arc<AppState>) -> Router {
         .route("/v1/wadspaces/{id}", get(wadspace).delete(purge))
         .route("/v1/wadspaces/{id}/build", post(build))
         .route("/v1/wadspaces/{id}/open", post(open))
+        .route("/v1/wadspaces/{id}/browse", post(browse))
         .route("/v1/wadspaces/{id}/stop", post(stop))
         .route("/v1/builds", get(builds))
         .route("/v1/runs", get(runs))
@@ -297,6 +298,15 @@ async fn open(
         return Ok(Json(app.runs.open_with(&id, req.display, file, req.machine.as_deref()).await?));
     }
     Ok(Json(crate::api_phase7::open(&app, &id, req.display).await?))
+}
+
+async fn browse(
+    State(app): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(req): Json<wad_proto::BrowseRequest>,
+) -> Result<Json<serde_json::Value>, Failure> {
+    app.runs.browse(&id, &req.url)?;
+    Ok(Json(serde_json::json!({})))
 }
 
 async fn stop(State(app): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Json<WadspaceRun>, Failure> {

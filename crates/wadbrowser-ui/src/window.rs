@@ -50,6 +50,9 @@ pub struct AppState {
     pub normal_session: SessionBundle,
     /// wadbrowser.conf as last read (app.rs keeps it up with the files).
     pub conf: RefCell<Conf>,
+    /// The machine's own browser, which only signs in: windows with no
+    /// tabs, no buttons but their own, and no way to browse from them.
+    pub signins_only: bool,
 }
 
 struct WindowCtx {
@@ -416,6 +419,14 @@ pub(crate) fn build_window_as(
             if ctx.spec.borrow().saved_in_session() && !wadbrowser_webkit::ephemeral_run() {
                 save_session_from(&ctx);
             }
+            // With no tab bar, a page's popup is over it: × closes that first.
+            if ctx.state.signins_only
+                && ctx.tab_view.n_pages() > 1
+                && let Some(page) = ctx.tab_view.selected_page()
+            {
+                ctx.tab_view.close_page(&page);
+                return glib::Propagation::Stop;
+            }
             glib::Propagation::Proceed
         }
     ));
@@ -586,7 +597,10 @@ fn wire_webview(ctx: &Rc<WindowCtx>, view: &WebView, page: &TabPage) {
         #[upgrade_or]
         false,
         move |view, menu, hit| {
-            if hit.context_is_link()
+            let only = ctx.state.signins_only;
+            if only {
+                no_link_windows(menu);
+            } else if hit.context_is_link()
                 && let Some(link) = hit.link_uri()
             {
                 link_items(&ctx, menu, &link);
@@ -597,8 +611,8 @@ fn wire_webview(ctx: &Rc<WindowCtx>, view: &WebView, page: &TabPage) {
                 || hit.context_is_selection()
                 || hit.context_is_editable()
                 || hit.context_is_scrollbar();
-            if webkits {
-                return false;
+            if webkits || only {
+                return !webkits;
             }
             let at = ctx.clicked_at.take().unwrap_or_else(|| (view.width() as f64 / 2.0, view.height() as f64 / 3.0));
             wire::page_menu(&ctx, view, at, true);
@@ -614,11 +628,7 @@ fn wire_webview(ctx: &Rc<WindowCtx>, view: &WebView, page: &TabPage) {
 /// first, in place of WebKit's "Open Link in New Window" (whose window would
 /// be a popup, and so only a tab).
 fn link_items(ctx: &Rc<WindowCtx>, menu: &webkit6::ContextMenu, link: &str) {
-    for item in menu.items() {
-        if item.stock_action() == webkit6::ContextMenuAction::OpenLinkInNewWindow {
-            menu.remove(&item);
-        }
-    }
+    no_link_windows(menu);
     let item = |name: &str, label: &str, f: fn(&Rc<WindowCtx>, &str)| {
         let action = gio::SimpleAction::new(name, None);
         let (w, link) = (Rc::downgrade(ctx), link.to_string());
@@ -631,6 +641,15 @@ fn link_items(ctx: &Rc<WindowCtx>, menu: &webkit6::ContextMenu, link: &str) {
     };
     menu.insert(&item("open-link-in-new-window", "Open Link in New Window", link_in_new_window), 0);
     menu.insert(&item("open-link-in-new-tab", "Open Link in New Tab", link_in_new_tab), 0);
+}
+
+/// WebKit's "Open Link in New Window", off its menu.
+fn no_link_windows(menu: &webkit6::ContextMenu) {
+    for item in menu.items() {
+        if item.stock_action() == webkit6::ContextMenuAction::OpenLinkInNewWindow {
+            menu.remove(&item);
+        }
+    }
 }
 
 /// A link in a tab of its own, after this one's tabs, not shown.
@@ -890,6 +909,13 @@ fn setup_shortcuts(ctx: &Rc<WindowCtx>) {
             let shift = mods.contains(ModifierType::SHIFT_MASK);
             let alt = mods.contains(ModifierType::ALT_MASK);
             let signing_in = ctx.spec.borrow().signin.is_some();
+            // New tabs and windows, and the browser's own pages: not in one that only signs in.
+            if ctx.state.signins_only
+                && ctrl
+                && matches!(key.to_lower(), Key::t | Key::n | Key::h | Key::j | Key::p | Key::l)
+            {
+                return glib::Propagation::Stop;
+            }
 
             if ctrl && !shift && key == Key::t && !signing_in {
                 new_tab(&ctx, NEW_TAB_URI);
@@ -1137,7 +1163,8 @@ pub(crate) fn present(id: u64) {
 
 pub(crate) fn close(id: u64) {
     if let Some(ctx) = find(id) {
-        ctx.window.close();
+        // Its popups with it (× closes those first).
+        if ctx.state.signins_only { ctx.window.destroy() } else { ctx.window.close() }
     }
 }
 
@@ -1289,6 +1316,7 @@ fn show_mode(ctx: &WindowCtx) {
     let spec = ctx.spec.borrow().clone();
     ctx.chrome.show(&spec);
     ctx.header.address.root.set_visible(spec.has_urlbar());
+    ctx.header.only_the_windows_own(ctx.state.signins_only);
     for (m, class) in [(Mode::Full, "wb-mode-full"), (Mode::Focus, "wb-mode-focus"), (Mode::App, "wb-mode-app")] {
         if spec.mode == m {
             ctx.window.add_css_class(class);
@@ -1305,6 +1333,9 @@ fn show_mode(ctx: &WindowCtx) {
 /// The window's buttons (minimize, maximize, close) on the top row: the
 /// tab bar's, or the header bar's when the tab bar's hidden.
 fn sync_controls(ctx: &WindowCtx) {
+    if ctx.state.signins_only {
+        ctx.tabs.root.set_visible(false);
+    }
     let tabs = ctx.tabs.root.get_visible();
     ctx.tabs.controls.set_visible(tabs);
     ctx.header.controls.set_visible(!tabs);
