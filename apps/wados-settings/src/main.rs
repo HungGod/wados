@@ -47,6 +47,15 @@ button.set-item:hover { background-color: var(--surface-2); }
 button.set-item wad-icon { color: var(--muted); }
 button.set-item.on { background-color: var(--surface-3); box-shadow: inset 0 0 0 1px var(--line); }
 button.set-item.on wad-icon { color: var(--accent); }
+.phone .set-side { background-color: var(--surface); border: none; }
+.phone .set-side-head { min-height: 68px; padding: 0 20px; }
+.phone .set-side-title { font-size: 28px; font-weight: 700; }
+.phone .set-search { min-height: 46px; margin: 2px 16px 12px; padding: 0 16px; border: none; border-radius: 99px; background-color: var(--surface-2); }
+.phone .set-search > text { font-size: 16px; }
+.phone button.set-item { min-height: 54px; padding: 0 16px; border-radius: 18px; font-size: 16.5px; }
+.phone button.set-item.on { background-color: transparent; box-shadow: none; }
+.phone button.set-item wad-icon { color: var(--accent); }
+.phone .set-sep { margin: 6px 16px; }
 .set-sep { min-height: 1px; margin: 6px 12px; background-color: var(--line); }
 .set-none { margin: 12px; font-size: 13px; color: var(--faint); }
 .set-code { padding: 10px 12px; border-radius: 10px; background-color: var(--bg-2); border: 1px solid var(--line); font-size: 12px; color: var(--fg); }
@@ -142,7 +151,7 @@ fn main() -> glib::ExitCode {
                 }
                 ui.go(p);
             }
-            None if fresh => ui.go(nav::FIRST),
+            None if fresh && !wad_gtk::phone::is() => ui.go(nav::FIRST),
             None => {}
         }
         if a.dump {
@@ -184,7 +193,13 @@ impl Ui {
             .default_height(720)
             .css_classes(["set-window"])
             .build();
-        wad_gtk::kit::title_bar(&window, "settings", "Settings");
+        let phone = wad_gtk::phone::is();
+        if phone {
+            window.set_decorated(false);
+            window.add_css_class("phone");
+        } else {
+            wad_gtk::kit::title_bar(&window, "settings", "Settings");
+        }
 
         // wadd's events go to every panel; they start coming once the main loop runs.
         let me: Rc<OnceCell<Weak<Ui>>> = Rc::default();
@@ -214,11 +229,28 @@ impl Ui {
         body.append(&side.root);
         body.append(&stack);
         window.set_child(Some(&body));
+        if phone {
+            // The list, or the page picked in it: a page's back button brings the list back.
+            side.root.set_hexpand(true);
+            stack.set_visible(false);
+            let list = gio::SimpleAction::new("list", None);
+            let (s, p) = (side.root.clone(), stack.clone());
+            list.connect_activate(move |_, _| {
+                p.set_visible(false);
+                s.set_visible(true);
+            });
+            window.add_action(&list);
+        }
 
         let ui = Rc::new(Self { window, ctx, panels, pages: RefCell::default(), stack, side, at: Cell::new("") });
         let _ = me.set(Rc::downgrade(&ui));
         // Typing finds a panel: the search has the keys from the start, and Ctrl+F brings them back.
-        GtkWindowExt::set_focus(&ui.window, Some(&ui.side.search));
+        // (Not on a phone: its keyboard would come up over the list.)
+        if !phone {
+            GtkWindowExt::set_focus(&ui.window, Some(&ui.side.search));
+        } else if let Some((_, b)) = ui.side.items.first() {
+            GtkWindowExt::set_focus(&ui.window, Some(b));
+        }
         let find = gtk::ShortcutController::new();
         find.set_scope(gtk::ShortcutScope::Global);
         let t = ui.side.search.clone();
@@ -252,6 +284,10 @@ impl Ui {
             }
         };
         self.stack.set_visible_child(&w);
+        if wad_gtk::phone::is() {
+            self.stack.set_visible(true);
+            self.side.root.set_visible(false);
+        }
         self.at.set(id);
         self.side.select(id);
         panel.show(sub);

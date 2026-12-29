@@ -1,0 +1,2 @@
+# Bluetooth has no address of its own until it's given this phone's.
+ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci[0-9]", TAG+="systemd", ENV{SYSTEMD_WANTS}+="wados-phone-bluetooth@%k.service"

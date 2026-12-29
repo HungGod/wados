@@ -1,0 +1,65 @@
+The bootloader hands over with the display scanning out its splash. Setting up
+its IOMMU and clocks under it faults, and may be why some starts are dark or
+freeze (not proven). Reset it first, as other Qualcomm chips do. Registers from
+Qualcomm dispcc-khaje.c.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm6225.dtsi b/arch/arm64/boot/dts/qcom/sm6225.dtsi
+index 923194941..6c8e7a5d4 100644
+--- a/arch/arm64/boot/dts/qcom/sm6225.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm6225.dtsi
+@@ -2304,6 +2304,9 @@ mdss: display-subsystem@5e00000 {
+ 			reg = <0x0 0x05e00000 0x0 0x1000>;
+ 			reg-names = "mdss";
+ 
++			/* The bootloader leaves it running, drawing its splash */
++			resets = <&dispcc DISP_CC_MDSS_CORE_BCR>;
++
+ 			power-domains = <&dispcc MDSS_GDSC>;
+ 
+ 			clocks = <&gcc GCC_DISP_AHB_CLK>,
+diff --git a/drivers/clk/qcom/dispcc-sm6225.c b/drivers/clk/qcom/dispcc-sm6225.c
+index 56b6b9a62..467cc77a0 100644
+--- a/drivers/clk/qcom/dispcc-sm6225.c
++++ b/drivers/clk/qcom/dispcc-sm6225.c
+@@ -20,6 +20,7 @@
+ #include "clk-regmap-divider.h"
+ #include "common.h"
+ #include "gdsc.h"
++#include "reset.h"
+ 
+ enum {
+ 	DT_BI_TCXO,
+@@ -480,6 +481,11 @@ static struct clk_branch disp_cc_mdss_vsync_clk = {
+ 	},
+ };
+ 
++static const struct qcom_reset_map disp_cc_sm6225_resets[] = {
++	[DISP_CC_MDSS_CORE_BCR] = { 0x1000 },
++	[DISP_CC_MDSS_RSCC_BCR] = { 0x2000 },
++};
++
+ static struct gdsc mdss_gdsc = {
+ 	.gdscr = 0x1004,
+ 	.pd = {
+@@ -529,6 +535,8 @@ static const struct qcom_cc_desc disp_cc_sm6225_desc = {
+ 	.config = &disp_cc_sm6225_regmap_config,
+ 	.clks = disp_cc_sm6225_clocks,
+ 	.num_clks = ARRAY_SIZE(disp_cc_sm6225_clocks),
++	.resets = disp_cc_sm6225_resets,
++	.num_resets = ARRAY_SIZE(disp_cc_sm6225_resets),
+ 	.gdscs = disp_cc_sm6225_gdscs,
+ 	.num_gdscs = ARRAY_SIZE(disp_cc_sm6225_gdscs),
+ };
+diff --git a/include/dt-bindings/clock/qcom,dispcc-sm6225.h b/include/dt-bindings/clock/qcom,dispcc-sm6225.h
+index d81485d52..8dff4a049 100644
+--- a/include/dt-bindings/clock/qcom,dispcc-sm6225.h
++++ b/include/dt-bindings/clock/qcom,dispcc-sm6225.h
+@@ -34,4 +34,8 @@
+ /* DISP_CC GDSCR */
+ #define MDSS_GDSC					0
+ 
++/* Resets */
++#define DISP_CC_MDSS_CORE_BCR		0
++#define DISP_CC_MDSS_RSCC_BCR		1
++
+ #endif

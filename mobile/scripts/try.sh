@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# The phone's shell for real, without the phone: on a hidden screen of its
+# size (720x1600 at scale 2: 360x800 points), with a wadd that keeps
+# everything in memory (apps/wadd/examples/pretend.rs) and the sample
+# wadspaces, each showing its own home screen and opening real windows.
+#   try.sh <shots folder> <script>
+# The script is sourced: `finger <steps>` (crates/wad-wayland/examples/pointer.rs)
+# and `pic <name>` are there. TRY_NAME: several at once. TRY_LOG=1 prints the log.
+set -euo pipefail
+[[ $# -eq 2 ]] || { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+mkdir -p "$1"; shots="$(realpath "$1")"; script="$(realpath "$2")"
+cd "${root}"
+# What it runs is what's in the source (a moment when nothing has changed).
+cargo build -q -p wados-phone -p wadspaces-home -p wados-files -p wados-settings
+cargo build -q -p wadd --example pretend
+cargo build -q -p wad-wayland --example pointer
+target="${CARGO_TARGET_DIR:-${root}/target}"
+export PATH="${target}/debug:${PATH}" HL_NAME="phone-${TRY_NAME:-$$}"
+. tools/headless.sh
+tmp="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/try-phone.XXXXXX")"
+pids=()
+cleanup() {
+  set +e
+  for p in "${pids[@]}"; do kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; done
+  stop_labwc
+  [[ -z "${TRY_LOG:-}" ]] || cat "${tmp}/log"
+  rm -rf "${tmp:?}"
+}
+trap cleanup EXIT
+mkdir -p "${tmp}/conf" "${tmp}/apps" "${tmp}/home/Documents"
+echo '<labwc_config><core><gap>0</gap></core></labwc_config>' > "${tmp}/conf/rc.xml"
+echo 'Lemons, coffee, bread' > "${tmp}/home/Documents/Shopping.txt"
+app() { printf '[Desktop Entry]\nType=Application\nName=%s\nIcon=%s\nExec=%s\n' "$2" "$3" "$4" > "${tmp}/apps/$1.desktop"; }
+app 01-foot Terminal utilities-terminal "foot -o colors.background=1a1326 -f monospace:size=11"
+app 02-files Files "${root}/assets/apps/obsidian/icon.png" "wados-files"
+HL_CONFIG="${tmp}/conf" start_labwc 1
+in_labwc wlr-randr --output HEADLESS-1 --custom-mode 720x1600 --scale 2 > /dev/null
+python3 tools/seed-library.py "${tmp}/state" > /dev/null
+printf '[machine]\nid = "m-surface"\nname = "Phone"\n[daemon]\nscreen_dir = "%s/screen"\n' "${tmp}" > "${tmp}/wadd.toml"
+export WADD_SOCKET="${tmp}/wadd.sock" HOME="${tmp}/home" XDG_RUNTIME_DIR="${hl_rt}" GSK_RENDERER="${GSK_RENDERER:-cairo}"
+export XDG_CONFIG_HOME="${HOME}/.config" XDG_DATA_HOME="${HOME}/.local/share" XDG_CACHE_HOME="${HOME}/.cache"
+export GDK_DEBUG=no-portals GTK_USE_PORTAL=0 GTK_A11Y=none GDK_BACKEND=wayland WADOS_PHONE=1
+PRETEND_PHONE="${tmp}/apps" "${target}/debug/examples/pretend" "${tmp}/wadd.toml" "${WADD_SOCKET}" "${tmp}/state" >> "${tmp}/log" 2>&1 &
+pids+=($!)
+for _ in $(seq 60); do [[ -S "${WADD_SOCKET}" ]] && break; sleep 0.05; done
+in_labwc dbus-run-session -- env RUST_BACKTRACE=1 wados-phone --finger >> "${tmp}/log" 2>&1 &
+pids+=($!)
+finger() { in_labwc "${target}/debug/examples/pointer" 360 800 "$@"; }
+pic() { shot HEADLESS-1 "${shots}/$1.png"; }
+for _ in $(seq 100); do grep -q "apps' display is" "${tmp}/log" && break; sleep 0.1; done
+sleep 2.5
+# shellcheck disable=SC1090
+. "${script}"
+if ! kill -0 "${pids[1]}" 2> /dev/null; then echo "wados-phone ended:" >&2; tail -30 "${tmp}/log" >&2; exit 1; fi

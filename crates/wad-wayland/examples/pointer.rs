@@ -6,7 +6,8 @@
 //! is one of `move X Y`, `down`, `up`, `wait MS`, `drag X1 Y1 X2 Y2` (press,
 //! move there in small steps, release), `click X Y`, `rclick X Y` (the right
 //! button: menus), `dblclick X Y`, `side back|forward` (the mouse's side
-//! buttons), or `scroll DY` (wheel notches: + down).
+//! buttons), `scroll DY` (wheel notches: + down), `glide X Y` (there in half a
+//! second, a button down or not), or `flick X1 Y1 X2 Y2` (a quick swipe).
 
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -132,6 +133,23 @@ fn main() {
             "side" => {
                 m.click(if args.get(i + 1).map(String::as_str) == Some("back") { BTN_SIDE } else { BTN_EXTRA });
                 i += 2;
+            }
+            "glide" => {
+                m.glide(num(i + 1), num(i + 2));
+                i += 3;
+            }
+            "flick" => {
+                let (x0, y0, x1, y1) = (num(i + 1), num(i + 2), num(i + 3), num(i + 4));
+                m.to(x0, y0);
+                sleep(Duration::from_millis(60));
+                m.button(true);
+                for k in 1..=8 {
+                    let k = f64::from(k) / 8.0;
+                    sleep(Duration::from_millis(12));
+                    m.to(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k);
+                }
+                m.button(false);
+                i += 5;
             }
             "drag" => {
                 m.to(num(i + 1), num(i + 2));

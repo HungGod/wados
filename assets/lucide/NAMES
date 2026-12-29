@@ -1,6 +1,7 @@
 # lucide-static 1.56.0 (ISC license): the icons wad-gtk compiles in
 activity
 app-window
+arrow-big-up
 arrow-down
 arrow-left
 arrow-right
@@ -38,7 +39,9 @@ columns-2
 compass
 copy
 copy-plus
+corner-down-left
 cpu
+delete
 disc
 disc-3
 dot
@@ -55,6 +58,7 @@ file-search
 file-text
 files
 film
+flashlight
 folder
 folder-open
 folder-plus

@@ -1,0 +1,10 @@
+#!/bin/sh
+# crates/wad-session moves a wadspace's own compositor between displays and
+# places windows on it. A phone's wadspace has none: the phone's compositor
+# shows every window full screen, so there is nothing to place or restore.
+# (Without the image's io.wadspaces.display label, wadd never asks for a switch.)
+case "${1:-}" in
+  place|restore) exit 0 ;;
+  --version) echo "wadspaces-session (phone)" ;;
+  *) echo "wadspaces-session: a phone's wadspace doesn't move" >&2; exit 2 ;;
+esac

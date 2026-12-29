@@ -1,0 +1,17 @@
+#!/bin/bash
+# The modem's data (its identity and calibration), copied once from its
+# partitions to /var/lib/rmtfs, which rmtfs serves it from: what the modem
+# writes goes to the copies, and the partitions stay as Motorola left them.
+set -euo pipefail
+to="${WADOS_RMTFS:-/var/lib/rmtfs}" from="${WADOS_PARTS:-/dev/disk/by-partlabel}"
+umask 077
+mkdir -p "${to}"
+[[ -e "${to}/.copied" ]] && exit 0
+slot="$(grep -oP 'wados\.slot=\K_[ab]' "${WADOS_CMDLINE:-/proc/cmdline}" || echo _a)"
+for p in modemst1:modem_fs1 modemst2:modem_fs2 fsc:modem_fsc "fsg${slot}:modem_fsg"; do
+    dd if="${from}/${p%%:*}" of="${to}/${p##*:}.new" bs=64k status=none
+    [[ -s "${to}/${p##*:}.new" ]] || { echo "modem-data: ${p%%:*} is empty" >&2; exit 1; }
+    mv "${to}/${p##*:}.new" "${to}/${p##*:}"
+done
+sync
+touch "${to}/.copied"

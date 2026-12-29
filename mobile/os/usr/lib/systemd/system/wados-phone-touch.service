@@ -1,0 +1,13 @@
+[Unit]
+Description=Start the touchscreen
+After=systemd-modules-load.service
+Before=greetd.service
+ConditionPathExists=/sys/class/graphics/fb0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/wados-phone/touch-start
+
+[Install]
+WantedBy=graphical.target

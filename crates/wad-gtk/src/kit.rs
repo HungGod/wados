@@ -79,6 +79,14 @@ button.kit-back:hover { background-color: var(--surface-3); color: var(--fg); }
 .kit-ic.danger { background-color: var(--danger-soft); color: var(--danger); }
 .kit-ic.magenta { background-color: var(--accent-2-soft); color: var(--accent-2); }
 .kit-row-title { font-size: 14px; }
+.phone .kit-page-bar { min-height: 60px; padding: 0 10px; border-bottom: none; }
+.phone .kit-page-title { font-size: 20px; }
+.phone button.kit-back { min-width: 44px; min-height: 44px; border-radius: 99px; }
+.phone .kit-column { padding: 8px 14px 28px; }
+.phone .kit-list { border: none; border-radius: 22px; }
+.phone .kit-row { min-height: 60px; padding: 8px 16px; }
+.phone .kit-row-title { font-size: 16px; }
+.phone .kit-row-sub { font-size: 13.5px; }
 .kit-row-sub { font-size: 12.5px; color: var(--muted); }
 .kit-row-value { font-size: 13.5px; color: var(--muted); }
 .kit-row-value.mono { font-family: monospace; font-size: 12.5px; }
@@ -265,6 +273,14 @@ impl Page {
             bar.set_start_widget(Some(&b));
             b
         });
+        // A phone shows one thing at a time: this goes back to the app's list.
+        if crate::phone::is() && back.is_none() {
+            let b = gtk::Button::builder().child(&Icon::new("chevron-left", 22)).css_classes(["kit-back"]).build();
+            b.set_valign(gtk::Align::Center);
+            b.set_tooltip_text(Some("Back"));
+            b.set_action_name(Some("win.list"));
+            bar.set_start_widget(Some(&b));
+        }
         let t = gtk::Label::builder().label(title).css_classes(["kit-page-title"]).build();
         bar.set_center_widget(Some(&t));
         let end = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).halign(gtk::Align::End).build();
@@ -277,7 +293,11 @@ impl Page {
             .css_classes(["kit-column"])
             .halign(gtk::Align::Center)
             .build();
-        column.set_size_request(644, -1);
+        if crate::phone::is() {
+            column.set_halign(gtk::Align::Fill);
+        } else {
+            column.set_size_request(644, -1);
+        }
         let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         outer.append(&column);
         scroll.set_child(Some(&outer));
@@ -358,6 +378,10 @@ impl Row {
         let l = gtk::Label::builder().label(v).xalign(1.0).selectable(true).css_classes(["kit-row-value"]).build();
         if mono {
             l.add_css_class("mono");
+        }
+        if crate::phone::is() {
+            l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            l.set_width_chars(v.chars().count().min(16) as i32);
         }
         self.ctl.append(&l);
         self

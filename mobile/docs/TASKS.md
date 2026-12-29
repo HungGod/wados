@@ -1,0 +1,74 @@
+# Tasks
+
+- [x] **0. Map** the hardware and the existing projects
+- [x] **1. Tools:** builder, pinned sources, backup script, rescue image
+- [x] **2. RAM boot and backup** (2026-12-24)
+  - [x] `fastboot boot` the rescue image; adb answers
+  - [x] Every partition but `userdata`: 81 of 82, each hashed on the phone before and after, and again on the computer
+  - [x] Android still starts, same build and slot
+  - [x] The panel and battery pack, from the bootloader's device tree
+  - [ ] The front camera's chip (I2C 0x2d or 0x10)
+- [ ] **3. Prove the base in RAM:** the full kernel with a container config
+  - [x] Display: works after an off and on; **the first start at boot failed in the rescue image** (1 of 1), reason lost to a full log (now 1 MB), and worked in the trial (1 of 1)
+  - [x] Touch, with the phone's firmware: swipe, two fingers, and a tap that landed on its target
+  - [x] `podman run`, memory and process limits, user namespaces, two containers by name over a bridge
+  - [x] Wi-Fi sees networks (11), with the modem on copies of its data
+  - [x] Wi-Fi joins one (5 GHz), and Podman pulls and runs an image over it
+  - [x] Read the charger setup: it has no temperature protection ([SAFETY](SAFETY.md))
+  - [ ] Charging that follows the battery's temperature, before any install: works on the phone in a one-minute test; still to try are a full charge, a gauge that stops answering, and sleep
+  - [ ] **The start sometimes froze or came up dark: probably fixed, still counting.** Before: of 4 starts 1 froze (black, no USB, no crash record), 1 was dark, 1 needed a second attempt. The bootloader hands over while still drawing its splash; `kernel/patches/0002` resets the display first. After: 10 of 10 good (`scripts/starts.sh`), with the memory faults and the pixel clock warning gone. That the freeze had this cause isn't proven. `Lucid PLL latch failed` still shows
+  - [x] WadOS's own programs build for arm64 unchanged (`build.sh wados`); wadd and wadsctl start under emulation
+  - [ ] Review the regulator and storage changes
+- [ ] **4. The image** (`os/Containerfile`, `build.sh os`): Fedora bootc arm64 with our kernel, the modem's services, wadd, and Phosh for now
+  - [x] Where arm64 is built: on this computer, under emulation ([TOOLS](TOOLS.md))
+  - [x] The installed system's kernel (`build.sh phone-kernel`): watchdog, uinput, Bluetooth input
+  - [x] labwc for arm64, from `host/Containerfile`'s own stage (`build.sh labwc`)
+  - [x] It builds and passes `os/tests/image-check`
+  - [x] The boot stage (`boot/start`, `build.sh boot`): starts the newest system in userdata by kexec, or stays in the rescue. In a virtual machine (`boot/tests/vm_test.sh`): newest of two, damaged, and none
+  - [x] Installed and started in a virtual machine (`vm.sh`, 2026-12-24): SELinux enforcing, no denials, wadd serving, containers confined and online. Phosh needs a GPU, so it wasn't seen. The first try didn't start: ostree takes `androidboot.slot_suffix` for an Android start, so our option is `wados.slot`
+  - [x] On the phone, from RAM (`scripts/handover.sh`, 2026-12-24): the boot stage finds no WadOS and stays in the rescue; it reads both volume keys; its handover to the image's kernel worked 7 of 7 (the first with the wrong device tree); and a watchdog nobody feeds restarted it into Android after 34 s
+  - [x] Two traps in kexec: by default it ignores `--dtb`, so the image ran with the rescue's tree (now `-c`), and its checksum takes about 20 s with the caches off (now `-i`: 7 s instead of 25 to 38)
+  - [x] An update (72 MB of 1.9 GB) and a rollback in the virtual machine, keeping `/var` (`vm/update_test.sh`)
+  - [x] The whole image on the phone, from RAM with every disk read-only (`scripts/ram.sh`, 2026-12-24)
+    - First try: the kernel crashed in `fastrpc` at 75 s, looking reserved memory up by a name in the built-in device tree, freed by then. Storage and the screen hung behind it. Fixed in `patches/0003`
+    - Second try: started with no crash and no failed service. Phosh draws with the GPU, once `a610_zap.*` was in the firmware's `qcom/` (done by hand; now in `tmpfiles.d`, **not yet rebuilt or tried**)
+    - Worked: Wi-Fi online, Bluetooth on, wadd serving, and a rootless `podman run` with its memory limit and the internet
+    - The modem's services are all up; ModemManager reports it failed as it can't read a SIM (there is none)
+    - The person's verdict: touch, keyboard, Power button and speakers work; the apps were desktop windows shrunk to fit
+    - wadd fetched the base images by itself, x86_64 only, into RAM: 960 MB and 2.7 minutes of CPU. Now it doesn't on other processors
+  - [ ] The apps made for a hand (`WADOS_PHONE=1`, `crates/wad-gtk/src/phone.rs`; pictures with `scripts/shot.sh`): Files, WadBrowser and Settings are drawn, **not yet tried on the phone**
+    - Left: Settings' Updates page is too wide and its Scale row cramped; scrolling lost in WadBrowser once, back after the screen went off and on
+    - Fixed, seen on the phone with simulated taps: the keyboard goes away after Return, and DuckDuckGo's results fit the width (`crates/wadbrowser-webkit/src/phone.js`)
+    - Fixed, seen in pictures only: Trash has no explanation, says "Trash is empty", and offers Empty Trash only with something in it
+  - [ ] Microphones: the codec is bound and there's a capture device, but the sound profile (UCM `HiFi.conf`) only has the speakers
+  - [ ] arm64 wadspace images
+    - [x] The phone's base (`wadspace/`, `build.sh wadspace`): `images/base`'s Fedora, start-up and WadBrowser, with no desktop. Its apps are windows on the phone's own compositor, through the wadspace's own socket, behind its home screen (`apps/wadspaces-home`). A labwc in a window would cut them off from the phone's keyboard and scale
+    - [x] It runs as wadd runs one, on a hidden phone-sized screen (`wadspace/check.sh`, the x86_64 build): wadd's own test finds it up, WadBrowser opens, closing its home screen ends it. 500 to 650 MB with WadBrowser open and software graphics
+    - [x] The arm64 build on the phone, from RAM (`ram.sh wadspace`): wadd opens it (ready in about 6 s), WadBrowser draws through the phone's GPU, a page fits the screen. 623 MB with a page open; the whole phone had 660 MB left and 1.5 GB in zram, with the OS and base images in RAM too
+    - [ ] There, by hand: the phone's keyboard, touch and scrolling in a wadspace
+    - [ ] On the installed ext4: wadd's owners are three ranges, which Podman doesn't map but copies the base for, once each (`creating an ID-mapped copy of layer`). It fails between erofs and tmpfs (`link … operation not permitted`), so the RAM start gives it the owners ready. Prove the copy works there, and time it
+    - [ ] Packages for it (its ABI is `fedora44.1-phone`, so no x86_64 one is ever put on it), and a set of phone wadspaces: Web, Notes, Chat, Media, Terminal
+    - [ ] Moving to a stream (`images/stream`): not on a phone yet; the base says so by having no `io.wadspaces.display` label
+    - Android in a container (redroid, Waydroid) is left out for now, as asked
+  - [ ] Not in it yet: sensors and call audio (`hexagonrpcd` and `libssc` aren't in Fedora), disk encryption, falling back by itself from an update that doesn't start
+- [ ] **5. First write: stop and ask.** Needs the backup (it stands in for stock firmware: [SAFETY](SAFETY.md)) and a tried restore. Only `userdata` and `boot_a`
+  - [x] Restoring `boot_a` from the backup: read back identical, and Android starts
+  - [ ] Keep the slot marked as working, or the bootloader gives up on it after 7 starts (the plan is in [SAFETY](SAFETY.md))
+- [ ] **6. WadOS on it:** wadd, arm64 wadspaces, update and rollback
+- [ ] **7. Missing hardware** ([REVERSE-ENGINEERING](REVERSE-ENGINEERING.md)): USB-C, front camera, sensors, suspend, modem and SMS, GPS, calls, SAR and FM, fingerprint
+- [ ] **8. The phone's shell:** `apps/wados-phone`
+  - [x] **First its look, as a clickable page** (`WadOS mobile spike.html` on the desktop, 2026-12-24; sources in `mobile/spike/`). No more starts from the phone's memory until the person is happy with it
+    - The person likes the look (2026-12-29). They approved it the same day, after trying it on the phone. **Next: build it for real** (`apps/wados-phone`, Rust and GTK), on the computer first. Their rules, all in the spike:
+      - **Inside a wadspace every gesture belongs to it**, as in a small phone: the line swiped up goes to its home, along it to its next open app
+      - **Home is a space like a wadspace, only it can't be closed.** Its apps are the phone's own (Files, Settings, Builder and so on)
+      - Up and hold shows the space's open apps as cards. Its home screen is the first card and can't be thrown away. The bar on top holds only Home and the open wadspaces; a tap shows that space's cards
+      - Pulling the bar down gives the whole menu, with the open apps as **icons** at the bottom; swiping those up goes back to the cards. From the top: the space's name, a carousel of large covers to go to (Home, wadspaces, New), its buttons (Focus, Edit, Access, Stop), then the icons
+      - The bar can be pushed up out of the way, and stays hidden everywhere until it's pulled down again
+    - It has: lock screen, Home (hold a wadspace to move or group it), all wadspaces, quick settings, cards, the Builder, Files with sample documents, Trash, browser, notes, focus
+    - New ideas in it that WadOS doesn't have: what a wadspace may use (internet, camera, microphone, location), and groups on Home
+  - [ ] **The real one** ([SHELL](SHELL.md)), tried on the computer with `scripts/try.sh`, **not yet on the phone**
+    - [x] Home (hold, move, group), all wadspaces with search, quick settings (Wi-Fi, Bluetooth), the keyboard, Files and Settings as real windows
+    - [x] A wadspace builds and opens, says what it's at, and has its own home screen and apps; the line, the cards, throwing one away, Clear all, the bar and the whole menu
+    - [ ] Lock screen, focus mode, the Builder, New wadspace, wallpaper, what a wadspace may use, notifications, brightness, sound, battery, the Power button
+    - [ ] In place of Phosh in the image
+  - [ ] [Debugging](DEBUGGING.md) on the phone

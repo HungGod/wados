@@ -1,0 +1,32 @@
+Reserved memory keeps its names in the flat device tree. A built-in tree is
+freed when the kernel has started, and fastrpc, a module, then looked its memory
+up by a freed name: the kernel crashed 75 s into the first start of WadOS on the
+phone, and storage and the screen stayed stuck behind it. Copy the names.
+
+diff --git a/drivers/of/of_reserved_mem.c b/drivers/of/of_reserved_mem.c
+index 8c9d6395d..4996c3633 100644
+--- a/drivers/of/of_reserved_mem.c
++++ b/drivers/of/of_reserved_mem.c
+@@ -867,6 +867,22 @@ struct reserved_mem *of_reserved_mem_lookup(struct device_node *np)
+ }
+ EXPORT_SYMBOL_GPL(of_reserved_mem_lookup);
+ 
++/*
++ * The names point into the flat device tree. A built-in one is init data, gone
++ * once the kernel has started, and modules look regions up after that.
++ */
++static int __init of_reserved_mem_keep_names(void)
++{
++	int i;
++
++	for (i = 0; i < reserved_mem_count; i++)
++		if (reserved_mem[i].name)
++			reserved_mem[i].name = kstrdup(reserved_mem[i].name, GFP_KERNEL);
++
++	return 0;
++}
++core_initcall(of_reserved_mem_keep_names);
++
+ /**
+  * of_reserved_mem_region_to_resource() - Get a reserved memory region as a resource
+  * @np:		node containing 'memory-region' property

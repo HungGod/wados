@@ -16,7 +16,7 @@ jobs:
       - name: Packages
         run: >
           dnf -y install git gcc pkgconf rustup dbus-daemon
-          gtk4-devel gtk4-layer-shell-devel libadwaita-devel webkitgtk6.0-devel
+          gtk4-devel libxkbcommon-devel gtk4-layer-shell-devel libadwaita-devel webkitgtk6.0-devel
           pam-devel wayland-devel
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

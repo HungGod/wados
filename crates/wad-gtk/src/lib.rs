@@ -12,6 +12,7 @@ pub mod icon;
 pub mod keyed;
 pub mod kit;
 pub mod opened;
+pub mod phone;
 pub mod picture;
 pub mod session_lock;
 pub mod spring;

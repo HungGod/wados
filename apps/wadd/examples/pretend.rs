@@ -3,6 +3,10 @@
 //! its own. For trying the shell where podman can't run
 //! (`TRY_PRETEND=1 apps/wados-shell/dev/try.sh`).
 //!
+//! `PRETEND_PHONE=<folder of launchers>`: as on a phone, where a wadspace's
+//! window is its home screen (wadspaces-home, on PATH), through a socket made
+//! for its sandbox as a real one's is (mobile/scripts/try.sh).
+//!
 //!   cargo run -p wadd --example pretend -- <wadd.toml> <socket> <state dir>
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -28,12 +32,37 @@ impl Drop for Window {
     }
 }
 
+/// A wadspace on a phone: its home screen on a socket of its own.
+fn phone(comp: &Compositor, socket: &Path, app_id: &str, instance: &str, launchers: &str) -> Result<Guard, String> {
+    use wad_wayland::security_context::{Labels, Sandbox, listen};
+    let sandbox = Sandbox { engine: wad_gen::units::SANDBOX_ENGINE, app_id, instance_id: instance };
+    let guard = listen(&comp.socket, socket, &sandbox, None, &Labels { socket: None, file: None })?;
+    let id = app_id.rsplit('.').next().unwrap_or(app_id);
+    let n = id.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
+    let art = ["aurora", "dunes", "fjord", "lagoon", "tide", "koi"][n % 6];
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/wallpapers/art");
+    let home = Command::new("dbus-run-session")
+        .args(["--", "wadspaces-home"])
+        .env("WAYLAND_DISPLAY", socket)
+        .env("TITLE", id)
+        .env("WALLPAPER", format!("{root}/{art}.svg"))
+        .env("DESKTOP_DIR", launchers)
+        .env("WADOS_PHONE", "1")
+        .stdout(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("wadspaces-home: {e}"))?;
+    Ok(Box::new((guard, Window(vec![home]))))
+}
+
 impl Hands for Windows {
     fn prepare(&self, dir: &Path) -> Result<(), String> {
         self.0.prepare(dir)
     }
 
     fn listen(&self, comp: &Compositor, socket: &Path, app_id: &str, instance: &str) -> Result<Guard, String> {
+        if let Ok(launchers) = std::env::var("PRETEND_PHONE") {
+            return phone(comp, socket, app_id, instance, &launchers);
+        }
         let _quiet = self.0.listen(comp, socket, app_id, instance)?;
         let hue =
             app_id.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into())).wrapping_mul(2_654_435_761)

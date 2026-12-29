@@ -1,0 +1,99 @@
+#!/usr/bin/python3 -I
+"""This phone's own identity, from Motorola's partitions, which it only reads.
+
+  identity radio             the radio's version (RET, ATT), told to the modem's
+                             firmware through the kernel, before the modem starts
+  identity bluetooth hciN    the Bluetooth address, given to the controller
+
+`hw` and `utags` hold records: a 32-byte name, a big-endian length, 8 bytes of
+flags, and the value, padded to 4 bytes. (Layout from W-Floyd's pmaports.)
+"""
+import re
+import struct
+import subprocess
+import sys
+
+PARTS = "/dev/disk/by-partlabel/"
+RADIO = "/sys/bus/platform/devices/mmi-unit-info/radio"
+
+
+def records(blob):
+    at = 0
+    while at + 44 <= len(blob):
+        name = blob[at:at + 32].split(b"\0", 1)[0]
+        if not name or not all(0x20 <= c < 0x7F for c in name):
+            return
+        (size,) = struct.unpack_from(">I", blob, at + 32)
+        if size > 4096 or at + 44 + size > len(blob):
+            return
+        value = blob[at + 44:at + 44 + size].split(b"\0", 1)[0]
+        yield name.decode(), value.decode("ascii", "replace")
+        at += 44 + ((size + 3) & ~3)
+
+
+def radio(tags):
+    """The radio's version, if it's one its own list allows."""
+    value = tags.get("radio", "")
+    allowed = [r for r in tags.get("radio/.range", "").split(",") if r]
+    return value if value in allowed else None
+
+
+def address(tags):
+    """The Bluetooth address, if a device may have it."""
+    value = tags.get("bt_mac:str", "").upper()
+    if not re.fullmatch(r"([0-9A-F]{2}:){5}[0-9A-F]{2}", value):
+        return None
+    octets = [int(x, 16) for x in value.split(":")]
+    if octets[0] & 1 or not any(octets):
+        return None
+    return value
+
+
+def read(part):
+    with open(PARTS + part, "rb") as f:
+        return dict(records(f.read(1 << 20)))
+
+
+def set_radio():
+    value = radio(read("hw"))
+    if not value:
+        sys.exit("identity: no radio version in hw that its own list allows")
+    with open(RADIO, "w") as f:
+        f.write(value)
+    print(f"identity: radio {value}")
+
+
+def set_bluetooth(controller):
+    if not re.fullmatch(r"hci[0-9]", controller):
+        sys.exit("identity: not a controller")
+    value = None
+    for part in ("utags", "utagsBackup"):
+        try:
+            value = address(read(part))
+        except OSError as e:
+            print(f"identity: {part}: {e.strerror}", file=sys.stderr)
+        if value:
+            break
+    if not value:
+        sys.exit("identity: no Bluetooth address")
+
+    # btmgmt wants something on its stdin, or it hangs.
+    def btmgmt(*args):
+        return subprocess.run(["btmgmt", "-i", controller, *args], input="yes\n" * 50,
+                              capture_output=True, text=True, timeout=20)
+
+    btmgmt("power", "off")
+    done = btmgmt("public-addr", value)
+    if done.returncode:
+        sys.exit("identity: the controller refused its address")
+    btmgmt("power", "on")
+    print("identity: Bluetooth address set")  # Not which: the journal isn't for it.
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["radio"]:
+        set_radio()
+    elif len(sys.argv) == 3 and sys.argv[1] == "bluetooth":
+        set_bluetooth(sys.argv[2])
+    else:
+        sys.exit(__doc__)

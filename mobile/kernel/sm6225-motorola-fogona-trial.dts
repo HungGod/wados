@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * WadOS Mobile's trial image for the Moto G Play 2024 (fogona): the full
+ * tree, with the modem, Wi-Fi, GPU and audio, started from RAM. USB-C is
+ * left out, as in the rescue tree. Charging follows the battery's
+ * temperature (kernel/patches/0001), and its driver is a module that only
+ * trial.sh charge loads.
+ */
+#include "sm6225-motorola-fogona-icnl9916c.dts"
+
+/ {
+	model = "Motorola Moto G Play (2024) (WadOS trial)";
+
+	chosen {
+		bootargs = "console=tty0 loglevel=4 fbcon=map:0,font:6x10 clk_ignore_unused pd_ignore_unused regulator_ignore_unused panic=10 androidboot.slot_suffix=_a";
+	};
+
+	/* What this bootloader reports; it can't fill in a built-in tree. */
+	/delete-node/ memory@80000000;
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x3dd00000>,
+		      <0x0 0x80000000 0x0 0xc0000000>;
+	};
+};
+
+/* Not on this phone (an AW35616 is), and the PA boost stays as ABL set it. */
+&typec {
+	status = "disabled";
+};
+
+&pa_boost {
+	status = "disabled";
+};
+
+&{/soc@0/geniqup@4ac0000/i2c@4a84000/charger@6a} {
+	/*
+	 * Without this the driver waits forever for the Type-C controller above,
+	 * after it has already set the charger going. The input limit is the
+	 * charger's own USB detection.
+	 */
+	/delete-property/ power-supplies;
+
+	/*
+	 * From C, up to uV and uA; none below the first, and the last stops. Never
+	 * above stock's mmi,mmi-temp-zones, and stricter: stock charges below 0 C
+	 * and up to 60 C.
+	 */
+	wados,battery-temperature-zones =
+		<0 4200000 1000000>,
+		<10 4250000 2000000>,
+		<15 4400000 3000000>,
+		<45 4200000 1500000>,
+		<50 0 0>;
+};
+
+&usb_dwc3 {
+	dr_mode = "peripheral";
+	/delete-property/ usb-role-switch;
+	/delete-property/ role-switch-default-mode;
+};
+
+&usb_dwc3_hs {
+	/delete-property/ remote-endpoint;
+};
+
+&typec_hs {
+	/delete-property/ remote-endpoint;
+};

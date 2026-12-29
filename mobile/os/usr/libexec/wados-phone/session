@@ -1,0 +1,7 @@
+#!/bin/bash
+# The phone's session, as the machine's person (greetd runs it, through
+# /usr/libexec/wados/session): Phosh, until apps/wados-phone is ready. Phosh
+# locks before anything else shows.
+export WADOS_SESSION=machine WADOS_PHONE=1 XDG_SESSION_TYPE=wayland XCURSOR_THEME=WadOS XCURSOR_SIZE=24
+unset WADOS_NO_LOCK
+exec systemd-cat -t phosh -- phosh-session

@@ -1,0 +1,2 @@
+import {page,sleep} from './cdp.mjs';const p=await page();await p.unlock();console.log(await p.at('[data-k="ws:study"]'));await p.on('[data-k="ws:study"]');await p.shot('d1');
+console.log(await p.ev(`(()=>{const q=document.elementFromPoint(260,250);return q.outerHTML.slice(0,150)+' < '+q.parentElement.id+[...document.querySelectorAll('.surf')].map(n=>n.outerHTML.slice(0,200)).join(' ## ')})()`),p.errs);process.exit()

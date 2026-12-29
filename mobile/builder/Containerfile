@@ -1,0 +1,10 @@
+# WadOS Mobile's build tools: the phone's kernel (cross-compiled for arm64) and
+# the rescue image. mobile/scripts/build.sh builds it as
+# localhost/wados-mobile-builder:44. Nothing in it runs arm64 programs.
+FROM registry.fedoraproject.org/fedora:44@sha256:cb3bd21415bd82a2fae1a9379f3f972fa8e78d460c9f86101274d13230dd6fd6
+RUN dnf -y upgrade zstd libzstd && dnf -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs install \
+      gcc gcc-c++ gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make \
+      bc bison flex openssl openssl-devel elfutils-libelf-devel ncurses-devel perl python3 \
+      dtc cpio lz4 zstd xz gzip tar rsync git-core findutils diffutils file which \
+      dpkg uboot-tools android-tools rizin e2fsprogs erofs-utils mtools \
+    && dnf clean all && rm -rf /var/cache/libdnf5 /var/log/dnf5.log*

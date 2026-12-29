@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * The installed system's tree, for starting it from RAM (scripts/ram.sh): it's
+ * built into the kernel, so the command line is here. SELinux only watches:
+ * files in RAM have no labels.
+ */
+#include "sm6225-motorola-fogona-phone.dts"
+
+/ {
+	chosen {
+		bootargs = "console=tty0 loglevel=4 fbcon=map:0,font:6x10 panic=10 enforcing=0 wados.slot=_a firmware_class.path=/var/lib/wados-phone/firmware clk_ignore_unused pd_ignore_unused regulator_ignore_unused";
+	};
+};

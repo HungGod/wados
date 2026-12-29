@@ -334,6 +334,16 @@ button.wb-back-to {
 }
 button.wb-back-to:hover { background-color: var(--surface-3); }
 
+/* On a phone: the address over the page, everything else under it. */
+.phone .wb-header { min-height: 60px; padding: 0 12px; background-color: var(--bg); border-bottom: none; }
+.phone .wb-addr { border-radius: 99px; }
+.phone .wb-addr-shown, .phone entry.wb-addr-entry { min-height: 44px; border-radius: 99px; font-size: 16px; }
+.phone button.wb-hb { min-height: 44px; min-width: 28px; }
+.phone .wb-hand { padding: 4px 8px 10px; background-color: var(--bg); }
+.phone .wb-hand button.wb-hb { min-height: 48px; border-radius: 16px; }
+.phone .wb-count { min-width: 22px; min-height: 20px; border-radius: 7px; border: 2px solid var(--fg); font-size: 12px; font-weight: 700; }
+.phone popover.wb-menu > contents { border-radius: 20px; }
+
 /* A GitHub sign-in's code, under the header bar. */
 .wb-code { min-height: 44px; padding: 0 12px; background-color: var(--surface); border-bottom: 1px solid var(--line); }
 .wb-code-label { color: var(--muted); font-size: 13px; }

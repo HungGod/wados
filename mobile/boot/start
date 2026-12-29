@@ -1,0 +1,67 @@
+#!/bin/sh
+# The boot stage's own step: finds the WadOS installed in userdata and hands
+# over to its kernel (kexec). rescue/init runs it. It writes nothing, and if
+# it returns, the phone stays in the rescue.
+#   start           as below
+#   start pick N F  prints the Nth newest of entries F…, as a file name (tests)
+# Volume down held: the system before the last update. Volume up: the rescue.
+M=/mnt
+
+# Newest first, by the entries' own `version` (ostree numbers them so).
+pick() {
+    n=$1; shift
+    for f in "$@"; do
+        [ -f "$f" ] || continue
+        v=$(sed -n 's/^version[ 	][ 	]*\([0-9][0-9]*\).*/\1/p' "$f" | head -n1)
+        echo "${v:-0} $f"
+    done | sort -k1,1nr -k2,2r | sed -n "${n}s/^[0-9]* //p"
+}
+field() { sed -n "s/^$1[ 	][ 	]*//p" "$2" | head -n1; }
+# Entries name files from the boot filesystem's root, which may be our /boot.
+find_file() {
+    case "$1" in "" | *..*) return 1 ;; esac
+    for f in "$M$1" "$M/boot$1"; do [ -s "$f" ] && echo "$f" && return; done
+    return 1
+}
+say() { echo "wados-boot: $*" | tee -a /tmp/rescue.log > /dev/tty0; echo "wados-boot: $*" > /dev/console; }
+stop() { say "$*"; umount $M 2> /dev/null; exit 1; }
+
+start() {
+    n=1
+    case "$(keys)" in
+        *up*) say "Volume up: staying in the rescue"; exit 1 ;;
+        *down*) say "Volume down: the system before the last update"; n=2 ;;
+    esac
+    i=0; part=""
+    while [ $i -lt 50 ] && [ -z "$part" ]; do
+        part=$(grep -lx PARTNAME=userdata /sys/class/block/*/uevent 2> /dev/null | head -n1)
+        i=$((i + 1)); [ -n "$part" ] || sleep 0.1
+    done
+    [ -n "$part" ] || stop "no userdata partition"
+    dev=/dev/$(basename "$(dirname "$part")")
+    blockdev --setro "$dev"; mkdir -p $M
+    # noload: the journal isn't replayed. ostree makes sure what's here is whole without it.
+    mount -t ext4 -o ro,noload "$dev" $M 2> /dev/null || stop "no WadOS in userdata"
+    entry=$(pick $n $M/boot/loader/entries/*.conf)
+    [ -n "$entry" ] || [ $n = 1 ] || { say "There's no older system: starting the only one"; entry=$(pick 1 $M/boot/loader/entries/*.conf); }
+    [ -n "$entry" ] || stop "no system to start in userdata"
+    linux=$(find_file "$(field linux "$entry")") || stop "its kernel is missing"
+    initrd=$(find_file "$(field initrd "$entry")") || stop "its initramfs is missing"
+    dtb=$(find_file "$(field devicetree "$entry")") || stop "its device tree is missing"
+    # scripts/vm.sh: the virtual machine describes itself.
+    more=""
+    grep -q linux,dummy-virt /proc/device-tree/compatible 2> /dev/null && dtb=/sys/firmware/fdt more=" console=ttyAMA0"
+    say "Starting $(field title "$entry")"
+    # -c: the other system call (its default) ignores --dtb and passes on ours.
+    # -i: no checksum of what it copied, which takes 20 s with the caches off.
+    kexec -c -i -l "$linux" --initrd="$initrd" --dtb="$dtb" --command-line="$(field options "$entry")$more" >> /tmp/rescue.log 2>&1 \
+        || stop "couldn't load its kernel"
+    umount $M; sync
+    kexec -e
+    stop "couldn't start its kernel"
+}
+
+case "$1" in
+    pick) shift; pick "$@" ;;
+    *) start ;;
+esac

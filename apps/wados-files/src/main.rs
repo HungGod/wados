@@ -11,6 +11,7 @@
 //!     wados-files --view <file>         a picture or text file, in a viewer
 //!     wados-files --select <file>       its folder, with it picked (a browser's "Show in folder")
 //!     wados-files --machines            Machines
+//!     wados-files --wadspaces           this machine's wadspaces (a phone's tab)
 //!     wados-files --machine <id> [--home [<path>]]
 //!                                       one of them (its home, a folder in it)
 //!
@@ -80,6 +81,7 @@ fn parse_in(args: &[String], cwd: &std::path::Path) -> Result<Args, String> {
     while let Some(x) = it.next() {
         match x.as_str() {
             "--machines" => a.loc = Some(Loc::Machines),
+            "--wadspaces" => a.loc = Some(Loc::Spaces),
             "--machine" => machine = Some(it.next().ok_or("--machine needs a machine's id")?.clone()),
             "--home" => {
                 let path = match it.peek() {

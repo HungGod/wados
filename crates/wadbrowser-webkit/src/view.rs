@@ -152,10 +152,30 @@ fn settings(prefs: &Preferences) -> WebSettings {
     s.set_enable_webrtc(true);
     s.set_enable_encrypted_media(true);
     s.set_media_playback_requires_user_gesture(false);
+    if on_phone() {
+        // Sites send the pages they make for phones to a browser that says so.
+        if let Some(ua) = s.user_agent() {
+            s.set_user_agent(Some(&phone_agent(&ua)));
+        }
+    }
     if !prefs.hardware_acceleration {
         s.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
     }
     s
+}
+
+/// Whether this is a phone (wad_gtk::phone::is, which this crate doesn't use).
+fn on_phone() -> bool {
+    std::env::var_os("WADOS_PHONE").is_some_and(|v| v == "1")
+}
+
+/// WebKit's user agent as a phone's: "Android" and "Mobile" are what sites look for.
+fn phone_agent(ua: &str) -> String {
+    let ua = match (ua.find('('), ua.find(')')) {
+        (Some(a), Some(b)) if a < b => format!("{}(Linux; Android 10; K{}", &ua[..a], &ua[b..]),
+        _ => ua.to_string(),
+    };
+    ua.replacen(" Safari/", " Mobile Safari/", 1)
 }
 
 /// GTK's font DPI, if it has none: without a settings portal (GDK's
@@ -219,6 +239,15 @@ fn setup(view: &WebView, st: ViewState, prefs: &Preferences) {
     VIEWS.with_borrow_mut(|all| all.push(view.downgrade()));
 
     apply_privacy_headers(view, prefs);
+    if on_phone() {
+        st.ucm.add_script(&UserScript::new(
+            include_str!("phone.js"),
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
+    }
     let shield = UserScript::for_world(
         SHIELD_JS,
         UserContentInjectedFrames::AllFrames,
@@ -578,4 +607,20 @@ pub fn webkit_version_string() -> String {
         webkit6::functions::minor_version(),
         webkit6::functions::micro_version()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::phone_agent;
+
+    #[test]
+    fn a_phone_says_it_is_one() {
+        let ua =
+            "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+        let got = phone_agent(ua);
+        assert_eq!(
+            got,
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile Safari/605.1.15"
+        );
+    }
 }

@@ -1,0 +1,30 @@
+#!/bin/sh
+# PID 1 of the RAM image, once ram.sh has sent the phone's OS image: starts it
+# as the root, with everything it writes in RAM. adbd stays, in the small root.
+export PATH=/bin:/sbin
+N=/new
+stop() { echo "start-image: $*" | tee /tmp/start-image.log > /dev/console; while :; do sleep 60; done; }
+for d in /dev/sd*; do
+    [ -b "$d" ] || continue
+    blockdev --setro "$d"
+    # Not with a disk that can be written: stay in the small root.
+    [ "$(blockdev --getro "$d")" = 1 ] || stop "$d is writable"
+done
+mkdir -p $N /low /rw/up /rw/work
+mount -t erofs -o ro,loop /ram/phone.erofs /low || stop "the image doesn't mount"
+mount -t tmpfs -o size=1200m,mode=755 rw /rw; mkdir -p /rw/up /rw/work
+mount -t overlay -o lowerdir=/low,upperdir=/rw/up,workdir=/rw/work root $N || stop "no overlay"
+zcat /ram/var.tar.gz | tar -xf - -C $N/var
+cat /proc/sys/kernel/random/uuid | tr -d - > $N/etc/machine-id
+# This image owns the USB port, for adb.
+ln -sf /dev/null $N/etc/systemd/system/wados-phone-usb.service
+# The kernel may look for firmware and modprobe from the small root.
+mkdir -p /var/lib/wados-phone/firmware /usr/lib/firmware
+mount --bind $N/var/lib/wados-phone/firmware /var/lib/wados-phone/firmware
+mount --bind $N/usr/lib/firmware /usr/lib/firmware
+printf '#!/bin/sh\nexec /bin/busybox chroot /proc/1/root /usr/bin/modprobe "$@"\n' > /usr/sbin/modprobe; chmod 755 /usr/sbin/modprobe
+for d in proc sys dev run tmp; do mkdir -p $N/$d; done
+mount -t proc proc $N/proc; mount -t sysfs sysfs $N/sys; mount -t devtmpfs dev $N/dev; mount -t tmpfs -o mode=755 run $N/run
+cd $N || exit 1
+mount --move . / || stop "can't make it the root"
+exec chroot . /usr/lib/systemd/systemd < /dev/null > /dev/tty0 2>&1

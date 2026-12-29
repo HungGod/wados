@@ -1,0 +1,140 @@
+# WadOS's phone image: the Moto G Play 2024's own OS. Fedora 44 bootc for
+# arm64 with the phone's kernel, its modem, Wi-Fi, touch and sound services,
+# and WadOS as on a machine (host/): wadd runs the wadspaces with root's
+# podman. Phosh is the shell until apps/wados-phone is.
+#
+# Built by mobile/scripts/build.sh os, with mobile/os/ as the context and:
+#   host      host/: WadOS's own config, units and cursors
+#   labwc     localhost/wados-phone-labwc:44: host/Containerfile's labwc, for arm64
+#   bin       out/wados-bin: WadOS's programs (build.sh wados)
+#   share     .build/host/share, or what stands for it: launchers and icons
+#   assets    assets/
+#   kernel    out/phone-kernel: /usr/lib/modules (build.sh phone-kernel)
+#   pmaports  W-Floyd's device-motorola-fogona, for the sound profiles
+# No secret and none of Motorola's files are in it: the phone's firmware and
+# its modem's data are put on the phone by the install, from its own backup.
+
+FROM registry.fedoraproject.org/fedora:44@sha256:cb3bd21415bd82a2fae1a9379f3f972fa8e78d460c9f86101274d13230dd6fd6 AS cursors
+RUN dnf -y -q --setopt=install_weak_deps=False install librsvg2-tools xcursorgen alsa-topology-utils alsa-utils && dnf clean all
+COPY --from=host cursors/ /src/
+RUN /src/build.sh /out/WadOS
+# The sound DSP's graph, and the profiles that say which switch is which speaker.
+COPY --from=pmaports Moto-G-Play-2024-tplg.conf ucm-Moto-G-Play-2024.conf ucm-HiFi.conf ucm-VoiceCall.conf /snd/
+RUN set -eu; s=/out/sound; u=$s/usr/share/alsa/ucm2; \
+    mkdir -p $s/usr/lib/firmware/qcom/sm6225; \
+    alsatplg -c /snd/Moto-G-Play-2024-tplg.conf -o $s/usr/lib/firmware/qcom/sm6225/Moto-G-Play-2024-tplg.bin; \
+    install -Dm644 /snd/ucm-Moto-G-Play-2024.conf $u/conf.d/sm6225/Moto-G-Play-2024.conf; \
+    install -Dm644 /snd/ucm-HiFi.conf $u/Qualcomm/sm6225/Moto-G-Play-2024/HiFi.conf; \
+    : 'The amplifiers start at -22 dB, next to silent: -7.5 dB, the loudest tried so far.'; \
+    sed -i "s/^\t\tcset \"name='\(Speaker\|Receiver\) Switch' 1\"/\t\tcset \"name='\1 PCM Playback Volume' 330\"\n&/" $u/Qualcomm/sm6225/Moto-G-Play-2024/HiFi.conf; \
+    [ "$(grep -c "PCM Playback Volume' 330" $u/Qualcomm/sm6225/Moto-G-Play-2024/HiFi.conf)" = 2 ]; \
+    install -Dm644 /snd/ucm-VoiceCall.conf $u/Qualcomm/sm6225/Moto-G-Play-2024/VoiceCall.conf
+
+FROM registry.fedoraproject.org/fedora-bootc:44@sha256:c2197e8338b44cf7fcf172e74a9db329623f5265305d1d6f0b1b2584cd6f8d13
+
+LABEL org.opencontainers.image.title="WadOS phone" \
+      org.opencontainers.image.description="WadOS on the Moto G Play 2024: Fedora 44 bootc and wadd" \
+      org.opencontainers.image.source="https://github.com/HungGod/wados" \
+      io.wados.variant="phone-motorola-fogona"
+
+# Fedora's kernel, and firmware for hardware no phone has.
+RUN set -eu; \
+    rpm -e --nodeps kernel kernel-core kernel-modules kernel-modules-core; \
+    rm -rf /usr/lib/modules/*; \
+    gone="$(rpm -qa --qf '%{NAME}\n' | grep -E '^(nvidia-gpu|amd-gpu|amd-ucode|intel-.*|mt7xxx|brcmfmac|realtek|nxpwireless|tiwilink|libertas|cirrus-audio|iwl.*)-firmware$|^qemu-user-static' || true)"; \
+    [ -z "${gone}" ] || rpm -e --nodeps ${gone}
+
+COPY --from=labwc /out/ /tmp/labwc/
+# As host/Containerfile's lists (its comments say why each), less what only a
+# PC has. Then the phone's: its modem's services, Phosh and its keyboard.
+RUN set -eu; \
+    dnf -y install --setopt=install_weak_deps=False --setopt=tsflags=nodocs --disablerepo=fedora-cisco-openh264 \
+      /tmp/labwc/labwc-0.9.6-*.wados1.aarch64.rpm xorg-x11-server-Xwayland greetd \
+      gtk4 gtk4-layer-shell libadwaita webkitgtk6.0 glib-networking gsettings-desktop-schemas \
+      librsvg2 shared-mime-info hicolor-icon-theme adwaita-icon-theme adwaita-cursor-theme \
+      foot gvfs dbus-tools wlr-randr mesa-dri-drivers mesa-vulkan-drivers \
+      gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-libav gstreamer1-plugin-dav1d \
+      google-noto-sans-vf-fonts google-noto-serif-vf-fonts google-noto-sans-mono-vf-fonts google-noto-color-emoji-fonts \
+      pipewire pipewire-pulseaudio pipewire-alsa wireplumber alsa-ucm alsa-utils pipewire-utils \
+      NetworkManager-wifi NetworkManager-tui bluez NetworkManager-config-connectivity-fedora dnsmasq \
+      upower hwdata rclone fuse3 7zip tar git-core \
+      qcom-firmware atheros-firmware wireless-regdb kexec-tools \
+      rmtfs tqftpserv qrtr NetworkManager-wwan ModemManager libqmi-utils \
+      phosh phoc stevia gmobile feedbackd phosh-mobile-settings xdg-user-dirs grim; \
+    rpm -q --whatprovides ppd-service > /dev/null \
+      || dnf -y install --setopt=install_weak_deps=False --setopt=tsflags=nodocs power-profiles-daemon; \
+    ! rpm -q openh264 ffmpeg > /dev/null; \
+    dnf clean all; rm -rf /tmp/labwc; \
+    rpm -q --qf '%{RELEASE}\n' labwc | grep -q '\.wados1$'; \
+    systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
+
+# Tailscale and cloudflared, the versions host/Containerfile has.
+ARG TAILSCALE_VERSION=1.104.5
+ARG TAILSCALE_SHA256=03372b1bfac32964516a22115663a64e8931a4baba1c8a27f5697babcb8baacd
+ARG CLOUDFLARED_VERSION=2026.10.7
+ARG CLOUDFLARED_SHA256=6e58e8e388a4b4454b0f6c80f00eecbc98ac40a9bed76c4afc261b6ca7300c04
+RUN set -eu; cd /tmp; \
+    curl -fsSLo tailscale.rpm "https://pkgs.tailscale.com/stable/fedora/aarch64/tailscale_${TAILSCALE_VERSION}_aarch64.rpm"; \
+    curl -fsSLo cloudflared.rpm "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-aarch64.rpm"; \
+    printf '%s  %s\n' "${TAILSCALE_SHA256}" tailscale.rpm "${CLOUDFLARED_SHA256}" cloudflared.rpm | sha256sum -c -; \
+    dnf -y install --setopt=install_weak_deps=False --setopt=tsflags=noscripts,nodocs ./tailscale.rpm ./cloudflared.rpm; \
+    dnf clean all; rm tailscale.rpm cloudflared.rpm
+
+# WadOS's own, as on a machine, then the phone's over it.
+COPY --from=host etc/ /etc/
+COPY --from=host usr/ /usr/
+COPY --from=cursors /out/WadOS /usr/share/icons/WadOS
+COPY --from=cursors /out/sound/ /
+COPY --from=bin --chmod=755 wadd wados-shell wadsctl wadbrowser wados-settings wados-files /usr/bin/
+COPY --from=bin --chmod=755 wadspaces-clipboard /usr/libexec/wados/
+COPY --from=share --chmod=644 applications/io.wados.Browser.desktop applications/io.wados.Settings.desktop \
+     applications/io.wados.Files.desktop /usr/share/applications/
+COPY --from=share --chmod=644 icons/hicolor/scalable/apps/io.wados.Browser.svg /usr/share/icons/hicolor/scalable/apps/
+COPY --from=assets / /usr/share/wados/assets/
+COPY usr/ /usr/
+RUN glib-compile-schemas --strict /usr/share/glib-2.0/schemas && gtk-update-icon-cache -q -f /usr/share/icons/hicolor
+RUN set -eu; \
+    rm -rf /usr/lib/modprobe.d/wados-surface.conf /usr/lib/dracut/dracut.conf.d/60-wados-surface.conf \
+           /usr/lib/bootupd/grub2-static/configs.d/05_wados-display.cfg \
+           /usr/share/selinux/packages/wados/wados-nvidia.cil /usr/libexec/wados/install-to-disk; \
+    ln -sf ../wados-phone/session /usr/libexec/wados/session; \
+    chmod 600 /usr/lib/NetworkManager/system-connections/*.nmconnection; \
+    echo wados-phone > /etc/hostname; \
+    mkdir -p /usr/share/fonts/wados; \
+    mv /usr/share/wados/assets/fonts/* /usr/share/fonts/wados/; rmdir /usr/share/wados/assets/fonts; \
+    ln -s ../../fonts/wados /usr/share/wados/assets/fonts; \
+    chmod -R a+rX /usr/share/wados /usr/share/fonts/wados /usr/share/icons/WadOS; \
+    fc-cache -f /usr/share/fonts/wados; \
+    semodule -i /usr/share/selinux/packages/wados/wados.cil; semodule -l | grep -qx wados; \
+    systemd-sysusers /usr/lib/sysusers.d/wados.conf; \
+    for f in /etc/subuid /etc/subgid; do echo "wadspaces:1000000:65536" >> "${f}"; done
+
+# The kernel, its device tree beside it (ostree puts that in the boot entry),
+# and its initramfs.
+COPY --from=kernel / /usr/lib/modules/
+RUN set -eu; \
+    kver="$(ls /usr/lib/modules)"; m="/usr/lib/modules/${kver}"; \
+    test -s "${m}/vmlinuz"; test -s "${m}/devicetree"; \
+    depmod "${kver}"; \
+    mkdir -p /var/roothome; \
+    dracut --force --no-hostonly --kver "${kver}" "${m}/initramfs.img" 2> /tmp/dracut.log || { cat /tmp/dracut.log >&2; exit 1; }; \
+    chmod 644 "${m}/initramfs.img"; \
+    lsinitrd "${m}/initramfs.img" > /tmp/initrd.txt; \
+    grep -q ostree-prepare-root /tmp/initrd.txt || { echo "the initramfs can't start ostree" >&2; exit 1; }; \
+    echo "kernel ${kver}, initramfs $(du -h "${m}/initramfs.img" | cut -f1)"; \
+    rm -rf /tmp/initrd.txt /tmp/dracut.log /var/roothome
+
+RUN set -eu; \
+    systemctl enable greetd.service podman.socket wadd.socket wadd.service wados-provision.service \
+      bluetooth.service tailscaled.service cloudflared.service ModemManager.service \
+      rmtfs.service tqftpserv.service wados-phone-touch.service wados-phone-usb.service sshd.service; \
+    systemctl disable bootc-fetch-apply-updates.timer; \
+    systemctl mask bootc-fetch-apply-updates.timer getty@tty1.service; \
+    : Fedora serves the modem its own partitions, and mounts persist: neither, ever.; \
+    systemctl mask rmtfs-dir.service tqftpserv-populate-readwrite.service bootloader-update.service; \
+    systemctl set-default graphical.target; \
+    rm -rf /var/log/dnf5.log* /var/lib/dnf /var/cache/* /run/dnf /run/selinux-policy
+
+COPY tests/image-check /tmp/image-check
+RUN bash /tmp/image-check && rm /tmp/image-check
+RUN bootc container lint

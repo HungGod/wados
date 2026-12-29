@@ -66,7 +66,14 @@ pub fn wide(row: &Row) {
     }
     row.ctl.set_hexpand(true);
     row.ctl.set_halign(gtk::Align::Fill);
-    row.ctl.set_size_request(290, -1);
+    if wad_gtk::phone::is() {
+        // No room beside its name: under it, as wide as the row.
+        if text_of(row).is_some_and(|t| t.prev_sibling().is_none()) {
+            row.root.set_orientation(gtk::Orientation::Vertical);
+        }
+    } else {
+        row.ctl.set_size_request(290, -1);
+    }
     row.ctl.set_spacing(10);
 }
 

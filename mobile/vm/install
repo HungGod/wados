@@ -1,0 +1,34 @@
+#!/bin/bash
+# PID 1 of the installing machine (scripts/vm.sh install): the phone's own
+# image as its root, from /dev/vda, puts the image on /dev/vdb, one ext4
+# filesystem: what goes in the phone's userdata.
+#   /dev/vda  the image's files, with this as /install
+#   /dev/vdb  the target
+#   /dev/vdc  provision.tar: what goes in the target's /var
+#   /dev/vdd  the image itself (oci), and target-imgref: what it follows for updates
+export PATH=/usr/bin:/usr/sbin HOME=/root
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs dev /dev 2> /dev/null
+mkdir -p /dev/shm /dev/pts; mount -t tmpfs tmpfs /dev/shm; mount -t devpts devpts /dev/pts
+for d in /run /tmp /var/tmp; do mount -t tmpfs tmpfs "${d}"; done
+off() { sync; echo "INSTALL $*"; sleep 1; echo o > /proc/sysrq-trigger; sleep 60; }
+trap 'off "failed at line ${LINENO}"' ERR
+set -Eeuo pipefail
+mount -t selinuxfs selinuxfs /sys/fs/selinux
+load_policy -i || load_policy
+mkdir -p /run/target /run/files
+mount -o ro /dev/vdd /run/files
+mkfs.ext4 -q -F -b 4096 -O verity -L wados -E nodiscard /dev/vdb
+mount /dev/vdb /run/target
+UUID="$(blkid -s UUID -o value /dev/vdb)"
+echo "installing"
+bootc install to-filesystem --skip-fetch-check --bootloader none \
+    --source-imgref oci:/run/files/oci:phone --target-imgref "$(cat /run/files/target-imgref)" \
+    --root-mount-spec "UUID=${UUID}" --karg rootflags=noatime --skip-finalize /run/target
+var="$(find /run/target/ostree/deploy -mindepth 2 -maxdepth 2 -name var -type d | head -n1)"
+[[ -n "${var}" ]]
+tar -xf /dev/vdc -C "${var}"
+setfiles -F -r "${var%/var}" /etc/selinux/targeted/contexts/files/file_contexts "${var}/lib" "${var}/home"
+echo "entries:"; cat /run/target/boot/loader/entries/*.conf
+df -h /run/target | tail -n1
+umount /run/target
+off ok

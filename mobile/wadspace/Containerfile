@@ -1,0 +1,107 @@
+# The wadspace base for phones: what images/base is on a computer, under the
+# same name there (localhost/wados-base:44), so wadd and wad-gen use it as it
+# is. The same Fedora 44, start-up (images/base/root), WadBrowser and helpers,
+# without a desktop: no labwc, panel, wallpaper program or X. Its apps are
+# windows on the phone's own compositor (root/…/svc-de), behind its home
+# screen (apps/wadspaces-home).
+#
+# mobile/scripts/build.sh wadspace builds it. Contexts: `base` images/base/root,
+# `bin` the programs, `share` WadBrowser's launcher and icon, `assets` assets/.
+FROM lscr.io/linuxserver/baseimage-fedora:44@sha256:f262a934dd87c6d1e959f32a9af75207c4c67f6f7a9893f28077c0f1aba34fc4
+
+ARG VERSION
+LABEL build_version="WadOS phone base version:- ${VERSION}" \
+      maintainer="dwadsworth" \
+      org.opencontainers.image.source="https://github.com/HungGod/wados"
+
+ENV LSIO_FIRST_PARTY=false \
+    HOME="/config" \
+    LANG="en_US.UTF-8" \
+    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin" \
+    VIRTUAL_ENV="" \
+    DESKTOP_DIR="/config/Desktop" \
+    GITHUB_TOKEN_FILE="/run/secrets/github_token" \
+    REFRESH_MENU=false \
+    WALLPAPER_COLOR="#0a0614" \
+    ADW_DEBUG_COLOR_SCHEME=prefer-dark \
+    GDK_BACKEND=wayland \
+    WADOS_PHONE=1 \
+    BROWSER=/usr/local/bin/wadbrowser-link
+
+# One layer: a phone unpacks each. As images/base's packages, less the
+# desktop's, and with no codec that can't be published (see there).
+RUN \
+  dnf -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs --disablerepo=fedora-cisco-openh264 install \
+    adwaita-icon-theme \
+    alsa-plugins-pulseaudio \
+    dbus-daemon \
+    dbus-tools \
+    desktop-file-utils \
+    fontconfig \
+    foot \
+    git-core \
+    glib-networking \
+    glibc-langpack-en \
+    google-noto-color-emoji-fonts \
+    google-noto-sans-mono-vf-fonts \
+    google-noto-sans-vf-fonts \
+    gsettings-desktop-schemas \
+    gstreamer1 \
+    gstreamer1-plugin-dav1d \
+    gstreamer1-plugin-libav \
+    gstreamer1-plugins-bad-free \
+    gstreamer1-plugins-base \
+    gstreamer1-plugins-good \
+    gtk-update-icon-cache \
+    gtk4-layer-shell \
+    hicolor-icon-theme \
+    libadwaita \
+    mesa-dri-drivers \
+    mesa-libEGL \
+    mesa-libGL \
+    openssh-clients \
+    pulseaudio-libs \
+    python3 \
+    shared-mime-info \
+    tmux \
+    webkitgtk6.0 \
+    xdg-utils && \
+  dnf -y --setopt=tsflags=nodocs --disablerepo=fedora-cisco-openh264 upgrade && \
+  if rpm -q openh264 > /dev/null; then dnf -y --disablerepo=fedora-cisco-openh264 swap openh264 noopenh264; fi && \
+  for p in openh264 gstreamer1-plugin-openh264 ffmpeg labwc xorg-x11-server-Xwayland; do \
+    ! rpm -q "$p" > /dev/null || { echo "has $p"; exit 1; }; done && \
+  usermod -aG wheel abc && usermod -s /bin/bash abc && \
+  echo "abc ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/abc && chmod 440 /etc/sudoers.d/abc && \
+  dnf clean all && \
+  rm -rf /var/cache/libdnf5 /var/log/dnf5.log* /var/tmp/* /tmp/*
+
+COPY --from=base / /
+COPY root/ /
+COPY --from=bin / /usr/local/bin/
+COPY --from=share / /usr/share/
+# WadOS's typefaces, where its programs look for them.
+COPY --from=assets fonts/ /usr/share/wados/assets/fonts/
+
+# Its packages are its own: a computer's (io.wadspaces.abi fedora44.1, x86_64)
+# are never put on it.
+ARG WADSPACES_ABI=fedora44.1-phone
+RUN \
+  rm -rf /usr/local/bin/gh /usr/local/bin/__pycache__ /usr/share/selkies && \
+  chmod +x /usr/local/bin/* /usr/local/lib/wadspaces/features/*.sh /etc/s6-overlay/s6-rc.d/*/run && \
+  ! ldd /usr/local/bin/wadbrowser /usr/local/bin/wadspaces-home | grep 'not found' && \
+  mkdir -p /usr/share/wadspaces && echo "${WADSPACES_ABI}" > /usr/share/wadspaces/abi && \
+  gtk-update-icon-cache -q -f /usr/share/icons/hicolor && \
+  update-desktop-database -q /usr/share/applications && \
+  desktop-file-validate /usr/share/applications/io.wados.Browser.desktop && \
+  (cd /usr/share/applications && ls -- *.desktop) > /usr/share/wadspaces/stock-apps.list && \
+  rm -rf /config/.cache && \
+  { [ -z "$(find /config -mindepth 1 -user root)" ] || { find /config -mindepth 1 -user root -ls; exit 1; }; }
+
+# As images/base's, without io.wadspaces.display: it doesn't move to a stream.
+LABEL io.wadspaces.abi="${WADSPACES_ABI}" \
+      io.wados.base="1" \
+      io.wados.fedora="44" \
+      io.wadspaces.projects="3" \
+      io.wadspaces.extras="1"
+
+VOLUME /config

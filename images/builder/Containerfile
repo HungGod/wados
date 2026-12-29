@@ -22,7 +22,7 @@ FROM registry.fedoraproject.org/fedora:44@sha256:cb3bd21415bd82a2fae1a9379f3f972
 RUN dnf -y --setopt=install_weak_deps=False install \
       cairo-devel \
       gcc \
-      gtk4-devel \
+      gtk4-devel libxkbcommon-devel \
       gtk4-layer-shell-devel \
       libadwaita-devel \
       libX11-devel \

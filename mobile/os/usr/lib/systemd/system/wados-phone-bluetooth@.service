@@ -1,0 +1,10 @@
+[Unit]
+Description=Give %i this phone's Bluetooth address
+BindsTo=sys-subsystem-bluetooth-devices-%i.device
+After=sys-subsystem-bluetooth-devices-%i.device
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/wados-phone/identity bluetooth %i

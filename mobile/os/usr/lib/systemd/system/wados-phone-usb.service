@@ -1,0 +1,12 @@
+[Unit]
+Description=Network over the USB cable
+After=sys-kernel-config.mount
+Before=NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/wados-phone/usb-network
+
+[Install]
+WantedBy=multi-user.target

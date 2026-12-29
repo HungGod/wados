@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use gtk::{gdk, gio, glib, prelude::*};
 use wad_gtk::form::Dialog;
 use wad_gtk::kit::{self, Tone, Variant};
-use wad_gtk::{Icon, TileState, WadspaceTile};
+use wad_gtk::{Icon, TileState, WadspaceTile, phone};
 use wad_model::open_with::{self, Opening, Row as OwRow};
 use wad_model::{AppId, ProjectKind, SessionDisplay, catalog};
 
@@ -168,16 +168,20 @@ impl Files {
         shown.sort_by_key(|s| std::cmp::Reverse(s.0));
         let shown: Vec<Shown> = shown.into_iter().map(|(_, s)| s).collect();
         let total = files.len() + spaces.len();
+        // A phone says no more than it has to: nothing over an empty Trash, else
+        // how much is in it and the button (holding one thing restores it).
+        let brief = self.on_phone();
         let strip = gtk::Box::builder().spacing(10).css_classes(["files-strip"]).build();
-        strip.append(&Icon::new("trash", 15));
-        strip.append(&kit::label(
-            if total > 0 {
-                "Restore what you need; emptying the Trash deletes the rest for good, wadspaces too."
-            } else {
-                "Things you delete wait here until you empty it."
-            },
-            &[],
-        ));
+        let says = match total {
+            1 if brief => "1 item".to_string(),
+            n if brief => format!("{n} items"),
+            0 => "Things you delete wait here until you empty it.".into(),
+            _ => "Restore what you need; emptying the Trash deletes the rest for good, wadspaces too.".into(),
+        };
+        if !brief {
+            strip.append(&Icon::new("trash", 15));
+        }
+        strip.append(&kit::label(&says, &[]));
         strip.last_child().unwrap().set_hexpand(true);
         let restore = kit::button("Restore", Variant::Ghost, Some("undo-2"), true);
         restore.set_sensitive(!self.selected.borrow().is_empty());
@@ -188,6 +192,7 @@ impl Files {
                 m.restore(&keys);
             }
         });
+        restore.set_visible(!brief || restore.is_sensitive());
         strip.append(&restore);
         let empty = kit::button("Empty Trash", Variant::Danger, Some("trash"), true);
         empty.set_widget_name("empty-trash");
@@ -200,9 +205,11 @@ impl Files {
         });
         strip.append(&empty);
         // The strip sits above the scrolled things: in the body, first.
-        self.body.append(&strip);
+        if !brief || total > 0 {
+            self.body.append(&strip);
+        }
         let empty_text = if q.is_empty() {
-            "The Trash is empty.".to_string()
+            if brief { "Trash is empty" } else { "The Trash is empty." }.to_string()
         } else {
             format!("Nothing in the Trash matches “{}”.", self.filter.text())
         };
@@ -218,6 +225,10 @@ impl Files {
         let bg = gtk::GestureClick::builder().button(0).build();
         let w = self.me.clone();
         bg.connect_pressed(move |g, _, x, y| {
+            // A finger's may be a scroll: only holding it does something.
+            if phone::touched(g) {
+                return;
+            }
             let Some(m) = w.upgrade() else { return };
             if g.current_button() == gdk::BUTTON_SECONDARY {
                 m.selected.borrow_mut().clear();
@@ -231,6 +242,15 @@ impl Files {
             }
         });
         area.add_controller(bg);
+        let w = self.me.clone();
+        phone::held(&area, move |a, x, y| {
+            if let Some(m) = w.upgrade() {
+                menu::show(a, x, y, m.background_menu());
+            }
+        });
+        if self.on_phone() && !trash {
+            self.draw_chips(&area);
+        }
         if shown.is_empty() {
             let e = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
@@ -240,7 +260,7 @@ impl Files {
                 .vexpand(true)
                 .css_classes(["files-empty"])
                 .build();
-            e.append(&Icon::new(if trash { "trash" } else { "folder-open" }, 30));
+            e.append(&Icon::new(if trash { "trash" } else { "folder-open" }, if self.on_phone() { 48 } else { 30 }));
             let l = kit::label(empty, &[]);
             l.set_xalign(0.5);
             e.append(&l);
@@ -306,6 +326,51 @@ impl Files {
                 }
                 area.append(&grid);
             }
+            View::List if self.on_phone() => {
+                for s in shown {
+                    let r = gtk::Box::builder().spacing(14).css_classes(["row"]).build();
+                    if self.is_sel(&s.key) {
+                        r.add_css_class("selected");
+                    }
+                    if s.cut {
+                        r.add_css_class("cut");
+                    }
+                    let tile = gtk::CenterBox::builder().css_classes(["row-tile"]).valign(gtk::Align::Center).build();
+                    let ic = Icon::new(s.glyph, 22);
+                    ic.add_css_class("item-glyph");
+                    if s.glyph != "folder" {
+                        ic.add_css_class("file");
+                        tile.add_css_class("file");
+                    }
+                    tile.set_center_widget(Some(&ic));
+                    r.append(&tile);
+                    let what = gtk::Box::builder()
+                        .orientation(gtk::Orientation::Vertical)
+                        .spacing(1)
+                        .hexpand(true)
+                        .valign(gtk::Align::Center)
+                        .build();
+                    let ell = gtk::pango::EllipsizeMode::Middle;
+                    what.append(&gtk::Label::builder().label(&s.name).xalign(0.0).ellipsize(ell).build());
+                    let sub: Vec<&str> =
+                        s.cols[..2].iter().map(String::as_str).filter(|c| !c.is_empty() && *c != "—").collect();
+                    what.append(
+                        &gtk::Label::builder()
+                            .label(sub.join(" · "))
+                            .xalign(0.0)
+                            .ellipsize(gtk::pango::EllipsizeMode::End)
+                            .css_classes(["row-sub"])
+                            .build(),
+                    );
+                    if renaming.as_deref() == Some(s.key.as_str()) {
+                        self.rename_in(&what, &s.key, &s.name);
+                    }
+                    r.append(&what);
+                    r.set_widget_name(&format!("item-{}", s.key));
+                    self.wire_item(&r, &s.key, order, trash);
+                    area.append(&r);
+                }
+            }
             View::List => {
                 let head = gtk::Box::builder().spacing(12).css_classes(["head"]).build();
                 for (i, h) in heads.iter().enumerate() {
@@ -354,11 +419,43 @@ impl Files {
         self.body.append(&area);
     }
 
+    /// The phone's way to Documents and the rest, above what's in Home.
+    fn draw_chips(&self, area: &gtk::Box) {
+        if *self.loc.borrow() != Loc::Local(self.home.clone()) || !self.q().is_empty() {
+            return;
+        }
+        let chips = gtk::Box::builder().spacing(8).margin_bottom(10).margin_top(4).build();
+        for (label, icon, path) in self.places().into_iter().skip(2) {
+            let inner = gtk::Box::builder().spacing(8).build();
+            inner.append(&Icon::new(icon, 16));
+            inner.append(&gtk::Label::new(Some(label)));
+            let b = gtk::Button::builder().child(&inner).css_classes(["files-chip"]).build();
+            let w = self.me.clone();
+            b.connect_clicked(move |_| {
+                if let Some(m) = w.upgrade() {
+                    let _ = std::fs::create_dir_all(&path);
+                    m.go(Loc::Local(path.clone()));
+                }
+            });
+            chips.append(&b);
+        }
+        let scroll = gtk::ScrolledWindow::builder()
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .hscrollbar_policy(gtk::PolicyType::External)
+            .child(&chips)
+            .build();
+        area.append(&scroll);
+    }
+
     /// An item's clicks: pick, open, its menu.
     fn wire_item(&self, it: &gtk::Box, key: &str, order: &[String], trash: bool) {
         let click = gtk::GestureClick::new();
         let (w, k, order) = (self.me.clone(), key.to_string(), order.to_vec());
         click.connect_pressed(move |g, n, _, _| {
+            // A finger's may be a scroll: it counts when it's lifted.
+            if phone::touched(g) {
+                return;
+            }
             g.set_state(gtk::EventSequenceState::Claimed);
             let Some(m) = w.upgrade() else { return };
             if m.renaming.borrow().as_deref() == Some(k.as_str()) {
@@ -373,7 +470,29 @@ impl Files {
                 m.click_pick(&k, g.current_event_state(), &order);
             }
         });
+        // A finger opens with one tap, and holds for the menu.
+        let (w, k) = (self.me.clone(), key.to_string());
+        click.connect_released(move |g, _, _, _| {
+            if !phone::touched(g) {
+                return;
+            }
+            g.set_state(gtk::EventSequenceState::Claimed);
+            let Some(m) = w.upgrade() else { return };
+            if m.renaming.borrow().is_some() {
+                return;
+            }
+            if trash {
+                m.pick_only(&k);
+            } else {
+                m.open_key(&k);
+            }
+        });
         it.add_controller(click);
+        let (w, k) = (self.me.clone(), key.to_string());
+        phone::held(it, move |on, x, y| {
+            let Some(m) = w.upgrade() else { return };
+            menu::show(on, x, y, m.menu_for(&k));
+        });
         let right = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
         let (w, k) = (self.me.clone(), key.to_string());
         right.connect_pressed(move |g, _, x, y| {
@@ -1142,13 +1261,16 @@ impl Files {
         let running = st.running.contains(id);
         drop(st);
         let head = gtk::Box::builder().spacing(22).margin_start(12).margin_top(10).build();
-        let tile = WadspaceTile::new(0.72, false);
+        let tile = WadspaceTile::new(if self.on_phone() { 1.3 } else { 0.72 }, false);
         tile.set(&x, &TileState::default());
         tile.root.set_valign(gtk::Align::Center);
         head.append(&tile.root);
         let about =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).valign(gtk::Align::Center).build();
-        about.append(&kit::label(&x.name, &["ws-h2"]));
+        // A phone has it in the title.
+        if !self.on_phone() {
+            about.append(&kit::label(&x.name, &["ws-h2"]));
+        }
         let n = x.chosen_apps().count();
         let facts = gtk::Box::builder().spacing(14).build();
         facts.append(&kit::label(&format!("{n} app{}", if n == 1 { "" } else { "s" }), &["ws-fact"]));
@@ -1158,6 +1280,9 @@ impl Files {
         about.append(&facts);
         let open = kit::button(if running { "Show" } else { "Open" }, Variant::Primary, Some("monitor-play"), true);
         open.set_halign(gtk::Align::Start);
+        if self.on_phone() {
+            open.add_css_class("files-open");
+        }
         let (w, i) = (self.me.clone(), x.id.clone());
         open.connect_clicked(move |_| {
             let Some(m) = w.upgrade() else { return };

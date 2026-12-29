@@ -1,0 +1,39 @@
+# Builds WadOS's own programs for the phone (arm64) on an x86_64 computer:
+# host/builder's Fedora 44 and Rust, a cross compiler, and arm64 Fedora's
+# libraries in /sysroot. No arm64 program runs in it.
+# mobile/scripts/build.sh wados builds it as localhost/wados-phone-builder:44.
+FROM registry.fedoraproject.org/fedora:44@sha256:cb3bd21415bd82a2fae1a9379f3f972fa8e78d460c9f86101274d13230dd6fd6
+RUN dnf -y upgrade zstd libzstd && dnf -y --setopt=install_weak_deps=False install \
+      gcc gcc-aarch64-linux-gnu gcc-c++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+      cmake make perl clang glib2-devel pkgconf-pkg-config rustup \
+    && dnf clean all
+
+# The same -devel packages as host/builder, for arm64. Their scripts can't run
+# here, and a build needs none of what they'd do. filesystem wants its links first.
+RUN mkdir -p /sysroot/usr/bin /sysroot/usr/lib /sysroot/usr/lib64 \
+    && ln -s usr/bin /sysroot/bin && ln -s usr/bin /sysroot/sbin && ln -s bin /sysroot/usr/sbin \
+    && ln -s usr/lib /sysroot/lib && ln -s usr/lib64 /sysroot/lib64 \
+    && { dnf -y --forcearch=aarch64 --installroot=/sysroot --use-host-config --releasever=44 \
+           --setopt=install_weak_deps=False --setopt=tsflags=noscripts,nodocs install \
+           gcc glibc-devel gtk4-devel libxkbcommon-devel gtk4-layer-shell-devel libadwaita-devel pam-devel webkitgtk6.0-devel \
+           > /tmp/dnf.log 2>&1 || { tail -30 /tmp/dnf.log; exit 1; }; } \
+    && rm -rf /sysroot/var/cache /tmp/dnf.log
+
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin \
+    RUSTUP_TOOLCHAIN=1.99 CARGO_TERM_COLOR=never
+RUN rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.99 --target aarch64-unknown-linux-gnu \
+    && chmod -R a+rX /usr/local/rustup /usr/local/cargo
+
+# Fedora's cross gcc brings no libc or libgcc_s: both are the sysroot's.
+RUN d="$(dirname "$(find /sysroot/usr/lib/gcc -name libgcc_s.so | head -n1)")" && test -n "${d#.}" \
+    && for t in gcc g++; do printf '#!/bin/sh\nexec /usr/bin/aarch64-linux-gnu-%s --sysroot=/sysroot "$@" -L%s\n' "$t" "$d" \
+         > "/usr/local/bin/phone-$t"; done && chmod 755 /usr/local/bin/phone-*
+ENV CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=phone-gcc \
+    CC_aarch64_unknown_linux_gnu=phone-gcc CXX_aarch64_unknown_linux_gnu=phone-g++ \
+    AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar \
+    PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR=/sysroot \
+    PKG_CONFIG_LIBDIR=/sysroot/usr/lib64/pkgconfig:/sysroot/usr/share/pkgconfig
+RUN echo 'int main(void){return 0;}' > /tmp/t.c && phone-gcc -o /tmp/t /tmp/t.c \
+    && aarch64-linux-gnu-readelf -h /tmp/t | grep -q AArch64 && pkg-config --exists gtk4 libadwaita-1 webkitgtk-6.0 && rm /tmp/t /tmp/t.c

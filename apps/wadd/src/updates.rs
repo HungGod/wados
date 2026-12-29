@@ -1125,7 +1125,8 @@ impl HostUpdates {
                 tracing::info!("updates: {}", e.message);
             }
         }
-        if bases {
+        // Published for x86_64 only: elsewhere they'd be gigabytes that can't run.
+        if bases && cfg!(target_arch = "x86_64") {
             // Looked at quietly: a refresh (a job in Activity, and gigabytes)
             // only when one's newer where it's published, or missing here.
             // Up to date, or unreadable (offline): nothing to show, and the

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * WadOS Mobile's installed system on the Moto G Play 2024 (fogona): the trial
+ * image's tree. The boot stage gives the kernel its command line.
+ */
+#include "sm6225-motorola-fogona-trial.dts"
+
+/ {
+	model = "Motorola Moto G Play (2024)";
+
+	chosen {
+		/delete-property/ bootargs;
+	};
+};

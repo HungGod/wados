@@ -571,7 +571,11 @@ impl Panel for System {
         if let Some(d) = gtk::gdk::Display::default() {
             wad_gtk::theme::add_css(&d, CSS);
         }
-        let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::None).hexpand(true).build();
+        let stack = gtk::Stack::builder()
+            .hhomogeneous(!wad_gtk::phone::is())
+            .transition_type(gtk::StackTransitionType::None)
+            .hexpand(true)
+            .build();
 
         // The overview.
         let main = kit::Page::new("System", false);

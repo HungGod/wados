@@ -11,6 +11,7 @@
 use gtk::{gdk, glib, prelude::*};
 use wad_gtk::Icon;
 use wad_gtk::kit::{self, Variant};
+use wad_gtk::phone;
 use wad_model::PeerKind;
 use wad_proto::{TailnetAsk, TailnetState};
 
@@ -135,7 +136,7 @@ impl Files {
         click.connect_released(move |g, n, _, _| {
             g.set_state(gtk::EventSequenceState::Claimed);
             let Some(m) = w.upgrade() else { return };
-            if m.presses(&id, n) >= 2 {
+            if phone::touched(g) || m.presses(&id, n) >= 2 {
                 m.go(Loc::Peer(id.clone()));
             } else {
                 m.pick_only(&id);
@@ -236,6 +237,7 @@ impl Files {
         r.append(&what);
         let deny = kit::button("Deny", Variant::Ghost, None, true);
         let trust = kit::button("Trust", Variant::Primary, Some("shield-check"), true);
+        let acts = gtk::Box::builder().spacing(12).build();
         for (b, yes) in [(&deny, false), (&trust, true)] {
             b.set_valign(gtk::Align::Center);
             let (w, id) = (self.me.clone(), a.id.clone());
@@ -253,8 +255,23 @@ impl Files {
                     },
                 );
             });
-            r.append(b);
+            if self.on_phone() {
+                b.set_hexpand(true);
+            }
+            acts.append(b);
         }
+        if self.on_phone() {
+            // Under what it says: there's no room beside it.
+            let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+            col.add_css_class("files-ask");
+            col.set_widget_name(&r.widget_name());
+            r.remove_css_class("files-ask");
+            col.append(&r);
+            acts.set_homogeneous(true);
+            col.append(&acts);
+            return col;
+        }
+        r.append(&acts);
         r
     }
 
@@ -305,7 +322,7 @@ impl Files {
             click.connect_released(move |g, n, _, _| {
                 g.set_state(gtk::EventSequenceState::Claimed);
                 let Some(m) = w.upgrade() else { return };
-                if m.presses("home", n) >= 2 {
+                if phone::touched(g) || m.presses("home", n) >= 2 {
                     m.go(Loc::Folder { peer: id.clone(), path: vec![] });
                 } else {
                     m.pick_only("home");
@@ -442,7 +459,7 @@ impl Files {
                     click.connect_released(move |g, n, _, _| {
                         g.set_state(gtk::EventSequenceState::Claimed);
                         let Some(m) = w.upgrade() else { return };
-                        if m.presses(&en.name, n) >= 2 {
+                        if phone::touched(g) || m.presses(&en.name, n) >= 2 {
                             m.open_entry(&en);
                         } else {
                             m.pick_only(&en.name);

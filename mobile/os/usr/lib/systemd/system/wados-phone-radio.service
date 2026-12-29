@@ -1,0 +1,9 @@
+[Unit]
+Description=Tell the modem this phone's radio version
+Before=rmtfs.service
+ConditionPathExists=/sys/bus/platform/devices/mmi-unit-info/radio
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/wados-phone/identity radio

@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy the modem's data for rmtfs
+Before=rmtfs.service
+RequiresMountsFor=/var/lib/rmtfs
+ConditionPathExists=/dev/disk/by-partlabel/modemst1
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/wados-phone/modem-data

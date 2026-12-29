@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+/*
+ * WadOS Mobile's rescue image for the Moto G Play 2024 (fogona): W-Floyd's
+ * LinuxBoot stage tree, with less of the phone driven. It's built into the
+ * kernel, because this bootloader ignores the device tree `fastboot boot`
+ * sends. It reads storage and talks USB, and leaves the rest as ABL set it.
+ */
+#include "sm6225-motorola-fogona-linuxboot.dts"
+
+/ {
+	model = "Motorola Moto G Play (2024) (WadOS rescue)";
+
+	chosen {
+		bootargs = "console=tty0 loglevel=4 fbcon=map:0,font:6x10 clk_ignore_unused pd_ignore_unused regulator_ignore_unused panic=10 androidboot.slot_suffix=_a";
+	};
+};
+
+/*
+ * The bus with the charger (6a), the Type-C controller and the PA boost (75).
+ * The charger stays as the bootloader set it: no code of ours touches
+ * charging here. XT2413V has an AW35616 at 60 where this tree has an SGM7220
+ * at 47, so that node could never probe anyway.
+ */
+&i2c1 {
+	status = "disabled";
+};
+
+/* Always a USB device: nothing here can tell dwc3 its role. */
+&usb_dwc3 {
+	dr_mode = "peripheral";
+	/delete-property/ usb-role-switch;
+	/delete-property/ role-switch-default-mode;
+};
+
+&usb_dwc3_hs {
+	/delete-property/ remote-endpoint;
+};
+
+&typec_hs {
+	/delete-property/ remote-endpoint;
+};

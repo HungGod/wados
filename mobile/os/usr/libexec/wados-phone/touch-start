@@ -1,0 +1,11 @@
+#!/bin/bash
+# The touch controller takes its firmware as the panel starts, and the panel
+# started before its driver was here: turn the screen off and on once.
+set -euo pipefail
+for _ in $(seq 1 50); do
+    grep -qil 'icnl9916.*touch' /sys/class/input/input*/name 2> /dev/null && break
+    sleep 0.1
+done
+fb=/sys/class/graphics/fb0/blank
+[[ -e "${fb}" ]] || { echo "touch-start: no fb0" >&2; exit 1; }
+echo 4 > "${fb}"; sleep 0.5; echo 0 > "${fb}"

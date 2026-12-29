@@ -12,6 +12,8 @@ use wad_proto::{Event, JobInfo, MachineInfo, PeerInfo, Tailnet, TailnetState};
 /// Where Files is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Loc {
+    /// This machine's wadspaces (a phone's tab; elsewhere the sidebar has them).
+    Spaces,
     /// A folder on this machine.
     Local(PathBuf),
     /// This machine's Trash (its files and its wadspaces).
@@ -32,7 +34,7 @@ impl Loc {
         match self {
             Loc::Local(p) => p.parent().map(|p| Loc::Local(p.to_path_buf())),
             Loc::Trash | Loc::Space(_) => None,
-            Loc::Machines => None,
+            Loc::Machines | Loc::Spaces => None,
             Loc::Peer(_) => Some(Loc::Machines),
             Loc::Folder { peer, path } if path.is_empty() => Some(Loc::Peer(peer.clone())),
             Loc::Folder { peer, path } => {
@@ -43,7 +45,7 @@ impl Loc {
 
     pub fn peer(&self) -> Option<&str> {
         match self {
-            Loc::Machines | Loc::Local(_) | Loc::Trash | Loc::Space(_) => None,
+            Loc::Machines | Loc::Local(_) | Loc::Trash | Loc::Spaces | Loc::Space(_) => None,
             Loc::Peer(p) | Loc::Folder { peer: p, .. } => Some(p),
         }
     }

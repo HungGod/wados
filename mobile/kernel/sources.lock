@@ -1,0 +1,8 @@
+# name  repository  commit  (what mobile/scripts/build.sh and the docs use)
+linux-rescue https://github.com/W-Floyd/linux 7a89bbad6791e33c1bffd203ca0b89cfc5a39250
+linux https://github.com/W-Floyd/linux c545b9e890d723b5dd0beb6a7a067a0e16088e65
+pmaports https://github.com/W-Floyd/pmaports 3893b684538f28fa85656dda38a412f4b31fb774
+pocketblue https://github.com/pocketblue/pocketblue 3df9d5c59f255dbee65db26486663a6b6a2ebc17
+vendor-devicetrees https://github.com/thecapibara/android_kernel_motorola_sm6225-devicetrees e3936e809e52fcb53a74a723c14fb6f4ab3e35c7
+vendor-modules https://github.com/thecapibara/android_kernel_motorola_sm6225-modules 7ceb3bc873534f80b3c121545feb81d227976411
+qca-swiss-army-knife https://github.com/qca/qca-swiss-army-knife c98e7cace89e1968faad3d4e87181ab0d6ef0446

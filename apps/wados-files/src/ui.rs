@@ -17,6 +17,7 @@ use gtk::{gdk, gio, glib, prelude::*};
 use wad_gtk::Icon;
 use wad_gtk::form::{Opt, Segmented};
 use wad_gtk::kit::{self, Variant};
+use wad_gtk::phone;
 use wad_model::{JobKind, JobStatus};
 
 use crate::drive::{self, Entry};
@@ -97,6 +98,42 @@ button.files-crumb.last { color: var(--fg); font-weight: 600; }
 .ws-app { padding: 4px 10px 4px 6px; border-radius: 99px; background-color: var(--surface-2); font-size: 12.5px; }
 .xfer { padding: 4px 12px; color: var(--c-app); font-size: 12.5px; }
 .xfers { border-top: 1px solid var(--line); background-color: var(--bg-2); padding: 4px 0; }
+
+/* On a phone: a big title, rows a thumb can hit, and where to go at the bottom. */
+.phone .files-top { padding: 14px 8px 6px 20px; }
+.phone .files-top.deep { padding-left: 6px; }
+.phone .files-title { font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 28px; }
+.phone .files-top.deep .files-title { font-size: 21px; }
+.phone .files-where { font-size: 13px; color: var(--muted); }
+.phone button.kit-btn.icon-only { min-width: 46px; min-height: 46px; border-radius: 99px; color: var(--fg); }
+.phone .files-filter { min-height: 46px; margin: 4px 16px 8px; padding: 0 16px; border-radius: 99px; background-color: var(--surface-2); }
+.phone .files-filter text { font-size: 16px; }
+.phone .files-body { padding: 4px 12px 24px; }
+.phone .row { min-height: 60px; padding: 4px 10px; border-radius: 16px; font-size: 16px; }
+.phone .row-tile { min-width: 44px; min-height: 44px; border-radius: 13px; background-color: rgb(127 211 255 / 0.13); }
+.phone .row-tile.file { background-color: var(--surface-2); }
+.phone .row-sub { font-size: 13px; color: var(--muted); }
+.phone .item-name { font-size: 14px; }
+.phone .files-section { font-size: 13px; letter-spacing: 0.02em; color: var(--muted); }
+.phone button.files-chip { min-height: 40px; padding: 0 16px 0 13px; border-radius: 99px; border: none; background-image: none; background-color: var(--surface-2); box-shadow: none; color: var(--fg); font-size: 14px; font-weight: 500; }
+.phone .space-card { padding: 14px; border-radius: 22px; background-color: var(--surface-2); }
+.phone .space-card .space-name { font-size: 18px; }
+.phone .files-nav { padding: 8px 8px 12px; background-color: var(--bg-2); }
+.phone button.files-tab { padding: 0; border: none; background: none; box-shadow: none; color: var(--muted); font-size: 12px; font-weight: 600; }
+.phone .files-tab-pill { min-width: 60px; min-height: 32px; border-radius: 99px; }
+.phone button.files-tab.on { color: var(--fg); }
+.phone button.files-tab.on .files-tab-pill { background-color: var(--accent); color: var(--accent-fg); }
+.phone .files-ask { border: none; border-radius: 22px; padding: 16px; }
+.phone .files-ask button.kit-btn { min-height: 44px; border-radius: 99px; font-size: 15px; }
+.phone button.files-open { min-height: 46px; padding: 0 28px; margin-top: 6px; border-radius: 99px; font-size: 16px; }
+.phone .device { border: none; border-radius: 22px; }
+.phone .files-empty, .phone .files-away { font-size: 15px; }
+.phone .files-strip { padding: 4px 16px 10px 20px; border-bottom: none; background: none; font-size: 14.5px; }
+.phone .files-note { font-size: 14px; margin: 0 12px 8px; border-radius: 16px; border: none; }
+.phone popover.files-menu > contents { border-radius: 20px; }
+.phone button.files-menu-item { min-height: 36px; padding: 6px 14px; border-radius: 14px; }
+.phone .files-menu-label { font-size: 16px; }
+.phone .files-menu-kbd { opacity: 0; font-size: 1px; }
 "#;
 
 /// Grid or list.
@@ -161,10 +198,41 @@ pub struct Files {
     asked: RefCell<HashMap<String, bool>>,
     /// A note under the bar (Moved to the Trash, a refusal), with its Undo.
     note: gtk::Box,
+    /// The phone's title bar and tabs, on a phone.
+    hand: Option<Hand>,
     note_l: gtk::Label,
     note_undo: gtk::Button,
     /// The Trash's names of what the note's Undo restores.
     pub(crate) undo: RefCell<Vec<String>>,
+}
+
+/// What a phone has in place of the bar and the sidebar.
+struct Hand {
+    top: gtk::Box,
+    title: gtk::Label,
+    wher: gtk::Label,
+    more: gtk::Button,
+    tabs: Vec<(Tab, gtk::Button)>,
+}
+
+/// The phone's tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Files,
+    Spaces,
+    Machines,
+    Trash,
+}
+
+impl Tab {
+    fn of(loc: &Loc) -> Tab {
+        match loc {
+            Loc::Local(_) => Tab::Files,
+            Loc::Spaces | Loc::Space(_) => Tab::Spaces,
+            Loc::Machines | Loc::Peer(_) | Loc::Folder { .. } => Tab::Machines,
+            Loc::Trash => Tab::Trash,
+        }
+    }
 }
 
 impl Files {
@@ -176,7 +244,13 @@ impl Files {
             .default_height(680)
             .css_classes(["files-window"])
             .build();
-        kit::title_bar(&window, "folder", "Files");
+        let hand = phone::is();
+        if hand {
+            window.set_decorated(false);
+            window.add_css_class("phone");
+        } else {
+            kit::title_bar(&window, "folder", "Files");
+        }
         let side = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(2)
@@ -257,7 +331,73 @@ impl Files {
         status.append(&status_r);
         main.append(&status);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        row.append(&side_scroll);
+        let hand = hand.then(|| {
+            // The bar's pieces go where a hand wants them.
+            bar.set_visible(false);
+            nav.remove(&back_b);
+            bar.remove(&fbox);
+            fbox.set_visible(false);
+            filter.set_hexpand(true);
+            filter.set_placeholder_text(Some("Search here"));
+            let top = gtk::Box::builder().spacing(2).css_classes(["files-top"]).build();
+            let ell = gtk::pango::EllipsizeMode::End;
+            let title = gtk::Label::builder().xalign(0.0).ellipsize(ell).css_classes(["files-title"]).build();
+            let wher = gtk::Label::builder()
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::Start)
+                .css_classes(["files-where"])
+                .build();
+            let names = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .hexpand(true)
+                .valign(gtk::Align::Center)
+                .build();
+            names.append(&title);
+            names.append(&wher);
+            let find = kit::button("", Variant::Ghost, Some("search"), false);
+            find.set_tooltip_text(Some("Search"));
+            let (fb, fi) = (fbox.clone(), filter.clone());
+            find.connect_clicked(move |_| {
+                let on = !fb.is_visible();
+                fb.set_visible(on);
+                if on {
+                    fi.grab_focus();
+                } else {
+                    fi.set_text("");
+                }
+            });
+            let more = kit::button("", Variant::Ghost, Some("ellipsis-vertical"), false);
+            more.set_tooltip_text(Some("More"));
+            top.append(&back_b);
+            top.append(&names);
+            top.append(&find);
+            top.append(&more);
+            main.prepend(&fbox);
+            main.prepend(&top);
+            let bottom = gtk::Box::builder().homogeneous(true).css_classes(["files-nav"]).build();
+            let tabs = [
+                (Tab::Files, "folder", "Files"),
+                (Tab::Spaces, "layers", "Wadspaces"),
+                (Tab::Machines, "server", "Machines"),
+                (Tab::Trash, "trash", "Trash"),
+            ]
+            .map(|(t, icon, label)| {
+                let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+                let pill = gtk::CenterBox::builder().css_classes(["files-tab-pill"]).halign(gtk::Align::Center).build();
+                pill.set_center_widget(Some(&Icon::new(icon, 20)));
+                col.append(&pill);
+                col.append(&gtk::Label::new(Some(label)));
+                let b = gtk::Button::builder().child(&col).css_classes(["files-tab"]).build();
+                b.set_widget_name(&format!("tab-{label}"));
+                bottom.append(&b);
+                (t, b)
+            });
+            main.append(&bottom);
+            Hand { top, title, wher, more, tabs: tabs.into() }
+        });
+        if hand.is_none() {
+            row.append(&side_scroll);
+        }
         row.append(&main);
         window.set_child(Some(&row));
 
@@ -294,7 +434,8 @@ impl Files {
                 xfers,
                 selected: RefCell::default(),
                 anchor: RefCell::default(),
-                view: Cell::new(View::Grid),
+                view: Cell::new(if hand.is_some() { View::List } else { View::Grid }),
+                hand,
                 hidden: Cell::new(false),
                 last_press: RefCell::default(),
                 listing: RefCell::default(),
@@ -323,7 +464,108 @@ impl Files {
         me
     }
 
+    /// The phone's tabs and its menu.
+    fn wire_hand(&self) {
+        let Some(h) = &self.hand else { return };
+        for (t, b) in &h.tabs {
+            let (w, t) = (self.me.clone(), *t);
+            b.connect_clicked(move |_| {
+                if let Some(m) = w.upgrade() {
+                    m.go(match t {
+                        Tab::Files => Loc::Local(m.home.clone()),
+                        Tab::Spaces => Loc::Spaces,
+                        Tab::Machines => Loc::Machines,
+                        Tab::Trash => Loc::Trash,
+                    });
+                }
+            });
+        }
+        let w = self.me.clone();
+        h.more.connect_clicked(move |b| {
+            if let Some(m) = w.upgrade() {
+                crate::menu::show(b, 0.0, f64::from(b.height()), m.background_menu());
+            }
+        });
+    }
+
+    /// The phone's title: where it is, big at the top of a tab.
+    fn draw_hand(&self, loc: &Loc) {
+        let Some(h) = &self.hand else { return };
+        let tab = Tab::of(loc);
+        for (t, b) in &h.tabs {
+            if *t == tab {
+                b.add_css_class("on");
+            } else {
+                b.remove_css_class("on");
+            }
+        }
+        let deep = match loc {
+            Loc::Local(p) => *p != self.home,
+            Loc::Spaces | Loc::Machines | Loc::Trash => false,
+            Loc::Space(_) | Loc::Peer(_) | Loc::Folder { .. } => true,
+        };
+        if deep {
+            h.top.add_css_class("deep");
+        } else {
+            h.top.remove_css_class("deep");
+        }
+        self.back_b.set_visible(deep);
+        self.back_b.set_sensitive(true);
+        h.title.set_label(&if *loc == Loc::Local(self.home.clone()) { "Files".into() } else { self.title(loc) });
+        let wher = match loc {
+            Loc::Local(p) if deep => p.parent().map(local::pretty).unwrap_or_default(),
+            _ => String::new(),
+        };
+        h.wher.set_visible(!wher.is_empty());
+        h.wher.set_label(&wher);
+        h.more.set_visible(matches!(loc, Loc::Local(_) | Loc::Trash));
+    }
+
+    /// The phone's wadspaces: each a card, its tile and whether it's running.
+    fn spaces_view(&self) {
+        let st = self.state.borrow();
+        let q = self.q();
+        let mine: Vec<_> = st.live().into_iter().filter(|x| x.name.to_lowercase().contains(&q)).collect();
+        if mine.is_empty() {
+            self.body.append(&if q.is_empty() {
+                kit::hero(
+                    "layers",
+                    "No wadspaces yet",
+                    "Each one is a computer of its own, with its own apps and files.",
+                )
+            } else {
+                kit::hero("search", "No wadspaces match", "")
+            });
+            return;
+        }
+        for x in &mine {
+            let on = st.running.contains(&x.id);
+            let card = gtk::Box::builder().spacing(16).css_classes(["space-card"]).margin_bottom(10).build();
+            let tile = wad_gtk::WadspaceTile::new(1.0, false);
+            tile.set(x, &wad_gtk::TileState::default());
+            tile.root.set_valign(gtk::Align::Center);
+            card.append(&tile.root);
+            let about = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(3)
+                .hexpand(true)
+                .valign(gtk::Align::Center)
+                .build();
+            about.append(&kit::label(&x.name, &["space-name"]));
+            let n = x.chosen_apps().count();
+            about.append(&kit::label(&format!("{n} app{}", if n == 1 { "" } else { "s" }), &["row-sub"]));
+            card.append(&about);
+            if on {
+                card.append(&kit::chip("Running", None, None));
+            }
+            card.set_widget_name(&format!("ws-{}", x.id));
+            self.click(&card, Loc::Space(x.id.clone()));
+            self.body.append(&card);
+        }
+    }
+
     fn wire(self: &Rc<Self>) {
+        self.wire_hand();
         let w = self.me.clone();
         self.back_b.connect_clicked(move |_| {
             if let Some(m) = w.upgrade() {
@@ -490,7 +732,13 @@ impl Files {
     }
 
     fn go_back(&self) {
-        let Some(l) = self.back.borrow_mut().pop() else { return };
+        let Some(l) = self.back.borrow_mut().pop() else {
+            // A phone's only way out of a folder it was opened in.
+            if self.hand.is_some() {
+                self.go_up();
+            }
+            return;
+        };
         let was = self.loc.replace(l);
         self.forward.borrow_mut().push(was);
         self.entered();
@@ -529,7 +777,7 @@ impl Files {
                 self.reload();
                 self.watch(&local::trash_dir().join("files"));
             }
-            Loc::Machines | Loc::Space(_) => {}
+            Loc::Machines | Loc::Spaces | Loc::Space(_) => {}
         }
         self.queue_draw();
     }
@@ -712,17 +960,24 @@ impl Files {
         });
     }
 
+    pub(crate) fn on_phone(&self) -> bool {
+        self.hand.is_some()
+    }
+
     pub(crate) fn q(&self) -> String {
         self.filter.text().trim().to_lowercase()
     }
 
     pub fn draw(&self) {
         let loc = self.loc.borrow().clone();
-        self.draw_side(&loc);
-        self.draw_crumbs(&loc);
+        if self.hand.is_none() {
+            self.draw_side(&loc);
+            self.draw_crumbs(&loc);
+        }
         self.back_b.set_sensitive(!self.back.borrow().is_empty());
         self.fwd_b.set_sensitive(!self.forward.borrow().is_empty());
         self.up_b.set_sensitive(loc.up().is_some());
+        self.draw_hand(&loc);
         let local = matches!(loc, Loc::Local(_));
         self.new_b.set_sensitive(local && matches!(&*self.here.borrow(), Some(Ok(_))));
         self.seg.set(self.view.get());
@@ -740,6 +995,10 @@ impl Files {
                 self.space_view(id);
                 (None, String::new())
             }
+            Loc::Spaces if connected => {
+                self.spaces_view();
+                (None, String::new())
+            }
             _ if !connected => {
                 self.body.append(&kit::hero(
                     "circle-alert",
@@ -748,13 +1007,14 @@ impl Files {
                 ));
                 (None, String::new())
             }
+            Loc::Spaces => (None, String::new()),
             Loc::Machines => (Some(self.machines_view()).filter(|s| !s.is_empty()), String::new()),
             Loc::Peer(p) => (Some(self.peer_view(p)).filter(|s| !s.is_empty()), String::new()),
             Loc::Folder { peer, path } => (Some(self.folder_view(peer, path)).filter(|s| !s.is_empty()), String::new()),
         };
         self.status_l.set_label(left.as_deref().unwrap_or(""));
         self.status_r.set_label(&right);
-        self.status.set_visible(left.is_some());
+        self.status.set_visible(left.is_some() && self.hand.is_none());
         self.draw_transfers();
         self.window.set_title(Some(&self.title(&loc)));
     }
@@ -777,6 +1037,7 @@ impl Files {
             Loc::Local(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Files".into()),
             Loc::Trash => "Trash".into(),
             Loc::Space(id) => st.wadspace(id).map(|x| x.name.clone()).unwrap_or_else(|| "Wadspace".into()),
+            Loc::Spaces => "Wadspaces".into(),
             Loc::Machines => "Machines".into(),
             Loc::Peer(p) => name(p),
             Loc::Folder { peer, path } => {
@@ -1002,7 +1263,7 @@ impl Files {
         let st = self.state.borrow();
         match &*self.loc.borrow() {
             Loc::Local(_) => self.here.borrow().is_some(),
-            Loc::Trash | Loc::Space(_) => st.connected && st.library.is_some(),
+            Loc::Trash | Loc::Spaces | Loc::Space(_) => st.connected && st.library.is_some(),
             _ if !st.connected || st.tailnet.is_none() => false,
             Loc::Machines => {
                 st.machines().iter().all(|p| !p.peer.online || st.spaces.get(&p.peer.id).is_some_and(|s| !s.loading))

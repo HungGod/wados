@@ -69,6 +69,8 @@ struct WindowCtx {
     find_entry: SearchEntry,
     tabs: Rc<chrome::TabStrip>,
     header: chrome::Header,
+    /// A phone's bar at the bottom (its tab bar is the overview's).
+    hand: Option<chrome::HandBar>,
     /// Its kind (wadbrowser_core::modes), and the chrome that shows it.
     id: u64,
     spec: RefCell<WindowSpec>,
@@ -179,7 +181,32 @@ pub(crate) fn build_window_as(
     root.append(&find_revealer);
     let toast = ToastOverlay::new();
     toast.set_child(Some(&root));
-    window.set_content(Some(&toast));
+    let hand = wad_gtk::phone::is().then(|| {
+        window.add_css_class("phone");
+        let hand = chrome::HandBar::new(&header);
+        root.append(&hand.root);
+        // Every tab as a picture of its page, over the whole screen.
+        let all = adw::TabOverview::builder().view(&tab_view).child(&toast).enable_new_tab(true).build();
+        all.set_show_start_title_buttons(false);
+        all.set_show_end_title_buttons(false);
+        let new = with(|ctx| new_tab(ctx, NEW_TAB_URI));
+        hand.new_tab.connect_clicked(move |_| new());
+        let (a, m) = (all.downgrade(), me.clone());
+        all.connect_create_tab(move |_| {
+            let ctx = m.borrow().upgrade().expect("the overview's window");
+            create_tab(&ctx, NEW_TAB_URI, true).expect("a new tab")
+        });
+        hand.tabs.connect_clicked(move |_| {
+            if let Some(a) = a.upgrade() {
+                a.set_open(true);
+            }
+        });
+        window.set_content(Some(&all));
+        hand
+    });
+    if hand.is_none() {
+        window.set_content(Some(&toast));
+    }
 
     let ctx = Rc::new(WindowCtx {
         window: window.clone(),
@@ -194,6 +221,7 @@ pub(crate) fn build_window_as(
         find_entry: find_entry.clone(),
         tabs,
         header,
+        hand,
         id: NEXT_WINDOW.fetch_add(1, Ordering::Relaxed),
         spec: RefCell::new(spec),
         chrome,
@@ -314,7 +342,7 @@ pub(crate) fn build_window_as(
                 wire_webview(&ctx, &child, page);
                 attach_mode(&ctx, &child);
             }
-            ctx.tabs.sync(&ctx.tab_view, ctx.spec.borrow().autohide_tabs());
+            ctx.tabs.sync(&ctx.tab_view, hides_tabs(&ctx));
             sync_controls(&ctx);
         }
     ));
@@ -322,7 +350,7 @@ pub(crate) fn build_window_as(
         #[weak]
         ctx,
         move |view, _, _| {
-            ctx.tabs.sync(&ctx.tab_view, ctx.spec.borrow().autohide_tabs());
+            ctx.tabs.sync(&ctx.tab_view, hides_tabs(&ctx));
             sync_controls(&ctx);
             // Its last tab dragged to another window: this one goes.
             if view.n_pages() == 0 {
@@ -552,6 +580,9 @@ fn wire_webview(ctx: &Rc<WindowCtx>, view: &WebView, page: &TabPage) {
         #[weak]
         page,
         move |view, event| {
+            if event == LoadEvent::Committed && ctx.hand.is_some() && view.has_focus() {
+                wad_gtk::phone::put_keyboard_away(&ctx.window, view);
+            }
             if event != LoadEvent::Finished {
                 return;
             }
@@ -834,7 +865,11 @@ fn sync_chrome(ctx: &WindowCtx) {
     let uri = view.uri().map(String::from).unwrap_or_default();
     if !ctx.header.address.editing() {
         let engine = wadbrowser_core::internal::engine_name(&ctx.state.prefs.borrow().search_engine).to_string();
-        ctx.header.address.show(&uri, is_newtab(&uri), &format!("Search {engine} or type an address"));
+        ctx.header.address.show(
+            &uri,
+            is_newtab(&uri),
+            &if ctx.hand.is_some() { "Search the web".into() } else { format!("Search {engine} or type an address") },
+        );
     }
     ctx.header.back.set_sensitive(view.can_go_back());
     ctx.header.forward.set_sensitive(view.can_go_forward());
@@ -1325,16 +1360,27 @@ fn show_mode(ctx: &WindowCtx) {
             ctx.window.remove_css_class(class);
         }
     }
-    ctx.tabs.sync(&ctx.tab_view, spec.autohide_tabs());
+    ctx.tabs.sync(&ctx.tab_view, hides_tabs(ctx));
     sync_controls(ctx);
     sync_mode(ctx);
     sync_chrome(ctx);
+}
+
+/// Whether the tab bar hides (always on a phone: the overview has them).
+fn hides_tabs(ctx: &WindowCtx) -> bool {
+    ctx.hand.is_some() || ctx.spec.borrow().autohide_tabs()
 }
 
 /// The window's buttons (minimize, maximize, close) on the top row: the
 /// tab bar's, or the header bar's when the tab bar's hidden. None when its
 /// settings say so (wadbrowser.conf's `buttons`), but in a sign-in's window.
 fn sync_controls(ctx: &WindowCtx) {
+    if let Some(h) = &ctx.hand {
+        h.sync(ctx.tab_view.n_pages());
+        ctx.tabs.root.set_visible(false);
+        ctx.header.controls.set_visible(false);
+        return;
+    }
     if ctx.state.signins_only {
         ctx.tabs.root.set_visible(false);
     }

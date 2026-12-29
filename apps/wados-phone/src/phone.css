@@ -1,0 +1,101 @@
+window.phone { background: #000; color: var(--fg); font-size: 15px; }
+.bare { background: none; border: none; box-shadow: none; outline: none; padding: 0; margin: 0; min-width: 0; min-height: 0; border-radius: 16px; color: inherit; font-weight: inherit; }
+.bare:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.h1 { font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 30px; }
+.h2 { font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 22px; }
+.small { font-size: 13px; }
+.mut { color: #b0aabd; }
+.strong { font-weight: 600; }
+
+/* tiles */
+.tile { border-radius: 31%; background-color: var(--surface-2); color: #fff; }
+.tile.ws { box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.28); }
+.tile.c-files { background-color: #2f6fed; }
+.tile.c-settings { background-color: #5b5370; }
+.tile.c-builder { background-color: #7a4dff; }
+.tile.c-plain { background-color: #2a2040; }
+.it { padding: 0; }
+.it .name { font-size: 12px; font-weight: 500; }
+label.over { text-shadow: 0 1px 3px rgb(0 0 0 / 0.7); }
+.over .name { text-shadow: 0 1px 3px rgb(0 0 0 / 0.9), 0 0 8px rgb(0 0 0 / 0.5); }
+.it.on .tile { outline: 2px solid #fff; outline-offset: 2px; }
+.it.on .name { font-weight: 700; }
+.it:active .tile { opacity: 0.8; }
+.dot { min-width: 8px; min-height: 8px; border-radius: 9px; background: var(--accent); }
+.run { min-width: 10px; min-height: 10px; border-radius: 9px; background: var(--accent); box-shadow: 0 0 0 2.5px #0a0614; }
+.cover { border-radius: 26px; }
+.cover.big { border-radius: 30px; }
+.cover .words { padding: 34px 14px 14px; background-image: linear-gradient(to bottom, transparent, rgb(6 3 12 / 0.82) 70%); }
+.cover .name { font-weight: 700; font-size: 19px; }
+.cover .name.big { font-size: 26px; }
+.cover .open { margin: 11px; padding: 5px 9px; border-radius: 99px; background: rgb(10 6 20 / 0.78); font-size: 12px; font-weight: 600; }
+.cover .open .dot { margin: 3px 0; }
+
+/* status and the line */
+.status { padding: 4px 20px 0; min-height: 30px; font-size: 14px; font-weight: 600; text-shadow: 0 0 6px rgb(0 0 0 / 0.5); }
+.who { padding: 2px 9px 2px 4px; border-radius: 99px; background: rgb(10 6 20 / 0.55); font-size: 13px; }
+.line { min-width: 116px; min-height: 5px; border-radius: 9px; background: #fff; box-shadow: 0 0 3px rgb(0 0 0 / 0.55); margin-bottom: 9px; }
+.back { min-width: 40px; min-height: 40px; border-radius: 99px; background: #fff; color: #0a0614; }
+.pips { padding: 8px; border-radius: 18px; background: rgb(14 9 25 / 0.95); border: 1px solid rgb(240 234 250 / 0.14); }
+.pip { min-width: 32px; min-height: 32px; border-radius: 10px; background: #2a2040; opacity: 0.7; }
+.pip.on { min-width: 54px; opacity: 1; box-shadow: 0 0 0 2px #0a0614, 0 0 0 4px #fff; }
+
+/* an app */
+.card { background: var(--surface); }
+.splash { background: var(--surface); }
+.starting { font-size: 14px; }
+
+/* the switcher */
+.lab { font-weight: 600; padding: 0 6px; }
+.curtain { color: var(--fg); }
+.handle { min-width: 36px; min-height: 4px; border-radius: 9px; background: #8d84a1; }
+.pill { border-radius: 99px; background: #2a2040; color: var(--fg); font-weight: 600; min-height: 44px; padding: 0 24px; border: none; box-shadow: none; outline: none; }
+.pill:active { background: #4a3f63; }
+.pill.go { background: var(--accent); color: #0a0614; }
+.pill.bad { background: #ff6b85; color: #0a0614; }
+.pill:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.round { min-width: 48px; min-height: 48px; border-radius: 99px; background: #2a2040; }
+.act { font-size: 12px; font-weight: 500; }
+
+/* home */
+.shade-over { background-image: linear-gradient(to bottom, rgb(8 4 16 / 0.35), transparent 22%, transparent 62%, rgb(8 4 16 / 0.55)); }
+.clock { font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 46px; text-shadow: 0 1px 10px rgb(0 0 0 / 0.35); }
+.date { font-weight: 500; text-shadow: 0 1px 4px rgb(0 0 0 / 0.6); }
+.dock { border-radius: 26px; background: rgb(14 9 25 / 0.55); }
+.pdot { min-width: 7px; min-height: 7px; border-radius: 9px; background: rgb(255 255 255 / 0.45); }
+.pdot.on { min-width: 20px; background: #fff; }
+
+/* pages of the shell's own */
+.sheetish { background: #0c0717; }
+.find { border-radius: 99px; background: #2a2040; min-height: 50px; padding: 0 16px; font-size: 16px; border: none; box-shadow: none; outline: none; }
+.find > text { color: var(--fg); }
+
+/* the keyboard */
+.keys { background: #0e0919; border-top: 1px solid rgb(240 234 250 / 0.14); padding: 0 4px; }
+.key { border-radius: 8px; background: #2a2040; font-size: 20px; min-height: 0; min-width: 0; padding: 0; }
+.key.w { background: #3a2e57; font-size: 14px; font-weight: 600; }
+.key.sp { font-size: 13px; color: #b0aabd; }
+.key.go { background: var(--accent); color: #0a0614; }
+.key.on { background: #fff; color: #0a0614; }
+.key.down { background: #6b5b91; }
+.word { font-size: 15px; }
+
+/* menus, sheets, words */
+.scrim { background: rgb(6 3 12 / 0.62); }
+.menu { padding: 6px; border-radius: 20px; background: var(--surface-2); border: 1px solid rgb(240 234 250 / 0.14); box-shadow: 0 16px 40px rgb(0 0 0 / 0.55); }
+.menu .bare { min-height: 46px; padding: 0 12px; border-radius: 14px; font-weight: 500; }
+.menu .bare:active { background: #2a2040; }
+.menu .bad { color: #ff6b85; }
+.sheet { padding: 0 18px 36px; border-radius: 28px 28px 0 0; background: var(--surface-2); }
+.toast { min-height: 52px; padding: 0 8px 0 18px; border-radius: 18px; background: #f5f2fa; color: #0a0614; font-weight: 500; margin: 0 14px 116px; }
+.toast .bare { min-height: 38px; padding: 0 12px; border-radius: 12px; background: #ded7ea; font-weight: 700; }
+
+.qs { min-height: 58px; padding: 0 14px; border-radius: 22px; background: var(--surface-2); }
+.qs .sub { color: #b0aabd; }
+.qs.on { background: var(--accent); color: #0a0614; }
+.qs.on .sub { color: #2f3b0b; }
+.tile.group { background: rgb(255 255 255 / 0.2); }
+.aim { outline: 3px solid #fff; outline-offset: -4px; border-radius: 26px; }
+.zone { min-height: 58px; border-radius: 20px; background: #0e0919; border: 1px solid rgb(240 234 250 / 0.14); font-weight: 600; }
+.zone.hot { background: #fff; color: #0a0614; }
+.zone.bad.hot { background: #ff6b85; }

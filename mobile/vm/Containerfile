@@ -1,0 +1,6 @@
+# The virtual arm64 machine that installs and starts the phone's image on this
+# computer (scripts/vm.sh). Emulated: there's no /dev/kvm in a wadspace.
+FROM registry.fedoraproject.org/fedora:44@sha256:cb3bd21415bd82a2fae1a9379f3f972fa8e78d460c9f86101274d13230dd6fd6
+RUN dnf -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs install \
+      qemu-system-aarch64-core qemu-img e2fsprogs gdisk android-tools openssh-clients cpio python3 \
+    && dnf clean all && rm -rf /var/cache/libdnf5 /var/log/dnf5.log*

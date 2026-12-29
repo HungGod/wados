@@ -88,6 +88,8 @@
       e.preventDefault();
       const text = form.querySelector('input').value.trim();
       if (!text) return;
+      // A phone's keyboard goes with the field, not with the page.
+      document.activeElement?.blur();
       if (!post({ do: 'go', to: text })) location.href = target(text, form.dataset.template || '');
     });
   }

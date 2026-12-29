@@ -1,0 +1,53 @@
+#!/bin/sh
+# PID 1 of WadOS Mobile's rescue image: storage read-only, and adb over USB
+# with the phone's own USB identity (so WadOS gives it back to the same
+# wadspace). It mounts none of the phone's partitions.
+export PATH=/bin:/sbin HOME=/root LD_LIBRARY_PATH=/lib/aarch64-linux-gnu/android
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm /tmp /run
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /tmp
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+mount -t configfs configfs /sys/kernel/config
+echo 1 > /sys/class/devcoredump/disabled 2>/dev/null
+say() { echo "wados-rescue: $*" | tee -a /tmp/rescue.log > /dev/tty0; }
+
+# In the boot stage: hand over to the installed system. It comes back only if it can't.
+[ -x /boot-start ] && /boot-start
+
+# Every disk and partition refuses writes from here on, as they appear.
+readonly_disks() {
+    for d in /dev/sd* /dev/mmcblk*; do
+        [ -b "$d" ] && [ "$(blockdev --getro "$d")" = 0 ] && blockdev --setro "$d"
+    done
+}
+( i=0; while [ $i -lt 60 ]; do readonly_disks; i=$((i + 1)); sleep 1; done ) &
+
+G=/sys/kernel/config/usb_gadget/g1
+mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ffs.adb
+echo 0x22b8 > $G/idVendor
+echo 0x2e81 > $G/idProduct
+cat /etc/usb-serial > $G/strings/0x409/serialnumber
+echo motorola > $G/strings/0x409/manufacturer
+echo "moto g play WadOS rescue" > $G/strings/0x409/product
+echo adb > $G/configs/c.1/strings/0x409/configuration
+echo 500 > $G/configs/c.1/MaxPower
+ln -s $G/functions/ffs.adb $G/configs/c.1/
+mkdir -p /dev/usb-ffs/adb
+mount -t functionfs adb /dev/usb-ffs/adb
+( while :; do adbd >> /tmp/adbd.log 2>&1; echo "adbd exited $?" >> /tmp/adbd.log; sleep 1; done ) &
+
+i=0
+while [ $i -lt 30 ]; do
+    udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
+    [ -n "$udc" ] && [ -e /dev/usb-ffs/adb/ep1 ] && echo "$udc" > $G/UDC && break
+    i=$((i + 1)); sleep 1
+done
+say "USB ${udc:-has no controller}, storage read-only. Hold Power to leave."
+
+# Nobody came (/tmp/keep is made by the first adb command): back to Android.
+( sleep 900; [ -e /tmp/keep ] || { sync; reboot -f; } ) &
+# /tmp/next: scripts/ram.sh starts the whole system from RAM.
+while :; do [ -x /tmp/next ] && exec /tmp/next; sleep 2; done

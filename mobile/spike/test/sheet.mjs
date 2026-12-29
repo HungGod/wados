@@ -1,0 +1,3 @@
+// node sheet.mjs out pic pic ...: side by side at half size
+import {page,sleep} from './cdp.mjs';import {readFileSync} from 'fs';const [o,...f]=process.argv.slice(2),P='/tmp/claude-1000/s/261110487722/scratchpad/pics/';
+const p=await page({w:f.length*370,h:810,dpr:1,touch:false});await p.ev(`document.documentElement.innerHTML='<body style="margin:0;background:#888;display:flex;gap:10px;height:810px;overflow:hidden">'+${JSON.stringify(f.map(x=>`<img style="width:360px;height:800px;object-fit:contain" src="data:image/png;base64,${readFileSync(P+x+'.png').toString('base64')}">`).join(''))}`);await sleep(400);await p.shot(o);process.exit()

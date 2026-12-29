@@ -60,11 +60,15 @@ wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+# Waiting on a file descriptor in GLib's loop.
+glib-unix = "0.22"
 gdk4-wayland = { version = "0.11", features = ["v4_20"] }
 # GApplicationCommandLine's print_literal (GLib 2.80; Fedora 44 has 2.86): WadBrowser
 # answers a launch that handed its arguments over.
 gio = { version = "0.22", features = ["v2_80"] }
 gtk4-layer-shell = { version = "0.8", features = ["v1_3"] }
+# The phone shell's Wayland server (its protocols only: GTK draws the windows).
+smithay = { version = "0.7", default-features = false, features = ["wayland_frontend"] }
 
 # WadBrowser (the Cactus fork, MPL-2.0: crates/wadbrowser-*, apps/wadbrowser).
 wadbrowser-core = { path = "crates/wadbrowser-core" }
@@ -98,6 +102,13 @@ strip = "debuginfo"
 debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
+# Drawing an SVG wallpaper takes seconds without.
+[profile.dev.package.resvg]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
 
 # The binaries that go into the wadspace base image (WadBrowser, the
 # clipboard bridge, wadspaces-session): fast to start, small.

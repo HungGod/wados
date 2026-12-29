@@ -402,12 +402,19 @@ impl Address {
         let icon = wad_gtk::Icon::new("globe", 13);
         let logo = wad_gtk::icon::Svg::new(LOGO, 15, 15);
         let host = gtk::Label::builder().css_classes(["wb-addr-host"]).build();
+        if wad_gtk::phone::is() {
+            // A narrow window: it's cut short, not the window made wider.
+            host.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+        }
         let rest = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["wb-addr-rest"])
             .xalign(0.0)
             .build();
         let placeholder = gtk::Label::builder().css_classes(["wb-addr-placeholder"]).build();
+        if wad_gtk::phone::is() {
+            placeholder.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        }
         let inner = gtk::Box::builder().spacing(7).halign(gtk::Align::Center).build();
         inner.append(&logo);
         inner.append(&icon);
@@ -447,7 +454,8 @@ impl Address {
         self.placeholder.set_visible(newtab);
         self.placeholder.set_label(placeholder);
         self.host.set_visible(!newtab);
-        self.rest.set_visible(!newtab);
+        // A phone has room for the site only.
+        self.rest.set_visible(!newtab && !wad_gtk::phone::is());
         if newtab {
             return;
         }
@@ -546,6 +554,45 @@ impl CodeBar {
 }
 
 // ------------------------------------------------------------ the header bar
+
+/// A phone's bar at the bottom, where a thumb is: back, forward, a new tab,
+/// the tabs (how many) and the menu.
+pub(super) struct HandBar {
+    pub root: gtk::Box,
+    pub new_tab: gtk::Button,
+    pub tabs: gtk::Button,
+    count: gtk::Label,
+}
+
+impl HandBar {
+    /// Takes the header's own buttons down to it.
+    pub fn new(header: &Header) -> HandBar {
+        let root = gtk::Box::builder().homogeneous(true).css_classes(["wb-hand"]).build();
+        for b in [&header.back, &header.forward, &header.menu] {
+            if let Some(p) = b.parent().and_downcast::<gtk::Box>() {
+                p.remove(b);
+            }
+        }
+        let new_tab = icon_button("plus", 24, "New tab");
+        let count = gtk::Label::builder()
+            .css_classes(["wb-count"])
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .build();
+        let tabs = gtk::Button::builder().child(&count).css_classes(["wb-hb"]).tooltip_text("Tabs").build();
+        tabs.update_property(&[gtk::accessible::Property::Label("Tabs")]);
+        root.append(&header.back);
+        root.append(&header.forward);
+        root.append(&new_tab);
+        root.append(&tabs);
+        root.append(&header.menu);
+        HandBar { root, new_tab, tabs, count }
+    }
+
+    pub fn sync(&self, tabs: i32) {
+        self.count.set_label(&tabs.to_string());
+    }
+}
 
 /// The header bar (`.headerbar`) and what's on it.
 pub(super) struct Header {

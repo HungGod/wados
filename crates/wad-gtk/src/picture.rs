@@ -157,6 +157,76 @@ fn draw_cover(s: &gtk::Snapshot, p: &Path, dest: &graphene::Rect, scale: f32) {
     s.pop();
 }
 
+/// A picture covering a size exactly, as a phone keeps it: only the part that's shown.
+type Cut = (PathBuf, i32, i32, Option<(std::time::SystemTime, u64)>);
+
+thread_local! {
+    static CUTS: RefCell<HashMap<Cut, Option<gdk::Texture>>> = RefCell::default();
+    static WAITING: RefCell<HashMap<Cut, Vec<glib::WeakRef<gtk::Widget>>>> = RefCell::default();
+}
+
+/// `p` covering `w` × `h` pixels, on a phone: made on a thread of its own, as
+/// a wallpaper takes longer than a frame there. None until it is; then `who`
+/// is drawn again.
+fn cut(p: &Path, w: i32, h: i32, who: &gtk::Widget) -> Option<gdk::Texture> {
+    let stamp = std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let key: Cut = (p.to_path_buf(), w.clamp(1, 4096), h.clamp(1, 4096), stamp);
+    if let Some(t) = CUTS.with(|c| c.borrow().get(&key).cloned()) {
+        return t;
+    }
+    let first = WAITING.with(|m| {
+        let mut m = m.borrow_mut();
+        let l = m.entry(key.clone()).or_default();
+        l.push(who.downgrade());
+        l.len() == 1
+    });
+    if first {
+        glib::spawn_future_local(async move {
+            let k = key.clone();
+            let made = gtk::gio::spawn_blocking(move || cut_now(&k.0, k.1, k.2)).await.ok().flatten();
+            CUTS.with(|c| {
+                let mut c = c.borrow_mut();
+                if c.len() >= CACHE_MAX {
+                    c.clear();
+                }
+                c.insert(key.clone(), made);
+            });
+            let who = WAITING.with(|m| m.borrow_mut().remove(&key)).unwrap_or_default();
+            who.iter().filter_map(glib::WeakRef::upgrade).for_each(|w| w.queue_draw());
+        });
+    }
+    None
+}
+
+fn cut_now(p: &Path, w: i32, h: i32) -> Option<gdk::Texture> {
+    use resvg::{tiny_skia, usvg};
+    let (fw, fh) = (w as f32, h as f32);
+    if is_svg(p) {
+        let text = std::fs::read_to_string(p).ok()?;
+        let tree = usvg::Tree::from_str(&text, &usvg::Options::default()).ok()?;
+        let (sw, sh) = (tree.size().width(), tree.size().height());
+        let k = (fw / sw).max(fh / sh);
+        let at = tiny_skia::Transform::from_scale(k, k).post_translate((fw - sw * k) / 2.0, (fh - sh * k) / 2.0);
+        let mut pm = tiny_skia::Pixmap::new(w as u32, h as u32)?;
+        resvg::render(&tree, at, &mut pm.as_mut());
+        let bytes = glib::Bytes::from_owned(pm.take());
+        let format = gdk::MemoryFormat::R8g8b8a8Premultiplied;
+        return Some(gdk::MemoryTexture::new(w, h, format, &bytes, w as usize * 4).upcast());
+    }
+    use gtk::gdk_pixbuf::Pixbuf;
+    let (_, pw, ph) = Pixbuf::file_info(p)?;
+    // Sideways ones are turned after, so it's wide enough either way up.
+    let k = (fw / pw.min(ph) as f32).max(fh / pw.min(ph) as f32).min(1.0);
+    let pb = Pixbuf::from_file_at_scale(p, ((pw as f32 * k).ceil() as i32).max(1), -1, true).ok()?;
+    let pb = pb.apply_embedded_orientation().unwrap_or(pb);
+    let k = (fw / pb.width() as f32).max(fh / pb.height() as f32);
+    let (cw, ch) = ((fw / k).floor().max(1.0) as i32, (fh / k).floor().max(1.0) as i32);
+    let pb = pb.new_subpixbuf((pb.width() - cw) / 2, (pb.height() - ch) / 2, cw.min(pb.width()), ch.min(pb.height()));
+    let format = if pb.has_alpha() { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
+    let bytes = pb.read_pixel_bytes();
+    Some(gdk::MemoryTexture::new(pb.width(), pb.height(), format, &bytes, pb.rowstride() as usize).upcast())
+}
+
 /// A colour as CSS gives it ("#123456", "rgb(…)").
 fn color(value: &str) -> Option<gdk::RGBA> {
     gdk::RGBA::parse(value).ok()
@@ -222,7 +292,14 @@ mod imp {
                             None => bounds,
                         };
                         s.push_clip(&bounds);
-                        draw_cover(s, &p, &dest, scale);
+                        if crate::phone::is() {
+                            let px = |v: f32| (v * scale).round() as i32;
+                            if let Some(t) = cut(&p, px(dest.width()), px(dest.height()), w.upcast_ref()) {
+                                s.append_texture(&t, &dest);
+                            }
+                        } else {
+                            draw_cover(s, &p, &dest, scale);
+                        }
                         s.pop();
                     }
                 }

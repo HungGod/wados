@@ -1,0 +1,66 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+#
+# A wadspace on a phone (images/base's svc-de is a computer's: a labwc of its
+# own in one window). Here its apps are windows on the phone's compositor
+# themselves, so the phone's keyboard, scale and gestures reach them. They
+# still get only the socket wadd has the compositor serve this wadspace alone
+# (wp_security_context_v1), mounted at /run/wadspaces-display.
+#
+# Its home screen (wadspaces-home) is the wadspace: closing it ends it.
+
+DISPLAY_DIR=/run/wadspaces-display
+RUNTIME="${XDG_RUNTIME_DIR:-/config/.XDG}"
+# wadd's names for "its desktop is up" (backend.rs's DESKTOP_UP): a live
+# process, and a wayland-N in its runtime dir that answers.
+PID_FILE=/run/wadspaces-labwc.pid
+HERE="${RUNTIME}/wayland-0"
+
+answers() {
+    [[ -S "$1" ]] && s6-setuidgid abc python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$1" 2> /dev/null
+}
+find_socket() {
+    local s
+    for s in "${DISPLAY_DIR}"/wayland-*; do
+        answers "${s}" && { echo "${s}"; return; }
+    done
+}
+
+ln -sfn "${DISPLAY_DIR}" /run/wadspaces-current
+rm -f "${PID_FILE}"
+echo "[svc-de] waiting for the phone's screen in ${DISPLAY_DIR}"
+until SOCKET="$(find_socket)" && [[ -n "${SOCKET}" ]]; do sleep 0.5; done
+echo "[svc-de] drawing on ${SOCKET}"
+ln -sfn "${SOCKET}" "${HERE}"
+
+for _ in $(seq 20); do [[ -S "${RUNTIME}/bus" ]] && break; sleep 0.25; done
+export DBUS_SESSION_BUS_ADDRESS="unix:path=${RUNTIME}/bus" WAYLAND_DISPLAY=wayland-0
+unset DISPLAY
+# What an app started over D-Bus gets.
+s6-setuidgid abc dbus-update-activation-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR 2> /dev/null
+
+cd "${HOME}" || exit 1
+ulimit -c 0
+# With what it opens as it starts (wadspaces-layout's hook), else its only app:
+# wadspaces-home runs this once it's on the screen, to be behind it.
+s6-setuidgid abc wadspaces-home sh -c '
+    started=
+    for hook in /etc/wadspaces/autostart.d/*.sh; do
+        [ -f "${hook}" ] && . "${hook}" && started=1
+    done
+    set -- "${DESKTOP_DIR:-${HOME}/Desktop}"/*.desktop
+    [ -z "${started}" ] && [ $# -eq 1 ] && [ -f "$1" ] && gio launch "$1"' &
+HOME_PID=$!
+echo "${HOME_PID}" > "${PID_FILE}"
+trap 'kill -TERM "${HOME_PID}" 2> /dev/null' TERM
+
+while kill -0 "${HOME_PID}" 2> /dev/null; do wait "${HOME_PID}"; done
+rm -f "${PID_FILE}"
+# The home screen was closed: the wadspace is done. Or the phone's screen went
+# away under it (its compositor restarted): s6 runs this again, which waits.
+if answers "${SOCKET}"; then
+    echo "[svc-de] its home screen was closed; stopping the wadspace"
+    exec /run/s6/basedir/bin/halt
+fi
+echo "[svc-de] the phone's screen went away; waiting for it again"
+sleep 2

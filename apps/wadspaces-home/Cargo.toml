@@ -1,0 +1,15 @@
+[package]
+name = "wadspaces-home"
+description = "A wadspace's home screen on a phone: its apps, over its wallpaper (mobile/wadspace)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gio.workspace = true
+gtk.workspace = true
+wad-gtk.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
