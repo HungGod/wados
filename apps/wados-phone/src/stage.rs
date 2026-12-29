@@ -104,6 +104,8 @@ mod imp {
         pub(super) tick: RefCell<Option<gtk::TickCallbackId>>,
         pub(super) sized: RefCell<Option<Box<dyn Fn()>>>,
         pub(super) size: std::cell::Cell<(i32, i32)>,
+        /// It's as high as what's on it.
+        pub(super) fits: std::cell::Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -123,10 +125,15 @@ mod imp {
 
     impl WidgetImpl for Stage {
         fn request_mode(&self) -> gtk::SizeRequestMode {
-            gtk::SizeRequestMode::ConstantSize
+            if self.fits.get() { gtk::SizeRequestMode::HeightForWidth } else { gtk::SizeRequestMode::ConstantSize }
         }
 
-        fn measure(&self, o: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
+        fn measure(&self, o: gtk::Orientation, wide: i32) -> (i32, i32, i32, i32) {
+            if self.fits.get() {
+                let all = self.children.borrow();
+                let n = all.iter().map(|c| c.w.measure(o, wide)).fold((0, 0), |a, m| (a.0.max(m.0), a.1.max(m.1)));
+                return (n.0, n.1, -1, -1);
+            }
             // What's on it takes the room there is; it never asks for more.
             let nat = self.children.borrow().iter().map(|c| c.w.measure(o, -1).1).max().unwrap_or(0);
             (0, nat, -1, -1)
@@ -212,6 +219,13 @@ impl Stage {
     pub fn new() -> Self {
         let s: Self = glib::Object::builder().build();
         s.set_overflow(gtk::Overflow::Hidden);
+        s
+    }
+
+    /// One that's as high as what's on it, for a list.
+    pub fn fitting() -> Self {
+        let s = Self::new();
+        s.imp().fits.set(true);
         s
     }
 

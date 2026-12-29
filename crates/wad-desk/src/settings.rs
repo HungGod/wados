@@ -66,7 +66,9 @@ impl Default for Power {
     fn default() -> Self {
         // Never suspended by itself: a WadSpaces machine streams, and a
         // stream isn't the keyboard's or the mouse's activity.
-        Self { blank_min: 5, suspend_min: 0, lid: Lid::Suspend }
+        // A phone's screen goes off sooner: it's in a hand or a pocket.
+        let phone = std::env::var("WADOS_PHONE").is_ok_and(|v| v == "1");
+        Self { blank_min: if phone { 1 } else { 5 }, suspend_min: 0, lid: Lid::Suspend }
     }
 }
 

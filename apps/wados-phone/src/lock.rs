@@ -1,0 +1,424 @@
+//! The lock screen: the time and what has come in, and then the PIN (or a
+//! password). It's this program's own, drawn over everything it draws, and no
+//! app gets a finger or a key while it's there. The shell starts locked, so one
+//! that ended and came back doesn't let anyone in.
+//!
+//! PAM says whether it's the right one (`/etc/pam.d/wados-lock`,
+//! `WADOS_PAM_SERVICE` for another), on a thread of its own: it takes its time.
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use gtk::glib;
+use gtk::prelude::*;
+use wad_desk::settings::Settings;
+use wad_gtk::Icon;
+use wad_gtk::picture::Picture;
+
+use crate::drag::drag;
+use crate::look::{clear, col, label, plain, row};
+use crate::phone::Phone;
+use crate::stage::{MS, Pos, Stage};
+
+/// The longest PIN or password it takes.
+const LONGEST: usize = 128;
+
+/// How long the next try waits after `wrong` wrong ones, in seconds.
+fn wait(wrong: u32) -> i64 {
+    match wrong {
+        0..=4 => 0,
+        5 => 30,
+        6 => 60,
+        7 => 300,
+        _ => 900,
+    }
+}
+
+/// The seconds left to wait at `now`. A clock that was set back can't make it longer than it was.
+fn left(wrong: u32, until: i64, now: i64) -> i64 {
+    (until - now).clamp(0, wait(wrong))
+}
+
+fn now() -> i64 {
+    glib::real_time() / 1_000_000
+}
+
+fn check(typed: &str) -> bool {
+    // For a test, in a build that isn't for a phone.
+    #[cfg(debug_assertions)]
+    if let Ok(pin) = std::env::var("WADOS_TEST_PIN") {
+        return typed == pin;
+    }
+    let service = std::env::var("WADOS_PAM_SERVICE").unwrap_or_else(|_| "wados-lock".into());
+    let who = glib::user_name().to_string_lossy().into_owned();
+    wad_desk::pam::check(&service, &who, typed).map_err(|e| tracing::info!("not unlocked: {e}")).is_ok()
+}
+
+pub struct Lock {
+    phone: Weak<Phone>,
+    pub widget: gtk::Overlay,
+    wall: Picture,
+    stage: Stage,
+    front: gtk::Box,
+    time: gtk::Label,
+    date: gtk::Label,
+    notes: gtk::Box,
+    pad: gtk::Box,
+    dots: gtk::Label,
+    say: gtk::Label,
+    digits: gtk::Grid,
+    entry: gtk::Entry,
+    other: gtk::Button,
+    pin: RefCell<String>,
+    on: Cell<bool>,
+    /// The PIN's side is up.
+    asks: Cell<bool>,
+    /// A password is typed, not a PIN.
+    words: Cell<bool>,
+    busy: Cell<bool>,
+    /// It never locks (WADOS_NO_LOCK: a test).
+    never: bool,
+}
+
+impl Lock {
+    pub fn new(me: &Weak<Phone>) -> Self {
+        let wall = Picture::new(&wad_model::Wallpaper::Empty, 0.0);
+        let stage = Stage::new();
+        let widget = gtk::Overlay::builder().child(&wall).css_classes(["lock"]).build();
+        widget.add_overlay(&row(0, "lock-dim"));
+        widget.add_overlay(&stage);
+
+        let front = col(0, "");
+        front.set_margin_top(86);
+        front.set_margin_start(16);
+        front.set_margin_end(16);
+        let (time, date) = (label("", "clock big"), label("", "date"));
+        let notes = col(8, "");
+        notes.set_margin_top(28);
+        notes.set_vexpand(true);
+        let hint = label("Swipe up to unlock", "date small");
+        hint.set_margin_bottom(44);
+        for w in [time.upcast_ref::<gtk::Widget>(), date.upcast_ref(), notes.upcast_ref(), hint.upcast_ref()] {
+            front.append(w);
+        }
+        stage.add(&front, Pos::FULL);
+
+        let pad = col(0, "");
+        pad.set_margin_start(16);
+        pad.set_margin_end(16);
+        pad.set_margin_bottom(40);
+        let say = label("Enter your PIN", "h2");
+        say.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        say.set_wrap(true);
+        say.set_justify(gtk::Justification::Center);
+        say.set_margin_top(110);
+        let dots = label("", "pin");
+        dots.set_size_request(-1, 44);
+        dots.set_margin_top(10);
+        let entry = gtk::Entry::builder()
+            .css_classes(["find"])
+            .visibility(false)
+            .max_length(LONGEST as i32)
+            .placeholder_text("Password")
+            .margin_top(20)
+            .visible(false)
+            .build();
+        let weak = me.clone();
+        entry.connect_activate(move |e| {
+            if let Some(me) = weak.upgrade() {
+                me.lock.enter(&me, e.text().to_string());
+            }
+        });
+        let digits = gtk::Grid::builder()
+            .column_homogeneous(true)
+            .row_spacing(12)
+            .column_spacing(18)
+            .halign(gtk::Align::Center)
+            .margin_top(20)
+            .build();
+        let key = |face: &gtk::Widget, name: &str, class: &str, f: fn(&Lock, &Rc<Phone>)| {
+            let c = gtk::CenterBox::builder().center_widget(face).css_classes(["pinkey"]).build();
+            class.split_whitespace().for_each(|k| c.add_css_class(k));
+            let weak = me.clone();
+            plain(&c, name, move |_| {
+                if let Some(me) = weak.upgrade() {
+                    f(&me.lock, &me);
+                }
+            })
+        };
+        for d in 1..=10u8 {
+            let c = char::from(b'0' + d % 10);
+            let b = gtk::CenterBox::builder().center_widget(&label(&c.to_string(), "")).css_classes(["pinkey"]).build();
+            let weak = me.clone();
+            let b = plain(&b, &c.to_string(), move |_| {
+                if let Some(me) = weak.upgrade() {
+                    me.lock.digit(c);
+                }
+            });
+            let i = i32::from(d) - 1;
+            let (x, y) = if d == 10 { (1, 3) } else { (i % 3, i / 3) };
+            digits.attach(&b, x, y, 1, 1);
+        }
+        let del = key(Icon::new("delete", 24).upcast_ref(), "Delete", "side", |l, _| {
+            l.pin.borrow_mut().pop();
+            l.draw_dots();
+        });
+        let ok = key(Icon::new("check", 26).upcast_ref(), "Unlock", "go", |l, me| {
+            let p = l.pin.borrow().clone();
+            l.enter(me, p);
+        });
+        digits.attach(&del, 0, 3, 1, 1);
+        digits.attach(&ok, 2, 3, 1, 1);
+        let weak = me.clone();
+        let other = gtk::Button::builder().css_classes(["bare", "strong"]).margin_top(22).height_request(44).build();
+        other.connect_clicked(move |_| {
+            if let Some(me) = weak.upgrade() {
+                me.lock.words.set(!me.lock.words.get());
+                me.lock.show_way(&me);
+            }
+        });
+        for w in [
+            say.upcast_ref::<gtk::Widget>(),
+            dots.upcast_ref(),
+            entry.upcast_ref(),
+            digits.upcast_ref(),
+            other.upcast_ref(),
+        ] {
+            pad.append(w);
+        }
+        stage.add(&pad, Pos::GONE);
+        Self::gestures(me, &widget);
+        Self {
+            phone: me.clone(),
+            widget,
+            wall,
+            stage,
+            front,
+            time,
+            date,
+            notes,
+            pad,
+            dots,
+            say,
+            digits,
+            entry,
+            other,
+            pin: RefCell::default(),
+            on: Cell::new(false),
+            asks: Cell::new(false),
+            words: Cell::new(false),
+            busy: Cell::new(false),
+            never: std::env::var_os("WADOS_NO_LOCK").is_some(),
+        }
+    }
+
+    fn gestures(me: &Weak<Phone>, w: &gtk::Overlay) {
+        let (a, b) = (me.clone(), me.clone());
+        let on = Rc::new(Cell::new(false));
+        let (o0, o1) = (on.clone(), on.clone());
+        drag(
+            w,
+            gtk::PropagationPhase::Capture,
+            move |_, _| {
+                o0.set(false);
+                true
+            },
+            move |d| {
+                let Some(me) = a.upgrade() else { return false };
+                let l = &me.lock;
+                let way = if l.asks.get() { d.dy } else { -d.dy };
+                if way > 10.0 && way > d.dx.abs() {
+                    o1.set(true);
+                }
+                if o1.get() && !l.asks.get() {
+                    let f = (way / 260.0).clamp(0.0, 1.0);
+                    l.stage.set(&l.front, Pos { y: d.dy.min(0.0) * 0.6, o: 1.0 - f, ..Pos::FULL });
+                }
+                o1.get()
+            },
+            move |d, whole| {
+                let Some(me) = b.upgrade().filter(|_| on.get()) else { return };
+                let asks = me.lock.asks.get();
+                let way = if asks { d.dy } else { -d.dy };
+                me.lock.ask(&me, asks != (whole && way > 90.0));
+            },
+        );
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on.get()
+    }
+
+    /// Locks it, at once.
+    pub fn lock(&self, me: &Rc<Phone>) {
+        if self.never || self.on.replace(true) {
+            return self.draw();
+        }
+        me.put_away();
+        me.keys_down();
+        self.ask(me, false);
+        self.draw();
+        me.root.set(&self.widget, Pos::FULL);
+        me.changed();
+    }
+
+    fn unlock(&self, me: &Rc<Phone>) {
+        self.on.set(false);
+        self.entry.set_text("");
+        me.keys_down();
+        me.root.glide(&self.widget, Pos { y: -me.size().1, ..Pos::GONE }, MS);
+        me.changed();
+    }
+
+    /// The PIN's side, or the front.
+    fn ask(&self, me: &Rc<Phone>, asks: bool) {
+        self.asks.set(asks);
+        self.pin.borrow_mut().clear();
+        self.draw_dots();
+        self.entry.set_text("");
+        if asks {
+            self.words.set(false);
+            self.stage.set(&self.pad, Pos { y: 60.0, o: 0.0, ..Pos::FULL });
+            self.stage.glide(&self.pad, Pos::FULL, 260.0);
+            let h = me.size().1;
+            self.stage.glide(&self.front, Pos { y: -h * 0.3, o: 0.0, ..Pos::GONE }, 220.0);
+            self.show_way(me);
+            self.count();
+        } else {
+            me.keys_down();
+            self.stage.glide(&self.pad, Pos { y: 60.0, o: 0.0, ..Pos::GONE }, 180.0);
+            self.stage.glide(&self.front, Pos::FULL, 260.0);
+        }
+    }
+
+    /// The PIN's keys, or a field and the keyboard.
+    fn show_way(&self, me: &Rc<Phone>) {
+        let words = self.words.get();
+        self.digits.set_visible(!words);
+        self.dots.set_visible(!words);
+        self.entry.set_visible(words);
+        self.other.set_label(if words { "Use the PIN keys" } else { "Use letters" });
+        self.say.set_label(if words { "Enter your password" } else { "Enter your PIN" });
+        if words {
+            me.keys_for(&self.entry, false);
+        } else {
+            me.keys_down();
+        }
+    }
+
+    fn digit(&self, c: char) {
+        if self.busy.get() || self.pin.borrow().len() >= LONGEST {
+            return;
+        }
+        self.pin.borrow_mut().push(c);
+        self.draw_dots();
+    }
+
+    fn draw_dots(&self) {
+        self.dots.set_label(&"\u{25cf}".repeat(self.pin.borrow().len().min(16)));
+    }
+
+    fn enter(&self, me: &Rc<Phone>, typed: String) {
+        if typed.is_empty() || self.busy.get() || self.waits(me) > 0 {
+            return;
+        }
+        self.busy.set(true);
+        self.say.set_label("Checking");
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || tx.send_blocking(check(&typed)));
+        let weak = me.weak();
+        glib::spawn_future_local(async move {
+            // A check that fell over isn't a yes.
+            let ok = rx.recv().await.unwrap_or(false);
+            let Some(me) = weak.upgrade() else { return };
+            me.lock.busy.set(false);
+            me.lock.pin.borrow_mut().clear();
+            me.lock.draw_dots();
+            me.lock.entry.set_text("");
+            if ok {
+                me.store.save(|s| (s.wrong, s.wait_until) = (0, 0));
+                return me.lock.unlock(&me);
+            }
+            me.store.save(|s| {
+                s.wrong = s.wrong.saturating_add(1);
+                s.wait_until = now() + wait(s.wrong);
+            });
+            me.lock.say.set_label("That isn\u{2019}t it. Try again");
+            me.lock.shake();
+            me.lock.count();
+        });
+    }
+
+    fn waits(&self, me: &Phone) -> i64 {
+        me.store.saved(|s| left(s.wrong, s.wait_until, now()))
+    }
+
+    /// Says how long there's to wait, for as long as there is.
+    fn count(&self) {
+        let Some(me) = self.phone.upgrade() else { return };
+        let n = self.waits(&me);
+        self.digits.set_sensitive(n == 0);
+        self.entry.set_sensitive(n == 0);
+        if n == 0 {
+            return;
+        }
+        let t = if n > 90 { format!("{} minutes", (n + 59) / 60) } else { format!("{n} seconds") };
+        self.say.set_label(&format!("Too many tries. Wait {t}"));
+        let weak = me.weak();
+        glib::timeout_add_local_once(Duration::from_secs(1), move || {
+            if let Some(me) = weak.upgrade().filter(|me| me.lock.on.get() && me.lock.asks.get()) {
+                me.lock.count();
+                if me.lock.waits(&me) == 0 {
+                    me.lock.say.set_label("Try again");
+                }
+            }
+        });
+    }
+
+    fn shake(&self) {
+        self.stage.set(&self.pad, Pos { x: 18.0, ..Pos::FULL });
+        self.stage.glide(&self.pad, Pos::FULL, 300.0);
+    }
+
+    /// What it says, as it is now.
+    pub fn draw(&self) {
+        let Some(me) = self.phone.upgrade().filter(|_| self.on.get()) else { return };
+        let said =
+            |f: &str| glib::DateTime::now_local().and_then(|d| d.format(f)).map_or_else(|_| String::new(), Into::into);
+        self.time.set_label(&said("%H:%M"));
+        self.date.set_label(&said("%A %-d %B"));
+        self.wall.set_wallpaper(&me.store.home_wallpaper());
+        let weak = me.weak();
+        let n = me.notes.list().len();
+        if Settings::load().lock.notifications {
+            crate::notes::fill(&self.notes, &me.notes, 3, true, move |_| {
+                if let Some(me) = weak.upgrade() {
+                    me.lock.ask(&me, true);
+                }
+            });
+        } else {
+            clear(&self.notes);
+        }
+        let shown = self.notes.observe_children().n_items() as usize;
+        if n > shown {
+            let more = n - shown;
+            let what = if more == 1 { "notification" } else { "notifications" };
+            self.notes.append(&label(&format!("{more} {}{what}", if shown > 0 { "more " } else { "" }), "date small"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrong_ones_make_it_wait() {
+        assert_eq!([0, 4, 5, 6, 7, 99].map(wait), [0, 0, 30, 60, 300, 900]);
+        assert_eq!(left(5, 130, 100), 30);
+        assert_eq!(left(5, 130, 131), 0);
+        assert_eq!(left(5, 130, -9000), 30, "the clock set back");
+        assert_eq!(left(0, 130, 100), 0);
+    }
+}

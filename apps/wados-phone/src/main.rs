@@ -8,19 +8,24 @@
 //! `--window`: in a window of a phone's size, on a computer (else it fills the
 //! screen). `--finger`: the mouse is a finger; always so with `--window`.
 
+mod bus;
 mod desk;
 mod drag;
 mod drawer;
 mod keys;
 mod link;
+mod lock;
 mod look;
 mod names;
+mod notes;
 mod phone;
 mod server;
 mod shade;
+mod sheets;
 mod stage;
 mod store;
 mod switch;
+mod system;
 mod view;
 mod words;
 
@@ -79,20 +84,28 @@ fn start(app: &gtk::Application, windowed: bool, finger: bool) -> Result<Rc<Phon
     // A keyboard that's plugged in types into the app.
     let k = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
     let (a, b) = (Rc::downgrade(&p), Rc::downgrade(&p));
-    k.connect_key_pressed(move |_, _, code, _| match a.upgrade().filter(|p| p.types()) {
-        Some(p) => {
-            p.handle.with(|s| s.key(code, true));
-            glib::Propagation::Stop
+    k.connect_key_pressed(move |_, sym, code, _| {
+        let Some(p) = a.upgrade() else { return glib::Propagation::Proceed };
+        match sym {
+            gdk::Key::PowerOff => p.power_key(true),
+            gdk::Key::AudioRaiseVolume => p.volume_key(true),
+            gdk::Key::AudioLowerVolume => p.volume_key(false),
+            _ if p.types() => p.handle.with(|s| s.key(code, true)),
+            _ => return glib::Propagation::Proceed,
         }
-        None => glib::Propagation::Proceed,
+        glib::Propagation::Stop
     });
-    k.connect_key_released(move |_, _, code, _| {
-        if let Some(p) = b.upgrade().filter(|p| p.types()) {
+    k.connect_key_released(move |_, sym, code, _| {
+        let Some(p) = b.upgrade() else { return };
+        if sym == gdk::Key::PowerOff {
+            p.power_key(false);
+        } else if p.types() {
             p.handle.with(|s| s.key(code, false));
         }
     });
     w.add_controller(k);
     w.present();
+    bus::listen(p.weak());
     Ok(p)
 }
 

@@ -134,9 +134,12 @@ impl MachineFocus {
                 w.name
             )));
         }
-        // Everything else full screen goes to the background.
+        // Everything else full screen goes to the background. On a phone each
+        // is a place of its own beside the others, and its apps would lose
+        // their windows: they stay as they are.
+        let phone = std::env::var("WADOS_PHONE").is_ok_and(|v| v == "1");
         for r in self.runs.states() {
-            if r.id != ws && r.display == Some(SessionDisplay::Screen) {
+            if !phone && r.id != ws && r.display == Some(SessionDisplay::Screen) {
                 self.runs.open(&r.id, SessionDisplay::Background)?;
             }
         }

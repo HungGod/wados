@@ -6,7 +6,8 @@ use std::future::Future;
 use std::rc::Rc;
 
 use gtk::glib;
-use wad_model::{Op, SessionDisplay};
+use wad_model::{Focus, Op, SessionDisplay};
+use wad_proto::FocusRequest;
 use wad_wadd_client::{Failure, Incoming, Wadd};
 
 use crate::store::{Change, Store};
@@ -120,6 +121,37 @@ impl Link {
     /// One edit of a wadspace.
     pub fn op(&self, op: Op) {
         self.ask(move |w| async move { w.op(op).await });
+    }
+
+    /// An edit that makes something: its id (none: it couldn't, and that's said).
+    pub fn make(&self, op: Op, done: impl FnOnce(Option<String>) + 'static) {
+        let store = self.store.clone();
+        self.call(
+            move |w| async move { w.op(op).await },
+            move |r| {
+                done(match r {
+                    Ok(r) => r.created,
+                    Err(e) => {
+                        store.tell(&Change::Toast(e.message));
+                        None
+                    }
+                });
+            },
+        );
+    }
+
+    pub fn undo(&self, id: &str) {
+        let id = id.to_owned();
+        self.ask(move |w| async move { w.undo(&id).await });
+    }
+
+    /// Opens a wadspace, that isn't left for `minutes`.
+    pub fn focus(&self, id: &str, minutes: u32, done: impl FnOnce(Result<(), String>) + 'static) {
+        let req = FocusRequest { ws: id.to_owned(), minutes };
+        self.call(
+            move |w| async move { w.post::<Focus>("/v1/focus", &req).await },
+            move |r| done(r.map(drop).map_err(|e| e.message)),
+        );
     }
 
     pub fn set_wifi(&self, on: bool) {

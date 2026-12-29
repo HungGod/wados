@@ -119,9 +119,11 @@ impl Keys {
     }
 
     /// For a field of the shell's own.
-    pub fn show_own(&self, root: &Stage, e: &gtk::Entry) {
+    pub fn show_own(&self, root: &Stage, e: &gtk::Entry, words: bool) {
         self.own.replace(Some(e.clone()));
-        self.show(root, &Field::default());
+        // A keyboard that's plugged in types into it too.
+        e.grab_focus_without_selecting();
+        self.show(root, &Field { words, before: e.text().into(), ..Field::default() });
     }
 
     /// Into a field of the shell's own; none: it's an app's that's written in.
@@ -288,8 +290,14 @@ impl Keys {
             }
             Do::Return => {
                 let lines = self.field.borrow().lines;
-                if !self.is_own() {
-                    me.handle.with(|s| s.tap_key(RETURN));
+                let own = self.own.borrow().clone();
+                match own {
+                    // What's done with it says whether the keyboard goes.
+                    Some(e) => {
+                        glib::idle_add_local_once(move || e.emit_activate());
+                        return;
+                    }
+                    None => me.handle.with(|s| s.tap_key(RETURN)),
                 }
                 // In one line of text it does the thing, and the keyboard goes.
                 if !lines && self.field.borrow().kind != Kind::Terminal {

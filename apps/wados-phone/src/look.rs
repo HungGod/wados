@@ -28,6 +28,14 @@ pub const PROGRAMS: &[Program] = &[
         run: &["wados-files"],
     },
     Program {
+        key: "builder",
+        name: "Builder",
+        icon: "hammer",
+        colour: "builder",
+        app_id: "io.wados.Builder",
+        run: &["wados-builder"],
+    },
+    Program {
         key: "settings",
         name: "Settings",
         icon: "settings",
@@ -73,6 +81,20 @@ pub fn plain(child: &impl IsA<gtk::Widget>, name: &str, f: impl Fn(&gtk::Button)
     let b = gtk::Button::builder().child(child).css_classes(["bare"]).focus_on_click(false).build();
     b.update_property(&[gtk::accessible::Property::Label(name)]);
     b.connect_clicked(f);
+    b
+}
+
+/// Something to do: a round picture and its name.
+pub fn act(icon: &'static str, name: &str, size: i32) -> gtk::Box {
+    let b = col(5, "act");
+    b.append(
+        &gtk::CenterBox::builder()
+            .center_widget(&Icon::new(icon, size))
+            .css_classes(["round"])
+            .halign(gtk::Align::Center)
+            .build(),
+    );
+    b.append(&label(name, ""));
     b
 }
 

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gtk::glib;
 use serde::{Deserialize, Serialize};
-use wad_model::{JobKind, JobStatus, Library, Phase, RunState, Wadspace, Wallpaper};
-use wad_proto::{Event, WadspaceRun};
+use wad_model::{Focus, JobKind, JobStatus, Library, Phase, RunState, Wadspace, Wallpaper};
+use wad_proto::{Event, NoticeAction, WadspaceRun};
 
 /// Something on a Home screen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -65,6 +65,11 @@ pub struct Saved {
     pub wallpaper: Wallpaper,
     /// The wadspaces that have been put on Home: one taken off it stays off.
     pub met: Vec<String>,
+    /// Notifications come in without a word over what's on the screen.
+    pub quiet: bool,
+    /// The wrong PINs since the last right one, and until when the next waits (seconds).
+    pub wrong: u32,
+    pub wait_until: i64,
 }
 
 impl Default for Saved {
@@ -72,10 +77,13 @@ impl Default for Saved {
         let app = |key: &str| Item::App { key: key.into() };
         Self {
             pages: vec![vec![Item::Clock]],
-            dock: vec![app("files"), app("settings")],
+            dock: vec![app("files"), app("builder"), app("settings")],
             bar_up: false,
             wallpaper: Wallpaper::image("/wallpapers/art/silk.svg"),
             met: vec![],
+            quiet: false,
+            wrong: 0,
+            wait_until: 0,
         }
     }
 }
@@ -218,14 +226,31 @@ pub enum Change {
     Library,
     /// A wadspace that was running isn't.
     Ended(String),
+    /// One is starting, that wasn't running: something asked wadd for it.
+    Started(String),
     /// What a wadspace that's starting is at.
     Step(String, String),
     Radios,
     /// A wadspace's build: how far it is, or how it ended.
     Building(String, f64),
     Built(String, Result<(), String>),
-    /// Something to say.
+    /// Something to say, that the person's own doing brought.
     Toast(String),
+    /// What wadd tells the person.
+    Notice(Box<Notice>),
+    /// A focus began, or is over.
+    Focus,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notice {
+    pub icon: String,
+    pub title: String,
+    pub body: String,
+    pub undo: Option<String>,
+    pub act: Option<NoticeAction>,
+    /// It's said over what's on the screen, too.
+    pub toast: bool,
 }
 
 type Watcher = Rc<dyn Fn(&Change)>;
@@ -236,6 +261,7 @@ pub struct Store {
     /// The wadspaces with an image to run.
     ready: RefCell<HashSet<String>>,
     radios: RefCell<Radios>,
+    focus: RefCell<Option<Focus>>,
     saved: RefCell<Saved>,
     path: PathBuf,
     writing: Cell<bool>,
@@ -263,6 +289,7 @@ impl Store {
             runs: RefCell::default(),
             ready: RefCell::default(),
             radios: RefCell::default(),
+            focus: RefCell::default(),
             saved: RefCell::new(saved),
             path,
             writing: Cell::new(false),
@@ -317,6 +344,11 @@ impl Store {
         self.radios.borrow().clone()
     }
 
+    /// The wadspace that isn't left until its time is up.
+    pub fn focus(&self) -> Option<Focus> {
+        self.focus.borrow().clone().filter(|f| f.until > glib::real_time() / 1000)
+    }
+
     pub fn home_wallpaper(&self) -> Wallpaper {
         self.saved.borrow().wallpaper.clone()
     }
@@ -358,7 +390,11 @@ impl Store {
             }
             Event::Run(r) => {
                 let (id, state) = (r.id.clone(), r.state.clone());
+                let screen = r.display == Some(wad_model::SessionDisplay::Screen);
                 let was = self.runs.borrow_mut().insert(id.clone(), *r).is_some_and(|r| up(&r.state));
+                if !was && screen && state.phase == Phase::Starting {
+                    self.tell(&Change::Started(id.clone()));
+                }
                 if was && !up(&state) {
                     self.tell(&Change::Ended(id));
                 } else if let Some(m) = state.message.filter(|_| state.phase == Phase::Starting) {
@@ -398,7 +434,22 @@ impl Store {
                 }
                 self.tell(&Change::Radios);
             }
-            Event::Notice { title, toast: true, .. } => self.tell(&Change::Toast(title)),
+            Event::Focus { focus } => {
+                if self.focus.replace(focus.clone()) != focus {
+                    self.tell(&Change::Focus);
+                }
+            }
+            Event::Notice { level, title, undo, body, icon, action, toast } => {
+                let icon = icon.unwrap_or_else(|| {
+                    match level {
+                        wad_proto::Level::Error => "circle-alert",
+                        _ => "bell",
+                    }
+                    .into()
+                });
+                let body = body.unwrap_or_default();
+                self.tell(&Change::Notice(Box::new(Notice { icon, title, body, undo, act: action, toast })));
+            }
             _ => {}
         }
     }

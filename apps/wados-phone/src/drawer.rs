@@ -53,10 +53,16 @@ impl Drawer {
         let weak = me.clone();
         tap.connect_pressed(move |_, _, _, _| {
             if let Some(me) = weak.upgrade() {
-                me.keys_for(&me.drawer.find);
+                me.keys_for(&me.drawer.find, false);
             }
         });
         find.add_controller(tap);
+        let weak = me.clone();
+        find.connect_activate(move |_| {
+            if let Some(me) = weak.upgrade() {
+                me.keys_down();
+            }
+        });
         // At the top of the list, a pull down closes it.
         let (a, b, c) = (me.clone(), me.clone(), me.clone());
         let on = Rc::new(Cell::new(false));
@@ -128,6 +134,7 @@ impl Drawer {
     }
 
     fn away(&self, me: &Phone) {
+        me.keys_down();
         me.root.glide(&self.widget, Pos { y: me.size().1, ..Pos::GONE }, if moves(&me.root) { 380.0 } else { 0.0 });
     }
 
@@ -169,6 +176,23 @@ impl Drawer {
         }
         if n == 1 {
             grid.attach(&row(0, ""), 1, 0, 1, 1);
+        }
+        if q.is_empty() {
+            let new = col(8, "cover dash");
+            new.set_size_request(-1, 128);
+            let inner = col(8, "");
+            inner.set_valign(gtk::Align::Center);
+            inner.set_vexpand(true);
+            inner.append(&wad_gtk::Icon::new("plus", 28));
+            inner.append(&label("New wadspace", "strong"));
+            new.append(&inner);
+            let weak = me.weak();
+            let b = plain(&new, "New wadspace", move |_| {
+                if let Some(me) = weak.upgrade() {
+                    me.new_space();
+                }
+            });
+            grid.attach(&b, n % 2, n / 2, 1, 1);
         }
         self.list.append(&grid);
         let programs: Vec<_> = PROGRAMS.iter().filter(|p| has(p.name)).collect();

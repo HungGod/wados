@@ -69,6 +69,7 @@
   - [ ] **The real one** ([SHELL](SHELL.md)), tried on the computer with `scripts/try.sh`, **not yet on the phone**
     - [x] Home (hold, move, group), all wadspaces with search, quick settings (Wi-Fi, Bluetooth), the keyboard, Files and Settings as real windows
     - [x] A wadspace builds and opens, says what it's at, and has its own home screen and apps; the line, the cards, throwing one away, Clear all, the bar and the whole menu
-    - [ ] Lock screen, focus mode, the Builder, New wadspace, wallpaper, what a wadspace may use, notifications, brightness, sound, battery, the Power button
+    - [x] Lock screen, focus mode, the Builder, New wadspace, wallpaper, what a wadspace may use (shown only), notifications, brightness, battery, the Power button
+    - [ ] Sound: the slider and the volume keys are written, not tried (no sound service where it's tested)
     - [ ] In place of Phosh in the image
   - [ ] [Debugging](DEBUGGING.md) on the phone

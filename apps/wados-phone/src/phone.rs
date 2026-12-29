@@ -17,12 +17,15 @@ use crate::drag::drag;
 use crate::drawer::Drawer;
 use crate::keys::Keys;
 use crate::link::Link;
+use crate::lock::Lock;
 use crate::look::{self, Program, label, row};
+use crate::notes::{Note, Notes};
 use crate::server::{Event, Field, Handle, Id};
-use crate::shade::Shade;
+use crate::shade::{Loud, Shade};
 use crate::stage::{MS, Pos, Stage, moves};
 use crate::store::{Change, Store};
 use crate::switch::Switcher;
+use crate::system::System;
 use crate::view::View;
 use crate::words::Words;
 
@@ -72,6 +75,8 @@ pub struct Space {
     wait: gtk::Box,
     /// It opens once it's built.
     building: Cell<bool>,
+    /// It opens to be focused in, for so long.
+    minutes: Cell<u32>,
     pub apps: RefCell<Vec<Rc<App>>>,
     /// The one that's shown: 0 its home screen, then its apps.
     pub cur: Cell<usize>,
@@ -113,6 +118,16 @@ pub struct Phone {
     pub shade: Shade,
     pub keys: Keys,
     pub words: Words,
+    pub lock: Lock,
+    pub loud: Loud,
+    pub notes: Rc<Notes>,
+    pub sys: Rc<System>,
+    /// What's there when the screen is off: nothing, and it takes every finger.
+    dark: gtk::Box,
+    /// When it was last used (µs).
+    used: Cell<i64>,
+    /// The Power button is down: what it does if it stays so. None inside: that's done.
+    power: RefCell<Option<Option<glib::SourceId>>>,
     status: Status,
     nav: gtk::Box,
     pips: gtk::Box,
@@ -132,13 +147,21 @@ struct Status {
     all: gtk::Box,
     time: gtk::Label,
     who: gtk::Box,
+    right: gtk::Box,
     /// What it says now: drawn again only when that's something else.
-    said: RefCell<(String, String)>,
+    said: RefCell<(String, String, String)>,
 }
 
 impl Phone {
     pub fn new(handle: Handle, store: Rc<Store>, link: Rc<Link>, finger: bool) -> Rc<Self> {
         let me = Rc::new_cyclic(|me: &Weak<Self>| {
+            let weak = me.clone();
+            let sys = System::new(move || {
+                if let Some(me) = weak.upgrade() {
+                    me.shade.say_loud(&me);
+                    me.loud.say(&me);
+                }
+            });
             let desk = Desk::new(me);
             let home = Rc::new(space(Key::Home, desk.widget(), None, &store.home_wallpaper()));
             let status = {
@@ -149,7 +172,9 @@ impl Phone {
                 all.append(&time);
                 all.append(&who);
                 all.append(&gtk::Box::builder().hexpand(true).build());
-                Status { all, time, who, said: RefCell::default() }
+                let right = row(6, "");
+                all.append(&right);
+                Status { all, time, who, right, said: RefCell::default() }
             };
             let line = row(0, "line");
             line.set_halign(gtk::Align::Center);
@@ -187,6 +212,13 @@ impl Phone {
                 shade: Shade::new(me),
                 keys: Keys::new(me),
                 words: Words::new(),
+                lock: Lock::new(me),
+                loud: Loud::new(me),
+                notes: Rc::default(),
+                sys,
+                dark: row(0, "dark"),
+                used: Cell::new(glib::monotonic_time()),
+                power: RefCell::default(),
                 status,
                 nav,
                 pips,
@@ -213,18 +245,31 @@ impl Phone {
         for side in [1.0, -1.0] {
             self.root.add(&self.edge(side), Pos::FULL);
         }
+        self.root.add(&self.lock.widget, Pos::GONE);
+        self.root.add(&self.status.all, Pos::FULL);
+        let me = self.me.clone();
+        self.words.add(&self.root, move || {
+            if let Some(me) = me.upgrade() {
+                me.changed();
+            }
+        });
         self.root.add(self.keys.widget(), Pos::GONE);
         self.root.add(&self.back, Pos::GONE);
-        self.root.add(&self.status.all, Pos::FULL);
         self.root.add(&self.pips, Pos::GONE);
         self.root.add(&self.nav, Pos::FULL);
-        self.words.add(&self.root);
+        self.words.add_toast(&self.root);
+        self.root.add(&self.loud.widget, Pos::GONE);
+        self.root.add(&self.dark, Pos::GONE);
+        self.take_notes();
         self.nav_gestures();
         // Where a finger goes down, whoever it's for.
         let g = gtk::EventControllerLegacy::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
         let me = self.me.clone();
         g.connect_event(move |c, e| {
             use gtk::gdk::EventType as T;
+            if let Some(me) = me.upgrade() {
+                me.used.set(glib::monotonic_time());
+            }
             if matches!(e.event_type(), T::TouchBegin | T::ButtonPress)
                 && let (Some(me), Some((x, y)), Some(native)) =
                     (me.upgrade(), e.position(), c.widget().and_then(|w| w.native()))
@@ -245,12 +290,12 @@ impl Phone {
         let me = self.me.clone();
         glib::timeout_add_seconds_local(5, move || match me.upgrade() {
             Some(me) => {
-                me.say_status();
-                me.desk.tick();
+                me.tick();
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,
         });
+        self.lock.lock(self);
         self.changed();
     }
 
@@ -300,10 +345,19 @@ impl Phone {
         t.id().and_then(|id| self.store.wadspace(id)).map_or_else(|| self.store.home_wallpaper(), |w| w.look.wallpaper)
     }
 
+    /// Something of the shell's is over the space.
+    fn covered(&self) -> bool {
+        self.lock.is_on()
+            || self.dark_on()
+            || self.ov.is_on()
+            || self.drawer.is_on()
+            || self.shade.is_on()
+            || self.words.is_on()
+    }
+
     /// What's typed goes to an app, not to something of the shell's.
     pub fn types(&self) -> bool {
-        !(self.ov.is_on() || self.drawer.is_on() || self.shade.is_on() || self.words.is_on())
-            && self.at().window().is_some()
+        !self.covered() && self.at().window().is_some()
     }
 
     /// Where a widget is on the screen.
@@ -469,8 +523,14 @@ impl Phone {
         self.changed();
     }
 
-    /// The phone's own home screen.
-    pub fn go_home(&self) {
+    /// The phone's own home screen, for a person who asks for it.
+    pub fn go_home(self: &Rc<Self>) {
+        if !self.held(None) {
+            self.leave();
+        }
+    }
+
+    fn leave(&self) {
         let t = self.at();
         if Rc::ptr_eq(&t, &self.home) {
             if t.cur.get() > 0 || self.ov.is_on() {
@@ -496,6 +556,9 @@ impl Phone {
 
     /// Opens one of the phone's own programs, or shows it.
     pub fn open_program(self: &Rc<Self>, p: &'static Program, args: &[&str], from: Option<Spot>) {
+        if self.held(None) {
+            return;
+        }
         self.put_away();
         let old = self.home.apps.borrow().iter().find(|a| a.key == Some(p.key)).cloned();
         let a = old.clone().unwrap_or_else(|| {
@@ -552,6 +615,9 @@ impl Phone {
 
     /// Opens a wadspace, or shows it.
     pub fn open_space(self: &Rc<Self>, id: &str, from: Option<Spot>) {
+        if self.held(Some(id)) {
+            return;
+        }
         self.put_away();
         let Some(w) = self.store.wadspace(id) else { return };
         if let Some(t) = self.space(id) {
@@ -566,11 +632,17 @@ impl Phone {
         self.ov_off();
         let t = self.add_space(id);
         self.go_into(&t, from);
+        self.ready(&t, &w.name);
+    }
+
+    /// Opens one that isn't, once it's built.
+    fn ready(self: &Rc<Self>, t: &Rc<Space>, name: &str) {
+        let Some(id) = t.id() else { return };
         if self.store.is_ready(id) {
-            return self.start(&t);
+            return self.start(t);
         }
         // Its first time: it's built, and then opened.
-        t.waiting.set_label(&format!("Getting {} ready", w.name));
+        t.waiting.set_label(&format!("Getting {name} ready"));
         t.building.set(true);
         let (me, who) = (self.me.clone(), id.to_owned());
         self.link.build(id, move |r| {
@@ -587,12 +659,206 @@ impl Phone {
         let Some(id) = t.id() else { return };
         t.waiting.set_label(&format!("Opening {}", self.name_of(t)));
         let (me, who) = (self.me.clone(), id.to_owned());
-        self.link.open(id, move |r| {
+        let done = move |r: Result<(), String>| {
             if let (Some(me), Err(e)) = (me.upgrade(), r) {
                 me.drop_space(&who);
                 me.words.toast(&e, None);
             }
+        };
+        match t.minutes.take() {
+            0 => self.link.open(id, done),
+            m => self.link.focus(id, m, done),
+        }
+    }
+
+    // ------------------------------------------------------------ focus
+
+    /// Stays in a wadspace for so long, once it's there.
+    pub fn focus_on(self: &Rc<Self>, id: &str, minutes: u32) {
+        self.put_away();
+        self.ov_off();
+        let Some(w) = self.store.wadspace(id) else { return };
+        if let Some(t) = self.space(id) {
+            if t.building.get() {
+                return t.minutes.set(minutes);
+            }
+            let me = self.me.clone();
+            return self.link.focus(id, minutes, move |r| {
+                if let (Some(me), Err(e)) = (me.upgrade(), r) {
+                    me.words.toast(&e, None);
+                }
+            });
+        }
+        let t = self.add_space(id);
+        t.minutes.set(minutes);
+        self.go_into(&t, None);
+        self.ready(&t, &w.name);
+    }
+
+    /// How long a focus has left, in words; none: there's no focus.
+    pub fn focus_left(&self) -> Option<String> {
+        let ms = self.store.focus()?.until - glib::real_time() / 1000;
+        let m = (ms + 59_999) / 60_000;
+        Some(if m > 90 { format!("{} h {} min", m / 60, m % 60) } else { format!("{m} min") })
+    }
+
+    /// Whether a focus keeps the person from going to `to` (none: anywhere that isn't a wadspace); it's said.
+    pub fn held(&self, to: Option<&str>) -> bool {
+        let (Some(f), Some(left)) = (self.store.focus(), self.focus_left()) else { return false };
+        if to == Some(f.ws.as_str()) {
+            return false;
+        }
+        self.words.toast(&format!("You\u{2019}re in focus for another {left}"), None);
+        true
+    }
+
+    /// A focus began: into it. One that's over leaves everything as it is.
+    fn focused(self: &Rc<Self>) {
+        if let Some(f) = self.store.focus() {
+            self.words.close();
+            self.shade.close();
+            self.drawer.close();
+            self.ov_off();
+            let t = self.space(&f.ws).unwrap_or_else(|| self.add_space(&f.ws));
+            self.go_into(&t, None);
+        }
+        self.ov_draw();
+        self.shade.draw();
+        self.changed();
+    }
+
+    // ------------------------------------------------------------ the screen, and the Power button
+
+    fn dark_on(&self) -> bool {
+        self.root.pos(&self.dark).is_some_and(|p| p.on)
+    }
+
+    /// Every few seconds: the clocks, and whether it has been left alone long enough.
+    fn tick(self: &Rc<Self>) {
+        if self.dark_on() {
+            return;
+        }
+        self.say_status();
+        self.desk.tick();
+        self.lock.draw();
+        if self.ov.is_on() && self.store.focus().is_some() {
+            self.ov_draw();
+        }
+        let idle = (glib::monotonic_time() - self.used.get()) / 1_000_000;
+        if idle < 15 {
+            return;
+        }
+        let s = wad_desk::settings::Settings::load();
+        let shown = self.at().window();
+        if self.lock.is_on() {
+            self.sleep(true);
+        } else if s.power.blank_min > 0
+            && idle >= i64::from(s.power.blank_min) * 60
+            && !shown.is_some_and(|w| self.handle.with(|s| s.keeps_on(w)))
+        {
+            self.sleep(s.lock.auto_lock_min > 0);
+        }
+    }
+
+    /// The screen goes off.
+    fn sleep(self: &Rc<Self>, locks: bool) {
+        if self.dark_on() {
+            return;
+        }
+        if locks {
+            self.words.close();
+            self.lock.lock(self);
+        }
+        self.root.set(&self.dark, Pos::FULL);
+        self.changed();
+        self.sys.show(false);
+    }
+
+    fn wake(self: &Rc<Self>) {
+        self.used.set(glib::monotonic_time());
+        self.root.set(&self.dark, Pos::GONE);
+        self.tick();
+        self.changed();
+        self.sys.show(true);
+    }
+
+    /// The Power button: pressed, the screen goes off or on; held, there's a menu.
+    pub fn power_key(self: &Rc<Self>, down: bool) {
+        if !down {
+            // Let go before the menu came.
+            if let Some(Some(id)) = self.power.take() {
+                id.remove();
+                self.sleep(true);
+            }
+            return;
+        }
+        // It says so again for as long as it's held.
+        if self.power.borrow().is_some() {
+            return;
+        }
+        if self.dark_on() {
+            self.wake();
+            self.power.replace(Some(None));
+            return;
+        }
+        let me = self.me.clone();
+        let id = glib::timeout_add_local_once(Duration::from_millis(600), move || {
+            if let Some(me) = me.upgrade() {
+                me.power.replace(Some(None));
+                me.power_menu();
+            }
         });
+        self.power.replace(Some(Some(id)));
+    }
+
+    pub fn volume_key(self: &Rc<Self>, up: bool) {
+        self.sys.louder(if up { 0.06 } else { -0.06 });
+        if !self.dark_on() {
+            self.used.set(glib::monotonic_time());
+            self.loud.show(self);
+        }
+    }
+
+    // ------------------------------------------------------------ notifications
+
+    fn take_notes(self: &Rc<Self>) {
+        let (a, b) = (self.me.clone(), self.me.clone());
+        self.notes.on(
+            move |n, said| {
+                let Some(me) = a.upgrade() else { return };
+                if !said && !me.lock.is_on() && !me.shade.is_on() && !me.store.saved(|s| s.quiet) {
+                    me.words.toast(&n.title, None);
+                }
+            },
+            move || {
+                if let Some(me) = b.upgrade() {
+                    me.shade.draw_notes();
+                    me.lock.draw();
+                    me.say_status();
+                }
+            },
+        );
+        self.notes.listen();
+    }
+
+    /// One was tapped in the shade: it does its thing, and goes.
+    pub fn note_tapped(self: &Rc<Self>, n: &Note) {
+        self.notes.tapped(n);
+        let Some(a) = &n.act else { return };
+        match (a.verb.as_str(), a.args.first()) {
+            ("wadspace.open", Some(id)) => self.open_space(id, None),
+            ("power.restart", _) => self.power_menu(),
+            ("app.open", Some(app)) if look::program(app).is_some() => {
+                look::program(app).into_iter().for_each(|p| self.open_program(p, &[], None));
+            }
+            // Updates are a page of Settings.
+            ("settings.open" | "app.open", Some(page)) => {
+                look::program("settings")
+                    .into_iter()
+                    .for_each(|p| self.open_program(p, &["--page", page.as_str()], None));
+            }
+            (verb, _) => tracing::debug!("a notice's {verb} isn't one the phone knows"),
+        }
     }
 
     /// The build of one that's waiting to open has ended.
@@ -629,7 +895,7 @@ impl Phone {
             self.ov_off();
         }
         if Rc::ptr_eq(&self.at(), &t) {
-            self.go_home();
+            self.leave();
         }
         self.spaces.borrow_mut().retain(|s| !Rc::ptr_eq(s, &t));
         let (me, stage) = (self.me.clone(), t.stage.clone());
@@ -819,11 +1085,15 @@ impl Phone {
     /// Something changed about what's on the screen: who gets the keys, and what the status bar says.
     pub fn changed(&self) {
         let t = self.at();
-        let covered = self.ov.is_on() || self.drawer.is_on() || self.shade.is_on() || self.words.is_on();
+        let covered = self.covered();
+        // The lock screen has the whole of it.
+        self.nav.set_can_target(!self.lock.is_on());
+        self.status.all.set_can_target(!self.lock.is_on());
         let w = if covered { None } else { t.window() };
         self.handle.with(|s| s.focus(w));
-        let own = self.keys.is_own() && self.drawer.is_on();
-        if !own && (covered || self.field.borrow().is_none()) {
+        let place = self.drawer.is_on() || self.words.is_on() || self.lock.is_on();
+        let own = self.keys.is_own() && place;
+        if !own && (covered || self.keys.is_own() || self.field.borrow().is_none()) {
             self.keys_down();
         }
         self.say_status();
@@ -832,6 +1102,17 @@ impl Phone {
     fn heard(self: &Rc<Self>, c: &Change) {
         match c {
             Change::Ended(id) => self.drop_space(id),
+            // Something else of the phone's opened it (Files, with a file).
+            Change::Started(id) => {
+                if self.space(id).is_none() && self.store.focus().is_none_or(|f| f.ws == *id) {
+                    let t = self.add_space(id);
+                    if !self.lock.is_on() {
+                        self.put_away();
+                        self.ov_off();
+                        self.go_into(&t, None);
+                    }
+                }
+            }
             Change::Step(id, what) => {
                 if let Some(t) = self.space(id) {
                     t.step.set_label(what);
@@ -843,8 +1124,23 @@ impl Phone {
                 }
             }
             Change::Built(id, how) => self.built(id, how),
-            Change::Radios => self.shade.draw(),
+            Change::Radios => {
+                self.shade.draw();
+                self.say_status();
+            }
             Change::Toast(text) => self.words.toast(text, None),
+            Change::Focus => self.focused(),
+            Change::Notice(n) => {
+                let said = n.toast && !self.lock.is_on() && !self.store.saved(|s| s.quiet);
+                self.notes.add(&n.icon, &n.title, &n.body, n.act.clone(), true);
+                if said {
+                    let undo = n.undo.clone().map(|id| {
+                        let link = self.link.clone();
+                        Rc::new(move || link.undo(&id)) as Rc<dyn Fn()>
+                    });
+                    self.words.toast(&n.title, undo);
+                }
+            }
             Change::Library => {
                 for t in self.spaces.borrow().iter() {
                     t.back.set_wallpaper(&self.wallpaper_of(t));
@@ -853,6 +1149,7 @@ impl Phone {
                 self.desk.draw();
                 self.drawer.draw();
                 self.ov_draw();
+                self.lock.draw();
                 self.say_status();
             }
         }
@@ -1107,14 +1404,16 @@ impl Phone {
     }
 
     /// The keyboard for a field of the shell's own.
-    pub fn keys_for(&self, e: &gtk::Entry) {
-        self.keys.show_own(&self.root, e);
+    pub fn keys_for(&self, e: &gtk::Entry, words: bool) {
+        self.keys.show_own(&self.root, e, words);
         self.drawer.set_keys(crate::keys::HEIGHT);
+        self.words.set_keys(crate::keys::HEIGHT - 24);
     }
 
     pub fn keys_down(&self) {
         if self.keys.hide(&self.root) {
             self.drawer.set_keys(0);
+            self.words.set_keys(0);
             for s in self.spaces() {
                 s.apps.borrow().iter().for_each(|a| a.view.set_keys(0));
             }
@@ -1127,10 +1426,34 @@ impl Phone {
         let time =
             glib::DateTime::now_local().and_then(|d| d.format("%H:%M")).map_or_else(|_| String::new(), Into::into);
         let t = self.at();
-        let quiet = self.ov.is_on() || self.drawer.is_on() || self.shade.is_on();
-        let who = t.id().filter(|_| !quiet).map(|_| self.name_of(&t)).unwrap_or_default();
-        if *self.status.said.borrow() == (time.clone(), who.clone()) {
+        let quiet = self.ov.is_on() || self.drawer.is_on() || self.shade.is_on() || self.lock.is_on();
+        let mut who = t.id().filter(|_| !quiet).map(|_| self.name_of(&t)).unwrap_or_default();
+        let left = self.focus_left().filter(|_| !who.is_empty());
+        if let Some(l) = &left {
+            who = l.clone();
+        }
+        let (r, b) = (self.store.radios(), self.sys.battery());
+        let notes = self.notes.list().len();
+        let right = format!("{:?} {:?} {b:?} {notes}", r.wifi, r.network.is_some());
+        let now = (time.clone(), who.clone(), right);
+        if *self.status.said.borrow() == now {
             return;
+        }
+        look::clear(&self.status.right);
+        let icon = |n: &'static str| {
+            let i = Icon::new(n, 15);
+            i.set_valign(gtk::Align::Center);
+            self.status.right.append(&i);
+        };
+        if notes > 0 {
+            icon("bell");
+        }
+        if r.wifi == Some(true) {
+            icon(if r.network.is_some() { "wifi" } else { "wifi-low" });
+        }
+        if let Some(b) = b {
+            icon(b.icon());
+            self.status.right.append(&label(&format!("{}%", b.percent), ""));
         }
         self.status.time.set_label(&time);
         look::clear(&self.status.who);
@@ -1139,12 +1462,16 @@ impl Phone {
             let p = Picture::new(&self.wallpaper_of(&t), 5.0);
             p.set_size_request(17, 17);
             p.set_valign(gtk::Align::Center);
-            self.status.who.append(&p);
+            if left.is_some() {
+                self.status.who.append(&Icon::new("timer", 15));
+            } else {
+                self.status.who.append(&p);
+            }
             let l = label(&who, "");
             l.set_max_width_chars(14);
             self.status.who.append(&l);
         }
-        self.status.said.replace((time, who));
+        self.status.said.replace(now);
     }
 
     /// Pulled down from the top, over anything: quick settings.
@@ -1206,6 +1533,7 @@ fn space(key: Key, home: gtk::Widget, home_view: Option<View>, wall: &Wallpaper)
         step,
         wait,
         building: Cell::new(false),
+        minutes: Cell::new(0),
         apps: RefCell::default(),
         cur: Cell::new(0),
     }

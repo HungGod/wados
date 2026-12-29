@@ -1,0 +1,19 @@
+[package]
+name = "wados-builder"
+description = "The Builder on a phone: what's in each wadspace (apps, add-ons, sign-ins, its look and its folders), and building it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel.workspace = true
+gio.workspace = true
+gtk.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wad-gtk.workspace = true
+wad-model.workspace = true
+wad-proto.workspace = true
+wad-wadd-client.workspace = true

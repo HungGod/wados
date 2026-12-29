@@ -41,6 +41,7 @@ use smithay::wayland::compositor::{
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
 use smithay::wayland::fractional_scale::{FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale};
+use smithay::wayland::idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState};
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
 use smithay::wayland::security_context::{
     SecurityContext, SecurityContextHandler, SecurityContextListenerSource, SecurityContextState,
@@ -136,6 +137,8 @@ pub struct Server {
     text: text::Text,
     touches: input::Touches,
     events: Vec<Event>,
+    /// What asks for the screen to stay on (a film).
+    awake: Vec<WlSurface>,
     next: Id,
     size: Size<i32, Logical>,
     scale: f64,
@@ -249,6 +252,7 @@ impl Server {
         let primary = PrimarySelectionState::new::<Self>(&dh);
         CursorShapeManagerState::new::<Self>(&dh);
         FractionalScaleManagerState::new::<Self>(&dh);
+        IdleInhibitManagerState::new::<Self>(&dh);
         OutputManagerState::new_with_xdg_output::<Self>(&dh);
         SecurityContextState::new::<Self, _>(&dh, trusted);
         SinglePixelBufferState::new::<Self>(&dh);
@@ -280,6 +284,7 @@ impl Server {
             text: text::Text::default(),
             touches: input::Touches::default(),
             events: Vec::new(),
+            awake: Vec::new(),
             next: 1,
             size: (360, 800).into(),
             scale: 1.0,
@@ -351,6 +356,11 @@ impl Server {
         if w.top.is_initial_configure_sent() {
             w.top.send_pending_configure();
         }
+    }
+
+    /// A window asks for the screen to stay on.
+    pub fn keeps_on(&self, id: Id) -> bool {
+        self.awake.iter().any(|s| self.window_of(s).is_some_and(|w| self.app_of(w) == id))
     }
 
     pub fn window(&self, id: Id) -> Option<&Window> {
@@ -436,6 +446,7 @@ impl Server {
 
     fn tidy(&mut self) {
         self.popups.retain(|p| p.surface.alive());
+        self.awake.retain(Resource::is_alive);
         self.text.tidy();
     }
 
@@ -449,6 +460,18 @@ impl Server {
         if let Some(w) = self.windows.iter_mut().find(|w| w.top == *t) {
             (w.app_id, w.title) = (app_id, title);
             self.events.push(Event::Named(w.id));
+        }
+    }
+}
+
+impl IdleInhibitHandler for Server {
+    fn inhibit(&mut self, surface: WlSurface) {
+        self.awake.push(surface);
+    }
+
+    fn uninhibit(&mut self, surface: WlSurface) {
+        if let Some(i) = self.awake.iter().position(|s| *s == surface) {
+            self.awake.swap_remove(i);
         }
     }
 }
@@ -730,6 +753,7 @@ smithay::delegate_data_device!(Server);
 smithay::delegate_dmabuf!(Server);
 smithay::delegate_ext_data_control!(Server);
 smithay::delegate_fractional_scale!(Server);
+smithay::delegate_idle_inhibit!(Server);
 smithay::delegate_output!(Server);
 smithay::delegate_primary_selection!(Server);
 smithay::delegate_seat!(Server);

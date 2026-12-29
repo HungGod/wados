@@ -284,7 +284,7 @@ impl Switcher {
                     me.ov.f.set(if full {
                         (1.0 + d.dy / (h * 0.35)).clamp(0.0, 1.0)
                     } else {
-                        (if dy < 0.0 { dy / 80.0 } else { dy / (h * 0.5) }).clamp(-1.0, 1.0)
+                        (if dy < 0.0 { dy / 80.0 } else { dy / (h * 0.5) }).clamp(-1.0, me.most())
                     });
                     me.track(&t, 0.0, 0.0, false);
                 }
@@ -448,6 +448,7 @@ impl Phone {
 
     /// Lets the bar go where it's nearest: down, the bar, or up.
     pub fn settle(&self, to: f64) {
+        let to = to.min(self.most());
         if to < 1.0 {
             self.store.save(|s| s.bar_up = to < 0.0);
         }
@@ -592,7 +593,16 @@ impl Phone {
 
         // The bar: only what's open.
         look::clear(&ov.bar);
-        for s in self.spaces() {
+        let left = self.focus_left();
+        if let Some(l) = &left {
+            let b = row(10, "left");
+            b.set_hexpand(true);
+            b.set_halign(gtk::Align::Center);
+            b.append(&Icon::new("timer", 22));
+            b.append(&label(&format!("In focus for another {l}"), "strong"));
+            ov.bar.append(&b);
+        }
+        for s in if left.is_some() { vec![] } else { self.spaces() } {
             let here = Rc::ptr_eq(&s, &t);
             let pic = match s.id().and_then(|id| self.store.wadspace(id)) {
                 Some(w) => space_tile(&w, 48),
@@ -624,6 +634,11 @@ impl Phone {
             }));
         }
         self.track(&t, 0.0, 0.0, false);
+    }
+
+    /// How far the bar can be pulled down: in a focus there's nowhere to go from it.
+    fn most(&self) -> f64 {
+        if self.store.focus().is_some() { 0.0 } else { 1.0 }
     }
 
     fn draw_menu(&self, t: &Rc<Space>, apps: &[Rc<App>], weak: &Weak<Phone>) {
@@ -681,6 +696,15 @@ impl Phone {
             let f = move |me: &Rc<Phone>, b: &gtk::Button| me.open_space(&id, me.spot(b));
             add(cover(&w, self.space(&w.id).is_some(), true), &w.name, Box::new(f));
         }
+        let new = col(12, "cover big dash");
+        new.set_hexpand(true);
+        let inner = col(10, "");
+        inner.set_valign(gtk::Align::Center);
+        inner.set_vexpand(true);
+        inner.append(&Icon::new("plus", 34));
+        inner.append(&label("New wadspace", "h2"));
+        new.append(&inner);
+        add(new.upcast(), "New wadspace", Box::new(|me, _| me.new_space()));
         let s = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::External)
             .vscrollbar_policy(gtk::PolicyType::Never)
@@ -695,15 +719,7 @@ impl Phone {
         acts.set_margin_end(16);
         acts.set_margin_top(16);
         for (icon, name, f) in self.acts(t) {
-            let b = col(5, "act");
-            b.append(
-                &gtk::CenterBox::builder()
-                    .center_widget(&Icon::new(icon, 20))
-                    .css_classes(["round"])
-                    .halign(gtk::Align::Center)
-                    .build(),
-            );
-            b.append(&label(name, ""));
+            let b = look::act(icon, name, 20);
             let (me, t) = (weak.clone(), t.clone());
             acts.append(&plain(&b, name, move |_| {
                 if let Some(me) = me.upgrade() {
@@ -722,14 +738,24 @@ impl Phone {
             }
         };
         if t.id().is_none() {
-            return vec![("settings", "Settings", settings)];
+            return vec![
+                ("image", "Wallpaper", |me, _| me.wallpaper_sheet()),
+                ("plus", "New", |me, _| me.new_space()),
+                ("settings", "Settings", settings),
+                ("lock", "Lock", |me, _| me.lock.lock(me)),
+            ];
         }
-        vec![("square", "Stop", |me, t| {
-            if let Some(id) = t.id() {
-                me.link.stop(id);
-                me.drop_space(id);
-            }
-        })]
+        vec![
+            ("timer", "Focus", |me, t| t.id().into_iter().for_each(|id| me.focus_sheet(id))),
+            ("pencil", "Edit", |me, t| t.id().into_iter().for_each(|id| me.edit_space(id))),
+            ("shield-check", "Access", |me, t| t.id().into_iter().for_each(|id| me.access_sheet(id))),
+            ("square", "Stop", |me, t| {
+                if let Some(id) = t.id() {
+                    me.link.stop(id);
+                    me.drop_space(id);
+                }
+            }),
+        ]
     }
 }
 

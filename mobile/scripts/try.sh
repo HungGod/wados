@@ -12,7 +12,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 mkdir -p "$1"; shots="$(realpath "$1")"; script="$(realpath "$2")"
 cd "${root}"
 # What it runs is what's in the source (a moment when nothing has changed).
-cargo build -q -p wados-phone -p wadspaces-home -p wados-files -p wados-settings
+cargo build -q -p wados-phone -p wadspaces-home -p wados-files -p wados-settings -p wados-builder
 cargo build -q -p wadd --example pretend
 cargo build -q -p wad-wayland --example pointer
 target="${CARGO_TARGET_DIR:-${root}/target}"
@@ -29,7 +29,8 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "${tmp}/conf" "${tmp}/apps" "${tmp}/home/Documents"
-echo '<labwc_config><core><gap>0</gap></core></labwc_config>' > "${tmp}/conf/rc.xml"
+# One key of its own, so labwc doesn't take the volume keys as it does with none.
+echo '<labwc_config><core><gap>0</gap></core><keyboard><keybind key="W-F35"/></keyboard></labwc_config>' > "${tmp}/conf/rc.xml"
 echo 'Lemons, coffee, bread' > "${tmp}/home/Documents/Shopping.txt"
 app() { printf '[Desktop Entry]\nType=Application\nName=%s\nIcon=%s\nExec=%s\n' "$2" "$3" "$4" > "${tmp}/apps/$1.desktop"; }
 app 01-foot Terminal utilities-terminal "foot -o colors.background=1a1326 -f monospace:size=11"
@@ -41,12 +42,34 @@ printf '[machine]\nid = "m-surface"\nname = "Phone"\n[daemon]\nscreen_dir = "%s/
 export WADD_SOCKET="${tmp}/wadd.sock" HOME="${tmp}/home" XDG_RUNTIME_DIR="${hl_rt}" GSK_RENDERER="${GSK_RENDERER:-cairo}"
 export XDG_CONFIG_HOME="${HOME}/.config" XDG_DATA_HOME="${HOME}/.local/share" XDG_CACHE_HOME="${HOME}/.cache"
 export GDK_DEBUG=no-portals GTK_USE_PORTAL=0 GTK_A11Y=none GDK_BACKEND=wayland WADOS_PHONE=1
+# A phone's battery, light and lamp; a PIN of 2468, asked for with TRY_LOCK=1.
+sys="${tmp}/sys"
+mkdir -p "${sys}/power_supply/battery" "${sys}/backlight/panel" "${sys}/leds/white:flash"
+put() { printf '%s\n' "$2" > "${sys}/$1"; }
+put power_supply/battery/type Battery; put power_supply/battery/status Discharging; put power_supply/battery/capacity 64
+put backlight/panel/brightness 1400; put backlight/panel/max_brightness 4095
+put leds/white:flash/brightness 0; put leds/white:flash/max_brightness 100
+export WADOS_SYS="${sys}" WADOS_LOGIND_DRY_RUN=1 WADOS_TEST_PIN=2468
+[[ -n "${TRY_LOCK:-}" ]] || export WADOS_NO_LOCK=1
 PRETEND_PHONE="${tmp}/apps" "${target}/debug/examples/pretend" "${tmp}/wadd.toml" "${WADD_SOCKET}" "${tmp}/state" >> "${tmp}/log" 2>&1 &
 pids+=($!)
 for _ in $(seq 60); do [[ -S "${WADD_SOCKET}" ]] && break; sleep 0.05; done
 in_labwc dbus-run-session -- env RUST_BACKTRACE=1 wados-phone --finger >> "${tmp}/log" 2>&1 &
 pids+=($!)
 finger() { in_labwc "${target}/debug/examples/pointer" 360 800 "$@"; }
+# A key, as `wtype` names it (XF86PowerOff).
+key() { in_labwc wtype "$@"; }
+# A notification, on this phone's own bus: `note <title> <text>`.
+note() {
+  local p bus
+  for p in $(pgrep -x wados-phone); do
+    tr '\0' '\n' < "/proc/$p/environ" | grep -qxF "XDG_RUNTIME_DIR=${hl_rt}" || continue
+    bus="$(tr '\0' '\n' < "/proc/$p/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')"
+    DBUS_SESSION_BUS_ADDRESS="${bus}" gdbus call --session --dest org.freedesktop.Notifications \
+      --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify \
+      Files 0 folder "$1" "$2" '[]' '{}' -- -1 > /dev/null
+  done
+}
 pic() { shot HEADLESS-1 "${shots}/$1.png"; }
 for _ in $(seq 100); do grep -q "apps' display is" "${tmp}/log" && break; sleep 0.1; done
 sleep 2.5

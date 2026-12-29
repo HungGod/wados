@@ -99,3 +99,38 @@ label.over { text-shadow: 0 1px 3px rgb(0 0 0 / 0.7); }
 .zone { min-height: 58px; border-radius: 20px; background: #0e0919; border: 1px solid rgb(240 234 250 / 0.14); font-weight: 600; }
 .zone.hot { background: #fff; color: #0a0614; }
 .zone.bad.hot { background: #ff6b85; }
+
+/* what's slid */
+.slide { min-height: 56px; padding: 0; }
+.slide > trough { min-height: 56px; border-radius: 22px; background: var(--surface-2); border: none; outline: none; }
+.slide > trough > highlight { min-height: 56px; margin: 0; border-radius: 22px; background: var(--accent); border: none; }
+.slide > trough > slider { min-width: 6px; min-height: 26px; margin: 0; padding: 0; border-radius: 9px; background: rgb(255 255 255 / 0.55); border: none; box-shadow: none; }
+wad-icon.filled { color: #0a0614; }
+.loud { padding: 6px; border-radius: 28px; background: var(--surface-2); box-shadow: 0 12px 34px rgb(0 0 0 / 0.5); }
+.loud .slide > trough { background: #2a2040; }
+
+/* notifications */
+.note { padding: 12px 14px; border-radius: 22px; background: var(--surface-2); }
+.lock .note { background: rgb(22 14 38 / 0.86); }
+.round.small { min-width: 36px; min-height: 36px; }
+.lime { color: var(--accent); }
+
+/* locked, and dark */
+.lock { background: #0a0614; }
+.lock-dim { background: rgb(8 4 16 / 0.5); }
+.clock.big { font-size: 82px; }
+.pin { font-size: 17px; letter-spacing: 9px; }
+.pinkey { min-width: 74px; min-height: 74px; border-radius: 99px; background: rgb(240 234 250 / 0.15); font-size: 28px; font-weight: 500; }
+.pinkey.side { background: none; }
+.pinkey.go { background: var(--accent); color: #0a0614; }
+.bare:active > .pinkey { background: rgb(240 234 250 / 0.42); }
+.bare:active > .pinkey.go { background: #fff; }
+.dark { background: #000; }
+
+/* questions */
+.cover.dash { background: rgb(255 255 255 / 0.06); border: 2px dashed rgb(240 234 250 / 0.3); color: var(--fg); }
+.pill.wide { padding: 0; }
+.pick { border-radius: 16px; }
+.pick.on { box-shadow: 0 0 0 2px var(--surface-2), 0 0 0 5px var(--accent); }
+.fact { min-height: 54px; }
+.left { min-height: 60px; }

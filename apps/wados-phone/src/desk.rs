@@ -465,6 +465,14 @@ impl Desk {
             Item::App { .. } => vec![Line::new("external-link", "Open", act(|me, k| me.desk.tap(me, k))), gone],
             Item::Group { .. } => vec![
                 Line::new("layers", "Open", act(|me, k| me.desk.open_group(me, k))),
+                Line::new(
+                    "pencil",
+                    "Rename",
+                    act(|me, k| {
+                        let was = me.store.saved(|s| Self::find(s, k)).map(|i| title(me, &i)).unwrap_or_default();
+                        me.rename_group(k, &was);
+                    }),
+                ),
                 Line::new("layout-grid", "Ungroup", act(Self::ungroup)),
             ],
             Item::Wadspace { id, big } => {
@@ -473,6 +481,7 @@ impl Desk {
                     if me.space(id).is_some() { "Show" } else { "Open" },
                     act(|me, k| me.desk.tap(me, k)),
                 )];
+                l.extend(me.space_lines(id));
                 l.push(Line::new(
                     if *big { "layout-grid" } else { "square" },
                     if *big { "Make small" } else { "Make large" },
@@ -536,7 +545,17 @@ impl Desk {
                 me.drawer.let_go(&me, true);
             }
         });
-        me.words.menu(vec![all], Spot { x: x - 10.0, y: y - 10.0, w: 20.0, h: 20.0 });
+        let act = |f: fn(&Rc<Phone>)| {
+            let weak = me.weak();
+            move || {
+                if let Some(me) = weak.upgrade() {
+                    f(&me);
+                }
+            }
+        };
+        let new = Line::new("plus", "New wadspace", act(|me| me.new_space()));
+        let wall = Line::new("image", "Wallpaper", act(|me| me.wallpaper_sheet()));
+        me.words.menu(vec![new, wall, all], Spot { x: x - 10.0, y: y - 10.0, w: 20.0, h: 20.0 });
     }
 
     /// What's in a group, in a sheet.

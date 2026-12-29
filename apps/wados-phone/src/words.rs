@@ -41,6 +41,8 @@ struct Parts {
     toast: gtk::Box,
     on: Cell<bool>,
     going: RefCell<Option<glib::SourceId>>,
+    /// Called when a menu or a question has come or gone.
+    told: RefCell<Option<Act>>,
 }
 
 #[derive(Clone)]
@@ -64,6 +66,7 @@ impl Words {
             toast,
             on: Cell::new(false),
             going: RefCell::default(),
+            told: RefCell::default(),
         }));
         let g = gtk::GestureClick::new();
         let me = w.clone();
@@ -74,11 +77,31 @@ impl Words {
         w
     }
 
-    pub fn add(&self, root: &Stage) {
-        for w in [&self.0.scrim, &self.0.menu, &self.0.sheet, &self.0.toast] {
+    /// The menus and questions go on `root`; the toasts go over them, with [`Self::add_toast`].
+    pub fn add(&self, root: &Stage, told: impl Fn() + 'static) {
+        for w in [&self.0.scrim, &self.0.menu, &self.0.sheet] {
             root.add(w, Pos::GONE);
         }
         self.0.root.replace(Some(root.clone()));
+        self.0.told.replace(Some(Rc::new(told)));
+    }
+
+    pub fn add_toast(&self, root: &Stage) {
+        root.add(&self.0.toast, Pos::GONE);
+    }
+
+    fn turn(&self, on: bool) -> bool {
+        let was = self.0.on.replace(on);
+        let f = self.0.told.borrow().clone();
+        if let Some(f) = f.filter(|_| was != on) {
+            f();
+        }
+        was
+    }
+
+    /// What the keyboard covers of a question.
+    pub fn set_keys(&self, h: i32) {
+        self.0.sheet.set_margin_bottom(h);
     }
 
     fn root(&self) -> Option<Stage> {
@@ -92,7 +115,7 @@ impl Words {
 
     /// The menu or question goes. Whether there was one.
     pub fn close(&self) -> bool {
-        let (true, Some(r)) = (self.0.on.replace(false), self.root()) else { return false };
+        let (true, Some(r)) = (self.turn(false), self.root()) else { return false };
         r.set(&self.0.menu, Pos::GONE);
         r.glide(&self.0.scrim, Pos::GONE.fade(0.0), 200.0);
         let h = f64::from(self.0.sheet.height());
@@ -127,7 +150,7 @@ impl Words {
         r.set(&self.0.scrim, Pos::FULL);
         r.set(&self.0.menu, Pos { x, y: y + if above { 8.0 } else { -8.0 }, o: 0.0, ..Pos::FULL });
         r.glide(&self.0.menu, Pos { x, y, ..Pos::FULL }, 180.0);
-        self.0.on.set(true);
+        self.turn(true);
     }
 
     /// Comes up from the bottom, with a title and what's under it.
@@ -153,7 +176,7 @@ impl Words {
         r.glide(&self.0.scrim, Pos::FULL, 250.0);
         r.set(s, Pos { y: tall, ..Pos::FULL });
         r.glide(s, Pos::FULL, 320.0);
-        self.0.on.set(true);
+        self.turn(true);
     }
 
     /// A few words, with an Undo when there's one.
@@ -193,8 +216,9 @@ impl Words {
         self.0.going.replace(Some(id));
     }
 
-    fn quiet(&self) {
-        if let Some(r) = self.root() {
+    /// The words that were said go away.
+    pub fn quiet(&self) {
+        if let Some(r) = self.root().filter(|r| r.pos(&self.0.toast).is_some_and(|p| p.on)) {
             r.glide(&self.0.toast, Pos { y: 30.0, o: 0.0, ..Pos::GONE }, 250.0);
         }
     }
