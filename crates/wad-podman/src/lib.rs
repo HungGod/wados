@@ -690,6 +690,14 @@ impl Podman {
             .collect())
     }
 
+    /// When a named volume was made, as podman says it (one made again under
+    /// the same name says another time); None if there's no such volume.
+    pub async fn volume_created(&self, name: &str) -> Result<Option<String>, Error> {
+        let info =
+            self.get_json(&format!("inspect volume {name}"), &format!("/volumes/{}/json", segment(name))).await?;
+        Ok(info.and_then(|i| i.get("CreatedAt").and_then(Value::as_str).filter(|c| !c.is_empty()).map(String::from)))
+    }
+
     /// Where a named volume's files are on the host; None if there's no such volume.
     pub async fn volume_mountpoint(&self, name: &str) -> Result<Option<String>, Error> {
         let info =

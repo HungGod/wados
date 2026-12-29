@@ -12,7 +12,6 @@
 //! wallpapers and layout, the other displays' bars).
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -98,19 +97,36 @@ pub fn monitors() -> Vec<gdk::Monitor> {
         .unwrap_or_default()
 }
 
+/// The displays the shell was last laid out on. The monitors count as well
+/// as how they lie: when every display goes and comes back (another console
+/// and back, the only one turned off and on), it's just as it was but GDK's
+/// monitors are new ones, and the surfaces are still on those gone.
+#[derive(PartialEq)]
+struct Laid<M> {
+    sig: String,
+    monitors: Vec<M>,
+}
+
+impl Laid<gdk::Monitor> {
+    fn new(primary: &gdk::Monitor, others: &[gdk::Monitor]) -> Self {
+        let monitors = std::iter::once(primary).chain(others).cloned().collect();
+        Self { sig: signature(primary, others), monitors }
+    }
+}
+
 struct Follow {
     shell: Weak<Shell>,
-    last: RefCell<String>,
+    last: RefCell<Laid<gdk::Monitor>>,
     pending: RefCell<Option<glib::SourceId>>,
     /// The monitors whose geometry and scale are watched.
-    watched: RefCell<HashSet<String>>,
+    watched: RefCell<Vec<gdk::Monitor>>,
 }
 
 /// Follows the displays for the rest of the session.
 pub fn follow(shell: &Rc<Shell>) {
     let f = Rc::new(Follow {
         shell: Rc::downgrade(shell),
-        last: RefCell::new(signature(&shell.primary, &shell.others)),
+        last: RefCell::new(Laid::new(&shell.primary, &shell.others)),
         pending: RefCell::default(),
         watched: RefCell::default(),
     });
@@ -132,7 +148,7 @@ pub fn follow(shell: &Rc<Shell>) {
     // Kept alive by its handlers' closures? They hold it weakly: keep it here.
     shell.on_ctl("monitors", {
         let f = f.clone();
-        move |_| format!("ok {}", f.last.borrow())
+        move |_| format!("ok {}", f.last.borrow().sig)
     });
 }
 
@@ -153,9 +169,10 @@ impl Follow {
     }
 
     fn watch_each(self: &Rc<Self>) {
+        let mut watched = self.watched.borrow_mut();
+        watched.retain(|m| m.is_valid());
         for m in monitors() {
-            let key = format!("{:p}", m.as_ptr());
-            if !self.watched.borrow_mut().insert(key) {
+            if watched.contains(&m) {
                 continue;
             }
             for prop in ["geometry", "scale"] {
@@ -166,6 +183,7 @@ impl Follow {
                     }
                 });
             }
+            watched.push(m);
         }
     }
 
@@ -178,12 +196,12 @@ impl Follow {
             tracing::warn!("displays: none left; waiting for one");
             return;
         };
-        let sig = signature(&primary, &others);
-        if *self.last.borrow() == sig {
+        let laid = Laid::new(&primary, &others);
+        if *self.last.borrow() == laid {
             return;
         }
-        tracing::info!("displays: {} (was {})", sig, self.last.borrow());
-        *self.last.borrow_mut() = sig;
+        tracing::info!("displays: {} (was {})", laid.sig, self.last.borrow().sig);
+        *self.last.borrow_mut() = laid;
         shell.set_monitors(primary, others);
     }
 }
@@ -207,6 +225,13 @@ mod tests {
         let (gone, new) = changes(&[d(1, "a"), d(2, "b")], &[d(1, "a"), d(2, "c")]);
         assert_eq!(gone, [d(2, "b")]);
         assert_eq!(new, [d(2, "c")]);
+    }
+
+    #[test]
+    fn displays_back_as_they_were_but_new_are_laid_out_again() {
+        let laid = |monitors: [u8; 2]| Laid { sig: "a@0,0:1x1*1;b@1,0:1x1*1".into(), monitors: monitors.into() };
+        assert!(laid([1, 2]) == laid([1, 2]));
+        assert!(laid([1, 2]) != laid([3, 4]));
     }
 
     #[test]

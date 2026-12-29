@@ -201,6 +201,7 @@ impl Settings {
             pulse_dir: None,
             screens: 1,
             software_render: (nvidia && !gpu_spec) || no_3d(Path::new(DRM_CLASS)),
+            home_labelled: false,
         };
         let home = match profile {
             wad_config::Profile::User => std::env::var_os("HOME").map(PathBuf::from),
@@ -912,6 +913,7 @@ impl Runs {
                 tokio::task::spawn_blocking(move || screen.prepare(&i)).await.map_err(|e| e.to_string())??;
                 machine.pulse_dir = self.screen.pulse_dir().map(|p| p.to_string_lossy().into_owned());
             }
+            machine.home_labelled = self.home_labelled(id).await;
             machine.secrets = self
                 .backend
                 .secret_names()
@@ -963,6 +965,9 @@ impl Runs {
             self.update(id, |s| s.state.message = Some("starting its container".into()));
             tracing::info!("{id}: starting {} on {image}", service(id));
             self.backend.start(&service(id)).await?;
+            if !machine.home_labelled {
+                self.note_labelled(id).await;
+            }
             stage("container", PartState::Done);
         }
         let jobs = self.projects.get().map(|p| p.jobs().clone());
@@ -988,6 +993,29 @@ impl Runs {
         self.update(id, |s| s.state.phase = Phase::Ready);
         tracing::info!("{id}: ready");
         Ok(())
+    }
+
+    /// Where it's kept which home was labelled for containers: a file per
+    /// wadspace, with when its volume was made in it.
+    fn labelled_file(&self, id: &str) -> PathBuf {
+        self.settings.state_dir.join("labelled").join(id)
+    }
+
+    /// Whether its home, this very volume, has started with `:z` before, so
+    /// its files are labelled. Not known: no, and it's labelled (again).
+    async fn home_labelled(&self, id: &str) -> bool {
+        let made = self.backend.volume_created(&units::home_volume(id)).await.ok().flatten();
+        made.is_some_and(|m| std::fs::read_to_string(self.labelled_file(id)).is_ok_and(|was| was == m))
+    }
+
+    /// Its container started, with `:z`: podman labelled its home first.
+    async fn note_labelled(&self, id: &str) {
+        let Ok(Some(made)) = self.backend.volume_created(&units::home_volume(id)).await else { return };
+        if crate::store::safe_id(id)
+            && let Err(e) = crate::store::write_atomic_mkdir(&self.labelled_file(id), made.as_bytes())
+        {
+            tracing::warn!("{id}: its home's label wasn't noted, so the next start looks at it again: {e}");
+        }
     }
 
     /// The empty files the last run's Open with mounts stood on (in its
@@ -1541,6 +1569,7 @@ impl Runs {
             }
             let _ = self.backend.write_units(&[], &[format!("{}.container", container_name(id))]).await;
             self.drop_volumes(id).await;
+            let _ = std::fs::remove_file(self.labelled_file(id));
             if crate::store::safe_id(id) {
                 let _ = std::fs::remove_dir_all(extras::dir(&self.settings.state_dir.to_string_lossy(), id));
             }

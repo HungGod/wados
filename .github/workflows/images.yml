@@ -9,6 +9,12 @@
 # main they're pushed as ghcr.io/hunggod/wados-{builder,base,stream}:44 and
 # :44-<date>-<commit>. Pull requests build and check, and push nothing.
 #
+# A new :44 is a rebuild of every wadspace on every machine, so a push moves
+# the base's and the stream's only when images/base or images/stream itself
+# changed (the io.wados.source label images/build.sh gives them: a package
+# may need a new feature script at once). Anything else in them, WadBrowser
+# say, gets its dated tag, and :44 with the weekly run or one started by hand.
+#
 # Weekly, the base is built again with Fedora's updates (its `dnf upgrade`
 # layer is the build day's). The packages workflow runs after every run of
 # this one on main, so packages are captured on the base as it is now.
@@ -109,9 +115,16 @@ jobs:
           printf '%s' "$TOKEN" | podman login ghcr.io -u "$ACTOR" --password-stdin
           dated="44-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
           for name in builder base stream; do
-            for tag in 44 "$dated"; do
+            tags=("$dated" 44)
+            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$name" != builder ]; then
+              ours="$(podman image inspect --format '{{index .Labels "io.wados.source"}}' "localhost/wados-$name:44")"
+              # Not readable (none published yet, or the registry): moved, as ever.
+              theirs="$(skopeo inspect --format '{{index .Labels "io.wados.source"}}' "docker://$REGISTRY/wados-$name:44" || true)"
+              if [ -n "$ours" ] && [ "$ours" != changed ] && [ "$ours" = "$theirs" ]; then tags=("$dated"); fi
+            fi
+            for tag in "${tags[@]}"; do
               podman tag "localhost/wados-$name:44" "$REGISTRY/wados-$name:$tag"
               podman push -q "$REGISTRY/wados-$name:$tag"
             done
-            echo "pushed $REGISTRY/wados-$name:44 and :$dated" >>"$GITHUB_STEP_SUMMARY"
+            echo "pushed $REGISTRY/wados-$name: ${tags[*]}" >>"$GITHUB_STEP_SUMMARY"
           done

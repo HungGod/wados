@@ -74,11 +74,11 @@ impl Docs {
         if lib.block_groups != groups_before {
             store.save_rest(&lib)?;
         }
-        // WadOS's rustup line, as an old one had it (it never built).
+        // WadOS's rustup line, as older ones had it (one never built, one brought Rust's docs).
         for w in lib.wadspaces.iter_mut() {
             if wad_model::starter::fix_commands(w) {
                 store.save_wadspace(w)?;
-                tracing::info!("{}: its rustup command put right (--component rustfmt,clippy)", w.name);
+                tracing::info!("{}: its rustup command as it is now (rustfmt and clippy, no docs)", w.name);
             }
         }
         Ok(Self { lib: Mutex::new(lib), undos: Mutex::default(), store, bus, machine: machine.to_string() })

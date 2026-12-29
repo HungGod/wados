@@ -76,6 +76,8 @@ pub struct State {
     pub sidecar_status: Option<String>,
     /// Podman's volumes (a quadlet `.volume`'s made as a container using it starts).
     pub volumes: std::collections::BTreeSet<String>,
+    /// When volumes were made, where a test says (`volume_created`).
+    pub volumes_made: std::collections::BTreeMap<String, String>,
     /// The `<x>-volume.service` oneshots active (they stay active, RemainAfterExit).
     pub volume_units: std::collections::BTreeSet<String>,
     /// A stopped container lingers (stopping, its volumes in use) this many
@@ -546,6 +548,10 @@ impl Backend for Fake {
 
     async fn volume_names(&self) -> Res<Vec<String>> {
         Ok(self.state.lock().unwrap().volumes.iter().cloned().collect())
+    }
+
+    async fn volume_created(&self, name: &str) -> Res<Option<String>> {
+        Ok(self.state.lock().unwrap().volumes_made.get(name).cloned())
     }
 
     async fn reset_failed(&self, unit: &str) -> Res<()> {
