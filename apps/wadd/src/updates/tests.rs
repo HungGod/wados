@@ -673,6 +673,9 @@ async fn the_schedule_checks_when_its_due_and_remembers() {
     let saved: Saved =
         serde_json::from_slice(&std::fs::read(up._dir.path().join("state/updates.json")).unwrap()).unwrap();
     assert!(saved.checked_at.is_some() && saved.bases_at.is_some());
+    // The bases' next look is a day after the last, not the host check's 6 hours.
+    let next = up.u.bases().await.unwrap().next_refresh_at.unwrap();
+    assert_eq!(next - saved.bases_at.unwrap(), BASES_EVERY.as_millis() as i64);
 }
 
 // ------------------------------------------------------------ where from

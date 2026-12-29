@@ -79,6 +79,9 @@ pub trait Backend: Send + Sync + 'static {
     async fn remove_volume(&self, name: &str) -> Res<bool>;
     /// The names of podman's volumes.
     async fn volume_names(&self) -> Res<Vec<String>>;
+    /// When a volume was made (None: there's none): which one it is, as one
+    /// made again has the same name.
+    async fn volume_created(&self, name: &str) -> Res<Option<String>>;
     /// Runs a command in a running container as `user` (a wadspace's
     /// `wadspaces-session switch`): its exit code and output.
     async fn exec(&self, name: &str, user: &str, cmd: &[&str]) -> Res<ExecOut>;
@@ -204,6 +207,31 @@ impl Real {
     }
 }
 
+/// What podman's just saved, on the disk before anything goes on. Podman
+/// syncs its list of layers but not each layer's own files: a machine that
+/// stops in the next half minute comes back with a listed layer whose `lower`
+/// and `link` are empty, and then podman can't list its images at all
+/// ("readlink …/overlay: invalid argument"), so nothing builds. Said if it
+/// can't be done, never a failure: the image is here.
+pub async fn flush_images(podman: &Podman) {
+    let root = match podman.graph_root().await {
+        Ok(Some(r)) => PathBuf::from(r),
+        Ok(None) => return,
+        Err(e) => return tracing::warn!("images: not flushed to the disk: {e}"),
+    };
+    let at = root.clone();
+    match tokio::task::spawn_blocking(move || sync_filesystem(&at)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!("images: {} not flushed to the disk: {e}", root.display()),
+        Err(e) => tracing::warn!("images: not flushed to the disk: {e}"),
+    }
+}
+
+/// Everything written to the filesystem `dir` is on, on the disk.
+fn sync_filesystem(dir: &std::path::Path) -> std::io::Result<()> {
+    Ok(nix::unistd::syncfs(std::fs::File::open(dir)?)?)
+}
+
 fn s(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -241,6 +269,7 @@ impl Backend for Real {
         mut on_line: OnLine,
     ) -> Res<String> {
         let id = self.podman.build(context, tag, &args, &labels, |l| on_line(l)).await.map_err(s)?;
+        flush_images(&self.podman).await;
         if !id.is_empty() {
             return Ok(id);
         }
@@ -249,7 +278,9 @@ impl Backend for Real {
     }
 
     async fn pull(&self, reference: &str, auth: Option<String>, on_bytes: OnBytes) -> Res<String> {
-        self.podman.pull(reference, auth.as_deref(), on_bytes).await.map_err(s)
+        let id = self.podman.pull(reference, auth.as_deref(), on_bytes).await.map_err(s)?;
+        flush_images(&self.podman).await;
+        Ok(id)
     }
 
     async fn tag(&self, image: &str, target: &str) -> Res<()> {
@@ -317,6 +348,10 @@ impl Backend for Real {
 
     async fn volume_names(&self) -> Res<Vec<String>> {
         self.podman.volume_names().await.map_err(s)
+    }
+
+    async fn volume_created(&self, name: &str) -> Res<Option<String>> {
+        self.podman.volume_created(name).await.map_err(s)
     }
 
     async fn exec(&self, name: &str, user: &str, cmd: &[&str]) -> Res<ExecOut> {
@@ -394,6 +429,13 @@ pub fn write_unit_files(dir: &std::path::Path, files: &[(String, String)], remov
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folders_filesystem_is_flushed_and_a_missing_one_said() {
+        let d = tempfile::tempdir().unwrap();
+        sync_filesystem(d.path()).unwrap();
+        assert!(sync_filesystem(&d.path().join("gone")).is_err());
+    }
 
     #[test]
     fn unit_files_are_written_once_and_removed() {

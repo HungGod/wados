@@ -661,7 +661,9 @@ impl Images for PodmanImages {
     }
 
     async fn pull_newer(&self, reference: &str, auth: Option<String>, mut on_bytes: OnBytes) -> Res<String> {
-        self.0.pull_newer(reference, auth.as_deref(), &mut on_bytes).await.map_err(|e| e.to_string())
+        let id = self.0.pull_newer(reference, auth.as_deref(), &mut on_bytes).await.map_err(|e| e.to_string())?;
+        crate::backend::flush_images(&self.0).await;
+        Ok(id)
     }
 
     async fn tag(&self, image: &str, target: &str) -> Res<()> {
@@ -715,7 +717,9 @@ impl Images for PodmanImages {
         let script = r#"set -euo pipefail
 podman exec --user abc -e HOME=/config "$1" podman save --format docker-archive "$2" | podman load
 podman tag "$2" "$3""#;
-        outside(&["bash", "-c", script, "import", container, id, tag], &mut |l| on_line(l)).await.map(drop)
+        outside(&["bash", "-c", script, "import", container, id, tag], &mut |l| on_line(l)).await?;
+        crate::backend::flush_images(&self.0).await;
+        Ok(())
     }
 
     async fn remote(&self, reference: &str, token: Option<String>) -> Res<Version> {
@@ -1356,13 +1360,9 @@ impl Inner {
 
     fn save(&self, saved: &Saved) {
         let path = self.settings.state_dir.join("updates.json");
-        let write = || -> std::io::Result<()> {
-            std::fs::create_dir_all(&self.settings.state_dir)?;
-            let tmp = path.with_extension("tmp");
-            std::fs::write(&tmp, serde_json::to_vec_pretty(saved).unwrap_or_default())?;
-            std::fs::rename(&tmp, &path)
-        };
-        if let Err(e) = write() {
+        // Synced to the disk: a forced reset mustn't leave it empty.
+        let bytes = serde_json::to_vec_pretty(saved).unwrap_or_default();
+        if let Err(e) = crate::store::write_atomic_mkdir(&path, &bytes) {
             tracing::warn!("updates: {}: {e}", path.display());
         }
     }
@@ -1947,7 +1947,7 @@ impl Inner {
                 missing: info.is_none(),
             });
         }
-        let every = self.settings.every.as_millis() as i64;
+        let every = self.settings.bases_every.as_millis() as i64;
         Bases {
             bases,
             next_refresh_at: schedule

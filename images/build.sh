@@ -59,6 +59,16 @@ PKGS="${WADOS_PKGS:-}"
 usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; }
 log() { echo ">> $*"; }
 
+# What an image's own folder is at this commit (its git tree), labelled on the
+# image: CI's push moves :44 only when it's another (.github/workflows/images.yml).
+source_label() {
+    local tree=changed
+    if git -c safe.directory='*' -C "${ROOT}" diff --quiet HEAD -- "images/$1" 2> /dev/null; then
+        tree="$(git -c safe.directory='*' -C "${ROOT}" rev-parse "HEAD:images/$1")"
+    fi
+    echo "io.wados.source=${tree}"
+}
+
 build_builder() {
     ${BUILT_BUILDER} && return
     log "building ${BUILDER} from images/builder/"
@@ -112,6 +122,7 @@ build_base() {
         --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --build-arg VERSION="$(date -u +%Y%m%d)" \
         --build-context "bin=${BIN}" --build-context "share=${SHARE}" \
         --build-context "labwc-patches=${ROOT}/host/labwc" \
+        --label "$(source_label base)" \
         -t "${BASE}" "${HERE}/base"
 }
 
@@ -121,6 +132,7 @@ build_stream() {
     log "building ${STREAM} from images/stream/"
     podman build "${NO_CACHE[@]}" \
         --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --build-arg VERSION="$(date -u +%Y%m%d)" \
+        --label "$(source_label stream)" \
         -t "${STREAM}" "${HERE}/stream"
 }
 

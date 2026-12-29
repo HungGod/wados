@@ -272,6 +272,36 @@ async fn a_desktop_that_never_comes_up_is_an_error_and_one_that_stops_says_so() 
     assert_eq!(rig.runs.state(&id).state.phase, Phase::Ready);
 }
 
+/// `:z` reads every file's label at each start: a home gets it once, and
+/// again only when its volume is another one.
+#[tokio::test]
+async fn a_home_is_labelled_the_first_time_and_when_its_volume_is_new() {
+    let rig = rig();
+    rig.builds.refresh_base().await;
+    let id = rig.wadspace("Home", &[AppId::Terminal], &[]);
+    let volume = format!("wad-{id}-config");
+    let made = |at: &str| rig.fake.state.lock().unwrap().volumes_made.insert(volume.clone(), at.to_string());
+    let labels = async || {
+        rig.runs.open(&id, SessionDisplay::Screen).unwrap();
+        rig.runs.settled(&id).await;
+        assert_eq!(rig.runs.state(&id).state.phase, Phase::Ready);
+        let unit = rig.fake.state.lock().unwrap().units[&format!("wad-{id}.container")].clone();
+        rig.runs.stop(&id).await.unwrap();
+        let line = unit.lines().find(|l| l.starts_with(&format!("Volume={volume}:"))).unwrap().to_string();
+        line.contains(":z")
+    };
+    // Podman doesn't say which volume it is: labelled every time.
+    assert!(labels().await);
+    assert!(labels().await);
+    made("2026-12-01T10:00:00Z");
+    assert!(labels().await, "not known to be labelled");
+    assert!(!labels().await, "labelled by the start before");
+    // Removed and made again under the same name.
+    made("2026-12-29T10:00:00Z");
+    assert!(labels().await);
+    assert!(!labels().await);
+}
+
 #[tokio::test]
 async fn a_wadspace_trashed_stops_and_one_deleted_for_good_is_forgotten() {
     let rig = rig();

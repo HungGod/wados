@@ -173,6 +173,12 @@ fn a_wadspace_on_the_screen() {
     // Two screens: its compositor draws a window on each.
     let two = unit(w, &Mounts::new(), &Machine { screens: 2, ..machine() });
     assert!(has(&two, "Environment=WLR_WL_OUTPUTS=2"), "{two}");
+    // Its home labelled by a start before: no :z, which reads all of it again.
+    let labelled = unit(w, &Mounts::new(), &Machine { home_labelled: true, ..machine() });
+    assert!(has(&labelled, "Volume=wad-wadspaces-config:/config:idmap"), "{labelled}");
+    let rootless = Machine { home_labelled: true, userns_base: None, rootless_uid: Some(1000), ..machine() };
+    let rootless = unit(w, &Mounts::new(), &rootless);
+    assert!(has(&rootless, "Volume=wad-wadspaces-config:/config"), "{rootless}");
 }
 
 #[test]

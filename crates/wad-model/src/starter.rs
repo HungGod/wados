@@ -31,18 +31,24 @@ pub const WADOS_COMMANDS: [(CommandKind, &str); 4] = [
     ),
     (CommandKind::Run, "dnf install -y webkitgtk6.0-devel"),
     (CommandKind::Run, "dnf install -y labwc grim wlr-randr wtype foot wayland-utils"),
-    (CommandKind::Run, "rustup toolchain install 1.99 --component rustfmt,clippy"),
+    (CommandKind::Run, "rustup toolchain install 1.99 --profile minimal --component rustfmt,clippy"),
 ];
 
 /// RUN_4 as WadOS once had it: rustup reads the second component as a
 /// toolchain's name (`invalid toolchain name: 'clippy'`), so it never built.
 pub const BROKEN_RUSTUP: &str = "rustup toolchain install 1.99 --component rustfmt clippy";
+/// RUN_4 as it was next: the default profile, so Rust's docs too (66,000
+/// small files, written again by every build).
+pub const RUSTUP_WITH_DOCS: &str = "rustup toolchain install 1.99 --component rustfmt,clippy";
 
-/// A wadspace's commands with WadOS's broken one put right (it was ours, so
-/// only that exact line is): true if it changed.
+/// A wadspace's commands with WadOS's older rustup lines as it is now (they
+/// were ours, so only those exact lines are): true if one changed.
 pub fn fix_commands(w: &mut crate::types::Wadspace) -> bool {
     let mut fixed = false;
-    for c in w.commands.iter_mut().filter(|c| c.kind == CommandKind::Run && c.text == BROKEN_RUSTUP) {
+    let old = |c: &&mut BuildCommand| {
+        c.kind == CommandKind::Run && [BROKEN_RUSTUP, RUSTUP_WITH_DOCS].contains(&c.text.as_str())
+    };
+    for c in w.commands.iter_mut().filter(old) {
         c.text = WADOS_COMMANDS[3].1.to_string();
         fixed = true;
     }
@@ -123,10 +129,14 @@ mod tests {
         assert!(os.exts.contains(&Ext::new(AppId::Terminal, "rust")));
         assert!(os.exts.contains(&Ext::new(AppId::Terminal, "podman")));
         assert!(os.exts.contains(&Ext::new(AppId::Terminal, "python")));
-        assert_eq!(os.commands[3].text, "rustup toolchain install 1.99 --component rustfmt,clippy");
+        assert_eq!(os.commands[3].text, "rustup toolchain install 1.99 --profile minimal --component rustfmt,clippy");
         assert_eq!(crate::check::wadspace(&os), Ok(()));
 
-        // WadOS as it once was: only its broken line is put right, once.
+        // WadOS as it once was: only its own old lines are put right, once.
+        let mut docs = os.clone();
+        docs.commands[3].text = RUSTUP_WITH_DOCS.to_string();
+        assert!(fix_commands(&mut docs));
+        assert_eq!(docs, os);
         let mut old = os.clone();
         old.commands[3].text = BROKEN_RUSTUP.to_string();
         old.commands.push(old.commands[0].clone());

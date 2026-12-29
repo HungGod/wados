@@ -205,6 +205,13 @@ RUN kver="$(ls /usr/lib/modules)" \
 RUN dnf -y install --setopt=install_weak_deps=False --setopt=tsflags=nodocs crun-krun && dnf clean all \
     && rpm -q crun-krun libkrun libkrunfw && krun --version | head -1
 
+# Swap in compressed memory (zram: Fedora's defaults, as big as the memory, 8
+# GB at most), which the base lacks: with none, a build beside a few browser
+# windows can run a 16 GB machine out of memory.
+RUN dnf -y install --setopt=install_weak_deps=False --setopt=tsflags=nodocs zram-generator-defaults && dnf clean all \
+    && grep -q '^\[zram0\]' /usr/lib/systemd/zram-generator.conf \
+    && modinfo -k "$(ls /usr/lib/modules)" zram > /dev/null
+
 # WadOS's own: its config and units (host/etc, host/usr), the cursors,
 # the binaries (wadd's clipboard bridge where it looks for it:
 # apps/wadd/src/clip.rs), WadBrowser's launcher and icon, and WadSpaces'

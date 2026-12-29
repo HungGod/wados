@@ -91,6 +91,11 @@ pub fn container_name(id: &str) -> String {
     format!("wad-{id}")
 }
 
+/// Its home's volume.
+pub fn home_volume(id: &str) -> String {
+    format!("wad-{id}-config")
+}
+
 /// The service quadlet makes of its unit.
 pub fn service(id: &str) -> String {
     format!("wad-{id}.service")
@@ -145,6 +150,10 @@ pub struct Machine {
     /// Draw in software: NVIDIA's own driver with no CDI spec to share it by, or a GPU
     /// with no 3D (a VM's virtio GPU without virgl), where wlroots won't fall back by itself.
     pub software_render: bool,
+    /// Its home's files carry the containers' SELinux label already (wadd saw
+    /// it start with `:z` once): no `:z` now, which reads every file's label
+    /// at each start (millions, in a home with podman's storage in it).
+    pub home_labelled: bool,
 }
 
 /// What one run of it gets.
@@ -538,7 +547,13 @@ fn home_volumes(ws: &Wadspace, run: &Run, m: &Machine, lines: &mut Vec<String>) 
     let id = &ws.id;
     // Its home: under a machine's maps, it keeps the owners its files have on disk.
     let idmap = if m.rootless_uid.is_none() && m.userns_base.is_some() { ",idmap" } else { "" };
-    lines.push(format!("Volume=wad-{id}-config:/config:z{idmap}"));
+    // Labelled once; what's made in it since takes its folder's label.
+    let options = match (m.home_labelled, idmap.is_empty()) {
+        (false, _) => format!(":z{idmap}"),
+        (true, false) => ":idmap".into(),
+        (true, true) => String::new(),
+    };
+    lines.push(format!("Volume={}:/config{options}", home_volume(id)));
     let mut mounted = false;
     for p in &ws.look.projects {
         // One not here (another machine's that's offline, a clone that failed) isn't in it.
