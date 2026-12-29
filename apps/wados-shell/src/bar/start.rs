@@ -152,6 +152,9 @@ impl Start {
 
     fn open_web_app(&self, a: &wad_model::BrowserApp) {
         self.close();
+        if wad_wadd_client::signins_only() {
+            return crate::web::open(&self.shell, crate::web::How::AsSet, std::slice::from_ref(&a.url));
+        }
         let argv = super::tasks::web_app_argv(a);
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         if !ui::spawn(&argv) {

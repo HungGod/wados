@@ -562,6 +562,9 @@ pub(super) struct Header {
     pub controls: gtk::WindowControls,
     /// A GitHub sign-in's code, under it.
     pub code: CodeBar,
+    /// Back, forward and reload; the downloads, the shield and the menu.
+    nav: gtk::Box,
+    end: gtk::Box,
 }
 
 impl Header {
@@ -601,6 +604,7 @@ impl Header {
         let menu = icon_button("ellipsis-vertical", 16, "Main menu");
         end.append(&menu);
         row.append(&end);
+
         let controls = gtk::WindowControls::builder().side(gtk::PackType::End).valign(gtk::Align::Center).build();
         row.append(&controls);
 
@@ -617,6 +621,13 @@ impl Header {
         column.append(&overlay);
         column.append(&code.root);
         let root = gtk::WindowHandle::builder().child(&column).build();
-        Header { root, back, forward, reload, address, downloads, shield, menu, loading, controls, code }
+        Header { root, back, forward, reload, address, downloads, shield, menu, loading, controls, code, nav, end }
+    }
+
+    /// Only its name and the window's buttons (`on`: a browser that only
+    /// signs in): no back, forward, reload, downloads, shield or menu.
+    pub fn only_the_windows_own(&self, on: bool) {
+        self.nav.set_visible(!on);
+        self.end.set_visible(!on);
     }
 }

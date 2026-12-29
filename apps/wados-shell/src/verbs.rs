@@ -38,6 +38,9 @@ pub fn run(shell: &Rc<Shell>, verb: &str, args: &[String]) {
             }
             crate::peers::open_app(shell, &argv);
         }
+        "app.open" if matches!(first, "browser" | "wadbrowser") && wad_wadd_client::signins_only() => {
+            crate::web::open(shell, crate::web::How::AsSet, &[]);
+        }
         "app.open" => {
             let argv = app_argv(first);
             if argv.is_empty() {

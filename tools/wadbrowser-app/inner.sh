@@ -185,6 +185,43 @@ check "--ephemeral: it's a run that keeps nothing" grep -q "ephemeral=true" "$RU
 kill "$E" 2>/dev/null
 wait "$E" 2>/dev/null
 
+# ------------------------------- the machine's own, which only signs in
+# (host/Containerfile's browser-signins-only.) A stand-in for wadsctl, which
+# says what it was asked: the shell opens pages in a wadspace.
+mkdir -p "$RUN/only"
+printf '#!/bin/sh\necho "$*" >>"%s"\n' "$RUN/only/asked" >"$RUN/only/wadsctl"
+chmod +x "$RUN/only/wadsctl"
+only() { WADOS_BROWSER_SIGNINS_ONLY=1 PATH="$RUN/only:$PATH" "$WB" --instance only "$@"; }
+asked() { grep -qxF "$1" "$RUN/only/asked" 2>/dev/null; }
+only
+check "only signs in: with no page, the shell's asked for the browser" asked browse
+only --default "$U/b.html?elsewhere"
+check "only signs in: a page goes to the shell" asked "browse $U/b.html?elsewhere"
+only --app maps --url "$U/b.html?app"
+check "only signs in: so does a web app" asked "browse $U/b.html?app"
+check "only signs in: none of them loaded" not served "/b.html?elsewhere"
+ONLY_BEFORE=$(($(nwin io.wados.Browser) + 1))
+only --signin network --url "$U/popup-opener.html" >"$RUN/only.log" 2>&1 &
+O=$!
+check "only signs in: a sign-in opens" soon 40 titled "Sign in to the network"
+check "only signs in: its popup loads" soon 20 served /popup.html
+sleep 1
+shot 10-signs-in-popup
+in_front() { wtype "$@"; }
+in_front -M ctrl -k t -m ctrl
+in_front -M ctrl -k n -m ctrl
+in_front -M ctrl -k h -m ctrl
+sleep 1
+check "only signs in: no new tab or window from the keyboard" is "$(nwin io.wados.Browser)-$(ntitled "Sign in to the network")" "$ONLY_BEFORE-1"
+in_front -M alt -k F4 -m alt
+sleep 1
+check "only signs in: closing it with a popup up closes the popup" titled "Sign in to the network"
+shot 11-signs-in
+only --signin network --done
+check "only signs in: --done closes it" soon 10 not titled "Sign in to the network"
+kill "$O" 2>/dev/null
+wait "$O" 2>/dev/null
+
 echo "--- windows"
 tops
 echo "--- the browser's processes: $(mine)"

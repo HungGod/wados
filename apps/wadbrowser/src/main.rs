@@ -28,6 +28,14 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    // The machine's own browser only signs in: the shell opens the rest in
+    // WadBrowser's wadspace.
+    if wadbrowser_core::signins_only()
+        && let Some(pages) = wadbrowser_core::modes::elsewhere(&req)
+    {
+        std::process::exit(hand_to_the_shell(&pages));
+    }
+
     let filter = if req.verbose { "debug" } else { "info" };
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| filter.into()))
@@ -41,6 +49,18 @@ fn main() -> Result<()> {
 
     let status = wadbrowser_ui::run(&req)?;
     std::process::exit(status);
+}
+
+/// `wadsctl browse <page>…` (the shell's web.rs): its exit status.
+fn hand_to_the_shell(pages: &[String]) -> i32 {
+    let pages = pages.iter().map(|p| p.replace(' ', "%20"));
+    match std::process::Command::new("wadsctl").arg("browse").args(pages).status() {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("wadbrowser: pages open in a wadspace, and there's no shell to open one: {e}");
+            1
+        }
+    }
 }
 
 /// How WebKit draws, set before GTK or any thread (`--gpu on|off`, or

@@ -98,7 +98,7 @@ pub fn run(req: &Request) -> Result<i32> {
         let Some(state) = st.borrow().clone() else { return };
         if let Some((id, _)) = window::open_windows(app).first() {
             window::present(*id);
-        } else {
+        } else if !state.signins_only {
             let spec = WindowSpec::browser(state.conf.borrow().default_mode, false, None);
             window::build_window_as(app, state, spec, vec![], 0).present();
         }
@@ -137,6 +137,7 @@ fn start(instance: Option<&str>, ephemeral: bool) -> Result<Rc<AppState>> {
         privacy,
         normal_session,
         conf: RefCell::new(conf),
+        signins_only: wadbrowser_core::signins_only(),
     });
     follow_conf(&state);
     Ok(state)
@@ -219,6 +220,7 @@ fn carry_out(app: &adw::Application, state: &Rc<AppState>, req: &Request, first:
         open: open.iter().map(|(id, spec)| modes::Open { id: *id, spec }).collect(),
         default_mode,
         first,
+        signins_only: state.signins_only,
         saved_signin: &saved,
     };
     let plan = modes::plan(req, &cx);

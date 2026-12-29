@@ -9,6 +9,11 @@
 //!   "Offsite · host" with "Back to <name>" once you leave its site
 //!   ([`crate::site::offsite`]). A tab strip only once there's a second tab.
 //! - **Sign-in** windows are App windows of a provider's ([`crate::signin`]).
+//!
+//! On a machine whose own browser only signs in
+//! (`wad_wadd_client::signins_only`) there are only sign-in windows and
+//! streams' viewers, with neither tabs nor buttons but the window's own;
+//! every other launch goes to WadBrowser's wadspace ([`elsewhere`]).
 
 use crate::cli::Request;
 use crate::signin::{self, Provider};
@@ -148,6 +153,8 @@ pub struct Context<'a> {
     pub default_mode: Mode,
     /// This is the browser's first request (it's just started).
     pub first: bool,
+    /// The machine's browser that only signs in: nothing else opens.
+    pub signins_only: bool,
     /// Where a closed sign-in window was (for `--show`).
     pub saved_signin: &'a dyn Fn(Provider) -> Option<signin::Saved>,
 }
@@ -169,9 +176,29 @@ pub enum Plan {
     Nothing { why: String },
 }
 
+/// Where the shell's viewers are (its streams/mod.rs): a wadspace of another
+/// machine's, streamed here in a window of its own.
+const VIEWER: &str = "stream-";
+
+/// The pages a launch asks for that a browser that only signs in doesn't
+/// open (a web app's start; none: the browser itself). None: it opens it.
+pub fn elsewhere(req: &Request) -> Option<Vec<String>> {
+    if req.signin.is_some() || req.help || req.version {
+        return None;
+    }
+    match req.app_id.as_deref().map(|a| a.strip_prefix(crate::cli::WEBAPP_PREFIX).unwrap_or(a)) {
+        Some(a) if a.starts_with(VIEWER) => None,
+        Some(_) if req.pages().is_empty() => Some(req.start.iter().cloned().collect()),
+        _ => Some(req.pages()),
+    }
+}
+
 /// Which window `req` opens in.
 pub fn plan(req: &Request, cx: &Context) -> Plan {
     let urls = req.pages();
+    if cx.signins_only && elsewhere(req).is_some() {
+        return Plan::Nothing { why: "this machine's WadBrowser only signs in: pages open in a wadspace".into() };
+    }
 
     if let Some(s) = &req.signin {
         let p = s.provider;
@@ -248,7 +275,34 @@ mod tests {
             open: open.iter().map(|(id, spec)| Open { id: *id, spec }).collect(),
             default_mode: Mode::Full,
             first: false,
+            signins_only: false,
             saved_signin: &none,
+        }
+    }
+
+    #[test]
+    fn a_browser_that_only_signs_in_sends_pages_elsewhere() {
+        let mut c = cx(&[]);
+        c.signins_only = true;
+        let gone = |args: &[&str]| elsewhere(&req(args));
+        assert_eq!(gone(&[]), Some(vec![]));
+        assert_eq!(gone(&["--default", "https://a.example"]), Some(vec!["https://a.example".into()]));
+        assert_eq!(
+            gone(&["--app", "maps", "--url", "https://maps.example"]),
+            Some(vec!["https://maps.example".to_string()])
+        );
+        for args in [&[][..], &["https://a.example"], &["--private"], &["--app", "maps", "--url", "https://m.example"]]
+        {
+            assert!(matches!(plan(&req(args), &c), Plan::Nothing { .. }), "{args:?}");
+        }
+        // Sign-ins, and another machine's wadspace streamed here.
+        for args in [
+            &["--signin", "tailscale", "--url", "https://login.tailscale.com/a/1"][..],
+            &["--signin", "network", "--url", "http://portal.example"],
+            &["--app", "stream-m-desk-notes", "--url", "https://d.example/ws-1/"],
+        ] {
+            assert_eq!(gone(args), None, "{args:?}");
+            assert!(matches!(plan(&req(args), &c), Plan::New { .. }), "{args:?}");
         }
     }
 
@@ -406,7 +460,8 @@ mod tests {
                 code: Some("X".into()),
             })
         };
-        let c = Context { open: vec![], default_mode: Mode::Full, first: true, saved_signin: &saved };
+        let c =
+            Context { open: vec![], default_mode: Mode::Full, first: true, signins_only: false, saved_signin: &saved };
         let Plan::New { spec, urls } = plan(&show, &c) else { panic!("opened again") };
         assert_eq!(urls, ["https://github.com/login/device/success"]);
         assert_eq!(spec.signin.unwrap().code.as_deref(), Some("X"));

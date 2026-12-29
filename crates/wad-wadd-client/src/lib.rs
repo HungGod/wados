@@ -37,6 +37,21 @@ pub fn socket() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map(|r| PathBuf::from(r).join("wadd/wadd.sock")).unwrap_or(system)
 }
 
+/// There on a machine whose own WadBrowser only signs in (made by
+/// host/Containerfile; not in host/usr, which the phone's image has too).
+pub const SIGNINS_ONLY: &str = "/usr/lib/wados/browser-signins-only";
+
+/// Whether this machine's own WadBrowser only signs in, and pages open in
+/// WadBrowser's wadspace. Not in a wadspace, on a phone or on a laptop: those
+/// have the whole browser. `WADOS_BROWSER_SIGNINS_ONLY` (1 or 0) says so for tests.
+pub fn signins_only() -> bool {
+    match std::env::var("WADOS_BROWSER_SIGNINS_ONLY").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => std::path::Path::new(SIGNINS_ONLY).exists(),
+    }
+}
+
 /// A call that didn't work: wadd's status (0 when it couldn't be reached),
 /// its error code, and its message, in words.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -317,6 +332,13 @@ impl Wadd {
     /// Stops a wadspace (`POST /v1/wadspaces/{id}/stop`).
     pub async fn stop(&self, id: &str) -> Result<wad_proto::WadspaceRun, Failure> {
         self.post(&format!("/v1/wadspaces/{id}/stop"), &serde_json::json!({})).await
+    }
+
+    /// A page opened in a wadspace's WadBrowser, once its desktop is up
+    /// (`POST …/browse`): it answers at once; one that can't be is a notice.
+    pub async fn browse(&self, id: &str, url: &str) -> Result<(), Failure> {
+        let req = wad_proto::BrowseRequest { url: url.to_string() };
+        self.post::<serde_json::Value>(&format!("/v1/wadspaces/{id}/browse"), &req).await.map(drop)
     }
 
     /// Each wadspace's run here (`GET /v1/runs`).

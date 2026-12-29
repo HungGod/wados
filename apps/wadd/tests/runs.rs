@@ -396,3 +396,36 @@ async fn a_new_sign_in_reaches_the_wadspaces_running_and_no_others() {
     );
     follow.abort();
 }
+
+#[tokio::test]
+async fn a_page_opens_in_a_wadspaces_browser_once_its_desktop_is_up() {
+    let rig = rig();
+    rig.builds.refresh_base().await;
+    let id = rig.wadspace("Web", &[AppId::Wadbrowser], &[]);
+    let page = "https://a.example/x?y=1";
+    let sent = |rig: &common::Rig| {
+        let calls = rig.fake.calls();
+        calls.iter().filter(|c| c.starts_with(&format!("exec wad-{id} abc sh -c")) && c.ends_with(page)).count()
+    };
+    // Asked before it's opened: it waits.
+    rig.runs.browse(&id, page).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(sent(&rig), 0);
+    rig.runs.open(&id, SessionDisplay::Screen).unwrap();
+    rig.runs.settled(&id).await;
+    for _ in 0..200 {
+        if sent(&rig) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(sent(&rig), 1, "{:?}", rig.fake.calls());
+
+    // Only a web address, in a wadspace that has WadBrowser.
+    for bad in ["file:///etc/passwd", "--private", "https://a.example/a b", ""] {
+        assert_eq!(rig.runs.browse(&id, bad).unwrap_err().code, ErrorCode::BadRequest, "{bad}");
+    }
+    let plain = rig.wadspace("Plain", &[AppId::Terminal], &[]);
+    assert_eq!(rig.runs.browse(&plain, page).unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(rig.runs.browse("nope", page).unwrap_err().code, ErrorCode::NotFound);
+}

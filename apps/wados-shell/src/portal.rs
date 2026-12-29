@@ -34,7 +34,12 @@ pub fn start(shell: &Rc<Shell>) {
         let (Some(shell), Change::Network) = (s.upgrade(), c) else { return };
         let net = shell.store.network();
         let now = net.as_ref().is_some_and(|n| n.portal);
-        if newly(was.replace(now), now) {
+        let before = was.replace(now);
+        // Online: its window closes, as a phone's does.
+        if before && !now {
+            crate::peers::open_app(&shell, &["wadbrowser", "--signin", "network", "--done"]);
+        }
+        if newly(before, now) {
             let name = net.and_then(|n| n.connected).unwrap_or_else(|| "This network".into());
             tracing::info!("network: {name} wants a sign-in: opening its page");
             open(&shell);
@@ -51,9 +56,9 @@ pub fn start(shell: &Rc<Shell>) {
     });
 }
 
-/// The network's sign-in page, in WadBrowser.
+/// The network's sign-in page, in WadBrowser's window for it.
 pub fn open(shell: &Shell) {
-    crate::peers::open_app(shell, &["wadbrowser", PAGE]);
+    crate::peers::open_app(shell, &["wadbrowser", "--signin", "network", "--url", PAGE]);
 }
 
 #[cfg(test)]

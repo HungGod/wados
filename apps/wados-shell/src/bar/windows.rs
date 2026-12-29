@@ -6,7 +6,7 @@
 //!
 //! Click one to bring it up, or put it down when it's in front; its x (over
 //! it as the pointer is) or a middle click closes it; right-click for its
-//! menu. Before them, in the first pod, Show desktop puts them all down, and
+//! menu (WadBrowser's icon has one too: it's a wadspace, web.rs). Before them, in the first pod, Show desktop puts them all down, and
 //! brings the same ones back ([`Windows::show_desktop`]).
 
 use std::cell::RefCell;
@@ -22,6 +22,7 @@ use super::tasks::{self, MachineApp, in_front};
 use super::ui::{self, Entry, entry};
 use super::wm;
 use crate::shell::Shell;
+use crate::web::{self, How};
 use crate::wm::{Cmd, Top, Which};
 
 static BROWSER: &[u8] = include_bytes!("../../../../assets/brand/internet.svg");
@@ -158,7 +159,8 @@ impl Windows {
         // The pinned ones first, each in its place whether it's open or not.
         let mut all: Vec<Open> = vec![];
         for (app, open) in MachineApp::PINNED.into_iter().zip(pinned) {
-            if open.is_empty() {
+            // WadBrowser's stays by a sign-in's window: it opens its wadspace.
+            if open.is_empty() || in_a_wadspace(app) {
                 all.push(Open {
                     key: app.name().to_lowercase(),
                     name: app.name().into(),
@@ -296,6 +298,14 @@ impl Windows {
                 m.pressed(&key);
             }
         });
+        if tasks::app_of(&o.app_id).is_some_and(in_a_wadspace) {
+            let (w, key) = (Rc::downgrade(self), o.key.clone());
+            ui::on_right_click(&button, move |_, _| {
+                if let Some(m) = w.upgrade() {
+                    m.menu(&key);
+                }
+            });
+        }
         self.list.append(&button);
         button
     }
@@ -346,7 +356,14 @@ impl Windows {
     }
 
     pub fn menu(&self, key: &str) -> bool {
-        let Some((o, b)) = self.find(key).filter(|(o, _)| !o.windows.is_empty()) else { return false };
+        let Some((o, b)) = self.find(key) else { return false };
+        if o.windows.is_empty() {
+            let its = tasks::app_of(&o.app_id).is_some_and(in_a_wadspace);
+            if its {
+                ui::menu(&self.root, &b, browser_menu(&self.shell), true);
+            }
+            return its;
+        }
         let ids = o.windows.clone();
         let s = self.shell.clone();
         let mut rows = vec![if o.away {
@@ -388,8 +405,31 @@ impl Windows {
     }
 }
 
+/// WadBrowser, where the machine's own only signs in: a wadspace (web.rs).
+fn in_a_wadspace(app: MachineApp) -> bool {
+    app == MachineApp::Browser && wad_wadd_client::signins_only()
+}
+
+/// WadBrowser's menu, by its icon: its wadspace full screen or in a window, or another.
+fn browser_menu(shell: &Rc<Shell>) -> Vec<Entry> {
+    let to = |how: How| {
+        let s = shell.clone();
+        move || web::open(&s, how, &[])
+    };
+    let s = shell.clone();
+    vec![
+        entry("Open full screen", "monitor-play", to(How::Screen)),
+        entry("Open in a window", "app-window", to(How::Window)),
+        Entry::Sep,
+        entry("New WadBrowser wadspace", "plus", move || web::fresh(&s, How::AsSet, &[])),
+    ]
+}
+
 /// Starts a machine app (the Builder: its window opened), or says it couldn't.
-pub fn launch(shell: &Shell, app: MachineApp) {
+pub fn launch(shell: &Rc<Shell>, app: MachineApp) {
+    if in_a_wadspace(app) {
+        return web::open(shell, How::AsSet, &[]);
+    }
     let Some(argv) = app.launch() else {
         if let Some(b) = shell.builder() {
             b.present();

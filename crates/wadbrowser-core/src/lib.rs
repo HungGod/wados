@@ -36,6 +36,7 @@ pub use permissions::{PermissionDecision, PermissionKind, SitePermission, origin
 pub use prefs::{Preferences, SearchEngine, encode_query};
 pub use store::{Bookmark, DownloadRecord, HistoryEntry, SessionState, SessionWindow, Store};
 pub use url_util::normalize_navigation_input;
+pub use wad_wadd_client::signins_only;
 
 pub const APP_ID: &str = "io.wados.Browser";
 pub const APP_NAME: &str = "WadBrowser";

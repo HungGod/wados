@@ -303,6 +303,27 @@ pub struct Runs {
     me: Weak<Self>,
 }
 
+/// How long a page waits for the wadspace it opens in (which may have to be built first).
+const BROWSE_WAIT: Duration = Duration::from_secs(600);
+
+/// Opens the page $2 in a wadspace's WadBrowser, from podman exec: handed to
+/// the one running (waited for, $1 seconds, as it starts), else a new one,
+/// which mustn't keep this waiting.
+const BROWSE: &str = r#"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/config/.XDG}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+if [ -z "$WAYLAND_DISPLAY" ]; then
+    for s in "$XDG_RUNTIME_DIR"/wayland-*; do
+        if [ -S "$s" ] && { [ -z "$WAYLAND_DISPLAY" ] || [ "$s" -nt "$WAYLAND_DISPLAY" ]; }; then WAYLAND_DISPLAY=$s; fi
+    done
+    export WAYLAND_DISPLAY
+fi
+if gdbus wait --session --timeout "$1" io.wados.Browser 2> /dev/null; then
+    exec wadbrowser --default "$2"
+fi
+setsid -f wadbrowser --default "$2" > /dev/null 2>&1 < /dev/null
+"#;
+
 /// The most windows a wadspace in a window draws (Add a display).
 pub const MAX_WINDOWS: u32 = 4;
 
@@ -681,6 +702,54 @@ impl Runs {
             Ok(o) => Err(conflict(format!("{name} couldn't be copied into {ws_name}: {}", o.stderr.trim()))),
             Err(e) => Err(conflict(format!("{name} couldn't be copied into {ws_name}: {e}"))),
         }
+    }
+
+    /// Opens `url` in its WadBrowser, once its desktop is up (it may be
+    /// opening, or about to be): answered at once, and a notice if it can't.
+    pub fn browse(&self, id: &str, url: &str) -> Result<(), ApiError> {
+        let ws = self.docs.wadspace(id).ok_or_else(|| ApiError::not_found(format!("no wadspace {id:?}")))?;
+        if ws.is_trashed() {
+            return Err(conflict(format!("{} is in the Trash: restore it first", ws.name)));
+        }
+        if !ws.has_app(wad_model::AppId::Wadbrowser) {
+            return Err(conflict(format!("{} hasn't WadBrowser", ws.name)));
+        }
+        if !wad_model::browser::web_page(url) {
+            return Err(ApiError::bad_request("only a web address (http or https) opens in a wadspace"));
+        }
+        let me = self.me.upgrade().ok_or_else(|| ApiError::internal("wadd is stopping"))?;
+        let (id, url) = (id.to_string(), url.to_string());
+        // Started with it, its browser's a moment behind its desktop.
+        let starts = wad_model::start::actions_of(&ws).iter().any(|a| a.what == "app:wadbrowser");
+        tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + BROWSE_WAIT;
+            let before = me.state(&id).state.phase;
+            let mut seen = !matches!(before, Phase::Idle | Phase::Error);
+            loop {
+                match me.state(&id).state.phase {
+                    Phase::Ready => break,
+                    // Closed, or it didn't open (which is said already).
+                    Phase::Idle | Phase::Error if seen => return,
+                    Phase::Idle | Phase::Error => {}
+                    _ => seen = true,
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return tracing::info!("{id}: a page for it, but it never opened");
+                }
+                tokio::time::sleep(me.settings.poll).await;
+            }
+            let wait = if starts { "30" } else { "1" };
+            let cmd = ["sh", "-c", BROWSE, "sh", wait, &url];
+            let why = match me.backend.exec(&container_name(&id), "abc", &cmd).await {
+                Ok(o) if o.code == 0 => return,
+                Ok(o) => o.stderr.trim().to_string(),
+                Err(e) => e,
+            };
+            // Not the page's address: it may hold a key.
+            tracing::warn!("{id}: a page didn't open in it: {why}");
+            me.bus.publish(Event::notice(Level::Warn, format!("The page didn't open in {}", ws.name), None));
+        });
+        Ok(())
     }
 
     /// What it opens with this time (its document's projects, and what Open with gave it).
