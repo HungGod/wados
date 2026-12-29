@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!--
+  labwc on the phone: only the panel, the touch and the keys. The shell
+  (apps/wados-phone) is its one window, all of the screen. Not merged with
+  /etc/xdg/labwc, whose shortcuts are wadsctl's: here the Power and volume
+  keys are the shell's.
+-->
+<labwc_config>
+  <core>
+    <decoration>client</decoration>
+    <gap>0</gap>
+  </core>
+  <windowRules>
+    <windowRule identifier="*" serverDecoration="no"/>
+  </windowRules>
+  <keyboard>
+    <!-- One of its own, for a key no keyboard has: with none, labwc takes its
+         defaults, the volume keys among them. The shell presses it once as it
+         starts, so that no arrow lies on the screen before a mouse is there. -->
+    <keybind key="W-F35"><action name="HideCursor"/></keybind>
+  </keyboard>
+</labwc_config>

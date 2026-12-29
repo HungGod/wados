@@ -19,7 +19,7 @@
   - [ ] **The start sometimes froze or came up dark: probably fixed, still counting.** Before: of 4 starts 1 froze (black, no USB, no crash record), 1 was dark, 1 needed a second attempt. The bootloader hands over while still drawing its splash; `kernel/patches/0002` resets the display first. After: 10 of 10 good (`scripts/starts.sh`), with the memory faults and the pixel clock warning gone. That the freeze had this cause isn't proven. `Lucid PLL latch failed` still shows
   - [x] WadOS's own programs build for arm64 unchanged (`build.sh wados`); wadd and wadsctl start under emulation
   - [ ] Review the regulator and storage changes
-- [ ] **4. The image** (`os/Containerfile`, `build.sh os`): Fedora bootc arm64 with our kernel, the modem's services, wadd, and Phosh for now
+- [ ] **4. The image** (`os/Containerfile`, `build.sh os`): Fedora bootc arm64 with our kernel, the modem's services, wadd, and our shell on labwc (Phosh until 2026-12-29)
   - [x] Where arm64 is built: on this computer, under emulation ([TOOLS](TOOLS.md))
   - [x] The installed system's kernel (`build.sh phone-kernel`): watchdog, uinput, Bluetooth input
   - [x] labwc for arm64, from `host/Containerfile`'s own stage (`build.sh labwc`)
@@ -66,10 +66,12 @@
       - The bar can be pushed up out of the way, and stays hidden everywhere until it's pulled down again
     - It has: lock screen, Home (hold a wadspace to move or group it), all wadspaces, quick settings, cards, the Builder, Files with sample documents, Trash, browser, notes, focus
     - New ideas in it that WadOS doesn't have: what a wadspace may use (internet, camera, microphone, location), and groups on Home
-  - [ ] **The real one** ([SHELL](SHELL.md)), tried on the computer with `scripts/try.sh`, **not yet on the phone**
+  - [ ] **The real one** ([SHELL](SHELL.md)), tried on the computer with `scripts/try.sh`, and once on the phone from RAM (2026-12-29)
     - [x] Home (hold, move, group), all wadspaces with search, quick settings (Wi-Fi, Bluetooth), the keyboard, Files and Settings as real windows
     - [x] A wadspace builds and opens, says what it's at, and has its own home screen and apps; the line, the cards, throwing one away, Clear all, the bar and the whole menu
     - [x] Lock screen, focus mode, the Builder, New wadspace, wallpaper, what a wadspace may use (shown only), notifications, brightness, battery, the Power button
     - [ ] Sound: the slider and the volume keys are written, not tried (no sound service where it's tested)
-    - [ ] In place of Phosh in the image
+    - [x] In place of Phosh in the image, on the phone from RAM (2026-12-29). The person's verdict: no crashes, the cards are right; a little slow; its words and buttons not yet the spike's; all wadspaces should be a grid, not large covers; the computer's Settings kept failing
+    - [ ] What that asked for, done and tried on the computer, **not yet on the phone**: the spike's words, buttons and sheets everywhere; the grid; smoother ([SHELL](SHELL.md#how-smooth-it-is)); Settings made for a phone (`apps/wados-phone-settings`)
+    - Why the computer's Settings failed isn't known: it didn't here, and that start's log is gone (now `ram.sh log`). It never took the phone's back
   - [ ] [Debugging](DEBUGGING.md) on the phone

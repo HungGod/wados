@@ -255,6 +255,17 @@ impl Stage {
         }
     }
 
+    /// Styles and lays out a thing that isn't seen yet, so it doesn't take that long when it comes.
+    pub fn warm(&self, w: &impl IsA<gtk::Widget>) {
+        let (wide, high) = (self.width(), self.height());
+        if wide == 0 || self.pos(w).is_none_or(|p| p.on) {
+            return;
+        }
+        let _ = w.measure(gtk::Orientation::Horizontal, -1);
+        let _ = w.measure(gtk::Orientation::Vertical, wide);
+        w.allocate(wide, high, -1, None);
+    }
+
     /// Over everything else on it.
     pub fn raise(&self, w: &impl IsA<gtk::Widget>) {
         let mut c = self.imp().children.borrow_mut();

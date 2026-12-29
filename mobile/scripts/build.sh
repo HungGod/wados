@@ -108,9 +108,9 @@ wados() {
         -v "${b}/registry:/usr/local/cargo/registry" -v "${b}/git:/usr/local/cargo/git" \
         -v "${b}/target:/target" -e CARGO_TARGET_DIR=/target -v "${CACHE}/out/wados-bin:/out" -w /src "${builder}" \
         bash -c 'set -eo pipefail
-            nice cargo build --release --locked -j "$0" -p wadd -p wados-shell -p wadsctl -p wad-clip -p wadbrowser \
-                -p wados-settings -p wados-files -p wadspaces-home
-            for b in wadd wados-shell wadsctl wadspaces-clipboard wadbrowser wados-settings wados-files wadspaces-home; do
+            nice cargo build --release --locked -j "$0" -p wadd -p wadsctl -p wad-clip -p wadbrowser \
+                -p wados-settings -p wados-files -p wadspaces-home -p wados-phone -p wados-phone-settings -p wados-builder
+            for b in wadd wadsctl wadspaces-clipboard wadbrowser wados-settings wados-files wadspaces-home wados-phone wados-phone-settings wados-builder; do
                 aarch64-linux-gnu-strip -o "/out/${b}" "/target/aarch64-unknown-linux-gnu/release/${b}"
                 aarch64-linux-gnu-readelf -h "/out/${b}" | grep -q AArch64
             done' "${JOBS}"

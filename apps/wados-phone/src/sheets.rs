@@ -1,6 +1,7 @@
 //! What the phone asks from the bottom of the screen: a name, for how long to
 //! focus, which picture, and what a wadspace can get at.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -10,54 +11,50 @@ use wad_model::types::ProjectKind;
 use wad_model::wallpapers::PICTURES;
 use wad_model::{Op, Wadspace};
 
-use crate::look::{self, col, label, plain, row};
+use crate::desk::Desk;
+use crate::look::{self, col, label, plain, row, two};
 use crate::phone::Phone;
 use crate::store::Change;
+use crate::store::Item;
 use crate::words::Line;
 
 /// How long to focus for, as it's asked.
-const MINUTES: [u32; 6] = [15, 25, 45, 60, 90, 120];
+const MINUTES: [u32; 4] = [15, 25, 50, 90];
+/// The one that's chosen until another is.
+const USUAL: u32 = 25;
 
-/// "25 min", "2 h".
-fn time(m: u32) -> String {
-    if m >= 60 && m.is_multiple_of(60) { format!("{} h", m / 60) } else { format!("{m} min") }
-}
-
-/// What a wadspace can get at, as it is: a title, and what's so.
-fn reach(w: &Wadspace) -> Vec<(&'static str, String, String)> {
-    let mut l = vec![];
-    let mut folders = 0;
-    for p in &w.look.projects {
-        let (icon, what) = match &p.kind {
-            ProjectKind::Github { repo, .. } => ("git-branch", format!("A copy of {repo}")),
-            ProjectKind::Mount { .. } => {
-                folders += 1;
-                ("folder", "A folder of the phone\u{2019}s: what it changes there is changed".to_owned())
-            }
-            ProjectKind::Copy { .. } => ("file", "A copy: yours stays as it is".to_owned()),
-        };
-        l.push((icon, p.as_name.clone(), what));
-    }
-    let own = if folders == 0 { "It can\u{2019}t open the phone\u{2019}s" } else { "And the folders below" };
-    l.insert(0, ("hard-drive", "Its own files".to_owned(), own.to_owned()));
-    l.push(("globe", "The internet".into(), "Every wadspace has it".into()));
-    l.push(("mic", "Sound and the microphone".into(), "Every wadspace has them".into()));
+/// What a wadspace may use, as it is: a title, and what's so.
+fn reach(w: &Wadspace) -> Vec<(&'static str, &'static str, String)> {
+    let mut l = vec![
+        ("globe", "Internet", "Every wadspace has it".to_owned()),
+        ("mic", "Sound and the microphone", "Every wadspace has them".to_owned()),
+    ];
     let slots = w.secrets.by_slot.values().chain(w.secrets.groups.iter().map(|g| &g.key));
     let mut keys: Vec<&str> = slots.map(|k| k.name.as_str()).collect();
     keys.sort_unstable();
     keys.dedup();
     if !keys.is_empty() {
-        l.push(("key-round", "Saved sign-ins".into(), keys.join(", ")));
+        l.push(("key-round", "Saved sign-ins", keys.join(", ")));
     }
     l
+}
+
+/// The folders it has from outside, and whether each is the phone's own, or a copy.
+fn folders(w: &Wadspace) -> Vec<(&'static str, String)> {
+    let icon = |k: &ProjectKind| match k {
+        ProjectKind::Github { .. } => "git-branch",
+        ProjectKind::Mount { .. } => "folder",
+        ProjectKind::Copy { .. } => "copy",
+    };
+    w.look.projects.iter().map(|p| (icon(&p.kind), p.as_name.clone())).collect()
 }
 
 impl Phone {
     /// Asks for a name, with the keyboard up.
     pub fn ask_name(self: &Rc<Self>, title: &str, was: &str, ok: &str, done: impl Fn(&Rc<Phone>, String) + 'static) {
-        let b = col(14, "");
+        let b = col(0, "");
         b.set_margin_top(14);
-        let e = gtk::Entry::builder().text(was).css_classes(["find"]).max_length(60).build();
+        let e = gtk::Entry::builder().text(was).css_classes(["fld"]).max_length(60).build();
         e.update_property(&[gtk::accessible::Property::Label("Name")]);
         let go = gtk::Button::builder().label(ok).css_classes(["pill", "go"]).sensitive(!was.is_empty()).build();
         let g = go.clone();
@@ -81,10 +78,18 @@ impl Phone {
         });
         e.add_controller(tap);
         b.append(&e);
-        b.append(&go);
+        b.append(&two(self.shut(), &go));
         self.words.sheet(title, &b);
         e.set_position(-1);
         self.keys_for(&e, true);
+    }
+
+    /// The question goes.
+    fn shut(&self) -> impl Fn() + 'static {
+        let words = self.words.clone();
+        move || {
+            words.close();
+        }
     }
 
     /// A new wadspace: its name, and then the Builder to put things in it.
@@ -124,29 +129,72 @@ impl Phone {
         });
     }
 
+    /// Focus, from anywhere: on the wadspace you're in, or the one you choose.
+    pub fn focus_somewhere(self: &Rc<Self>) {
+        if self.held(None) {
+            return;
+        }
+        if let Some(id) = self.at().id() {
+            return self.focus_sheet(id);
+        }
+        let all = self.store.live().into_iter().map(|w| {
+            let (weak, id) = (self.weak(), w.id.clone());
+            let go = move || weak.upgrade().iter().for_each(|me| me.focus_sheet(&id));
+            (Line::new("timer", &w.name, go), Some(look::space_tile(&w, 44)), "")
+        });
+        self.words.choose("Focus on which wadspace?", all.collect());
+    }
+
     /// For how long to stay in one wadspace.
     pub fn focus_sheet(self: &Rc<Self>, id: &str) {
         if self.held(None) {
             return;
         }
         let Some(w) = self.store.wadspace(id) else { return };
-        let b = col(16, "");
+        let b = col(0, "");
         b.set_margin_top(6);
-        b.append(&words("There\u{2019}s no leaving it until the time is up. Everything else waits, still open."));
-        let g = gtk::Grid::builder().column_homogeneous(true).row_spacing(10).column_spacing(10).build();
-        for (i, m) in (0..).zip(MINUTES) {
-            let go = gtk::Button::builder().label(time(m)).css_classes(["pill", "wide"]).build();
-            let (weak, id) = (self.weak(), id.to_owned());
-            go.connect_clicked(move |_| {
-                if let Some(me) = weak.upgrade() {
-                    me.words.close();
-                    me.focus_on(&id, m);
+        b.append(&words("You stay in it until the time is up. Everything else waits, still open."));
+        let chosen = Rc::new(Cell::new(USUAL));
+        let r = row(8, "");
+        r.set_homogeneous(true);
+        r.set_margin_top(18);
+        let all: Vec<gtk::Button> = MINUTES
+            .iter()
+            .map(|m| {
+                let c = plain(&label(&format!("{m} min"), ""), &format!("{m} minutes"), |_| {});
+                c.add_css_class("chip");
+                c.add_css_class("even");
+                r.append(&c);
+                c
+            })
+            .collect();
+        let show = {
+            let (all, chosen) = (all.clone(), chosen.clone());
+            Rc::new(move || {
+                for (c, m) in all.iter().zip(MINUTES) {
+                    if m == chosen.get() { c.add_css_class("on") } else { c.remove_css_class("on") }
                 }
+            })
+        };
+        show();
+        for (c, m) in all.iter().zip(MINUTES) {
+            let (show, chosen) = (show.clone(), chosen.clone());
+            c.connect_clicked(move |_| {
+                chosen.set(m);
+                show();
             });
-            g.attach(&go, i % 3, i / 3, 1, 1);
         }
-        b.append(&g);
-        self.words.sheet(&format!("Focus in {}", w.name), &b);
+        b.append(&r);
+        let go = gtk::Button::builder().label("Start").css_classes(["pill", "go"]).build();
+        let (weak, id) = (self.weak(), id.to_owned());
+        go.connect_clicked(move |_| {
+            if let Some(me) = weak.upgrade() {
+                me.words.close();
+                me.focus_on(&id, chosen.get());
+            }
+        });
+        b.append(&two(self.shut(), &go));
+        self.words.sheet(&format!("Focus on {}", w.name), &b);
     }
 
     /// Home's picture, and the lock screen's.
@@ -176,69 +224,134 @@ impl Phone {
         self.words.sheet("Wallpaper", &g);
     }
 
-    /// What a wadspace can get at.
+    /// A wadspace: what it is, what can be done with it, and what it may use.
     pub fn access_sheet(self: &Rc<Self>, id: &str) {
         let Some(w) = self.store.wadspace(id) else { return };
-        let b = col(4, "");
-        b.set_margin_top(10);
+        let b = col(0, "");
+        let top = row(14, "");
+        top.append(&look::space_tile(&w, 58));
+        let t = col(2, "");
+        t.set_valign(gtk::Align::Center);
+        t.set_hexpand(true);
+        let name = label(&w.name, "h2");
+        name.set_xalign(0.0);
+        t.append(&name);
+        t.append(&words("Its own files and sign-ins, apart from the rest"));
+        top.append(&t);
+        b.append(&top);
+
+        let r = row(0, "");
+        r.set_homogeneous(true);
+        r.set_margin_top(18);
+        type Do = fn(&Rc<Phone>, &str);
+        let mut acts: Vec<(&'static str, &str, Do)> = vec![
+            ("house", "Its home", |me, id| match me.space(id) {
+                Some(t) if Rc::ptr_eq(&t, &me.at()) => me.go_inner(&t, 0),
+                _ => me.open_space(id, None),
+            }),
+            ("timer", "Focus", |me, id| me.focus_sheet(id)),
+            ("hammer", "Edit", |me, id| me.edit_space(id)),
+        ];
+        if self.space(id).is_some() {
+            acts.push(("square", "Stop", |me, id| me.stop_space(id)));
+        }
+        for (icon, name, f) in acts {
+            let (weak, id) = (self.weak(), id.to_owned());
+            r.append(&plain(&look::act(icon, name, 20), name, move |_| {
+                if let Some(me) = weak.upgrade() {
+                    me.words.close();
+                    f(&me, &id);
+                }
+            }));
+        }
+        b.append(&r);
+
+        b.append(&head("It may use"));
+        let list = col(0, "inbox");
         for (icon, title, what) in reach(&w) {
             let r = row(14, "fact");
             r.append(&Icon::new(icon, 21));
             let t = col(0, "");
+            t.set_valign(gtk::Align::Center);
             t.set_hexpand(true);
-            for (s, c) in [(title, "strong"), (what, "mut small")] {
-                let l = label(&s, c);
+            for (s, c) in [(title, "strong"), (&what, "mut small")] {
+                let l = label(s, c);
                 l.set_xalign(0.0);
                 l.set_wrap(true);
                 l.set_lines(2);
                 t.append(&l);
             }
             r.append(&t);
-            b.append(&r);
+            list.append(&r);
         }
-        let edit = gtk::Button::builder().label("Change its folders").css_classes(["pill"]).margin_top(12).build();
-        let (weak, id) = (self.weak(), id.to_owned());
-        edit.connect_clicked(move |_| {
-            if let Some(me) = weak.upgrade() {
-                me.words.close();
-                me.edit_space(&id);
+        b.append(&list);
+        b.append(&head("Folders it can open"));
+        let all = folders(&w);
+        if all.is_empty() {
+            b.append(&words("None of the phone\u{2019}s"));
+        } else {
+            let f = gtk::FlowBox::builder()
+                .selection_mode(gtk::SelectionMode::None)
+                .row_spacing(8)
+                .column_spacing(8)
+                .halign(gtk::Align::Start)
+                .max_children_per_line(4)
+                .build();
+            for (icon, name) in all {
+                let c = row(7, "chip still");
+                c.append(&Icon::new(icon, 16));
+                c.append(&label(&name, ""));
+                f.append(&c);
             }
-        });
-        b.append(&edit);
-        self.words.sheet(&format!("What {} can use", w.name), &b);
+            b.append(&f);
+        }
+        self.words.sheet("", &b);
     }
 
     /// The Power button, held.
     pub fn power_menu(self: &Rc<Self>) {
-        let r = row(0, "");
-        r.set_homogeneous(true);
-        r.set_margin_top(16);
-        r.set_margin_bottom(4);
-        type Do = fn(&Rc<Phone>);
-        let all: [(&'static str, &str, Do); 3] = [
-            ("lock", "Lock", |me| me.lock.lock(me)),
-            ("rotate-ccw", "Restart", |me| me.turn_off(true)),
-            ("power", "Turn off", |me| me.turn_off(false)),
-        ];
-        for (icon, name, f) in all {
+        let line = |icon, name: &str, f: fn(&Rc<Phone>)| {
             let weak = self.weak();
-            r.append(&plain(&look::act(icon, name, 26), name, move |_| {
-                if let Some(me) = weak.upgrade() {
-                    me.words.close();
-                    f(&me);
-                }
-            }));
-        }
-        self.words.sheet("Power", &r);
+            Line::new(icon, name, move || weak.upgrade().iter().for_each(f))
+        };
+        self.words.choose(
+            "Power",
+            vec![
+                (line("lock", "Lock", |me| me.lock.lock(me)), None, ""),
+                (line("rotate-ccw", "Restart", |me| me.turn_off(true)), None, "Open wadspaces are stopped first"),
+                (line("power", "Turn off", |me| me.turn_off(false)), None, ""),
+            ],
+        );
     }
 
-    fn turn_off(self: &Rc<Self>, restart: bool) {
+    pub fn turn_off(self: &Rc<Self>, restart: bool) {
         let words = self.words.clone();
         self.sys.power(restart, move |e| words.toast(&format!("That didn\u{2019}t work. {e}"), None));
     }
 
-    /// The lines a wadspace's menus have: to change it, and to stay in it.
-    pub fn space_lines(self: &Rc<Self>, id: &str) -> Vec<Line> {
+    /// Asks wadd to stop one, and takes it off the screen.
+    pub fn stop_space(self: &Rc<Self>, id: &str) {
+        let name = self.store.wadspace(id).map(|w| w.name);
+        self.link.stop(id);
+        self.drop_space(id);
+        if let Some(n) = name {
+            self.words.toast(&format!("{n} stopped"), None);
+        }
+    }
+
+    /// A thing's way onto Home, or off it.
+    pub fn home_line(self: &Rc<Self>, item: &Item, on_home: bool) -> Line {
+        let (weak, item) = (self.weak(), item.clone());
+        let (icon, name) = if on_home { ("x", "Remove from Home") } else { ("house", "Add to Home") };
+        Line::new(icon, name, move || {
+            if let Some(me) = weak.upgrade() {
+                if on_home { Desk::take(&me, &item.key()) } else { Desk::put(&me, &item) }
+            }
+        })
+    }
+
+    /// A wadspace's menu, wherever its picture is. `big`: it's on Home, large or small.
+    pub fn space_menu(self: &Rc<Self>, id: &str, on_home: bool, big: Option<bool>) -> Vec<Line> {
         let act = |f: fn(&Rc<Phone>, &str)| {
             let (weak, id) = (self.weak(), id.to_owned());
             move || {
@@ -247,11 +360,31 @@ impl Phone {
                 }
             }
         };
-        vec![
-            Line::new("pencil", "Edit", act(|me, id| me.edit_space(id))),
+        let open = self.space(id).is_some();
+        let mut l = vec![
+            Line::new("external-link", if open { "Show" } else { "Open" }, act(|me, id| me.open_space(id, None))),
+            Line::new("hammer", "Edit in the Builder", act(|me, id| me.edit_space(id))),
             Line::new("timer", "Focus", act(|me, id| me.focus_sheet(id))),
-        ]
+        ];
+        if let Some(big) = big {
+            let (icon, name) = if big { ("layout-grid", "Make small") } else { ("square", "Make large") };
+            l.push(Line::new(icon, name, act(|me, id| Desk::resize(me, &format!("ws:{id}")))));
+        }
+        if open {
+            l.push(Line::new("circle-stop", "Stop", act(|me, id| me.stop_space(id))));
+        }
+        l.push(self.home_line(&Item::Wadspace { id: id.to_owned(), big: false }, on_home));
+        l.push(Line::new("trash", "Move to Trash", act(|me, id| me.trash(id))).bad());
+        l
     }
+}
+
+fn head(s: &str) -> gtk::Label {
+    let l = label(s, "mut strong");
+    l.set_xalign(0.0);
+    l.set_margin_top(20);
+    l.set_margin_bottom(8);
+    l
 }
 
 fn words(s: &str) -> gtk::Label {
@@ -260,14 +393,4 @@ fn words(s: &str) -> gtk::Label {
     l.set_wrap(true);
     l.set_xalign(0.0);
     l
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn times_are_said_short() {
-        assert_eq!(MINUTES.map(time), ["15 min", "25 min", "45 min", "1 h", "90 min", "2 h"]);
-    }
 }

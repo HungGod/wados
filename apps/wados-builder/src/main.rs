@@ -6,8 +6,6 @@
 //!
 //! One window: a second start goes to the wadspace it names.
 
-mod link;
-mod parts;
 mod state;
 mod ui;
 
@@ -57,7 +55,7 @@ fn main() -> glib::ExitCode {
                 return glib::ExitCode::FAILURE;
             }
         }
-        ui.window.present();
+        ui.f.window.present();
         glib::ExitCode::SUCCESS
     });
     app.run_with_args(&argv)

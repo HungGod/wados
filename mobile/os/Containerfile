@@ -1,7 +1,7 @@
 # WadOS's phone image: the Moto G Play 2024's own OS. Fedora 44 bootc for
 # arm64 with the phone's kernel, its modem, Wi-Fi, touch and sound services,
 # and WadOS as on a machine (host/): wadd runs the wadspaces with root's
-# podman. Phosh is the shell until apps/wados-phone is.
+# podman. The shell is apps/wados-phone, on labwc.
 #
 # Built by mobile/scripts/build.sh os, with mobile/os/ as the context and:
 #   host      host/: WadOS's own config, units and cursors
@@ -46,7 +46,7 @@ RUN set -eu; \
 
 COPY --from=labwc /out/ /tmp/labwc/
 # As host/Containerfile's lists (its comments say why each), less what only a
-# PC has. Then the phone's: its modem's services, Phosh and its keyboard.
+# PC has. Then the phone's: its modem's services.
 RUN set -eu; \
     dnf -y install --setopt=install_weak_deps=False --setopt=tsflags=nodocs --disablerepo=fedora-cisco-openh264 \
       /tmp/labwc/labwc-0.9.6-*.wados1.aarch64.rpm xorg-x11-server-Xwayland greetd \
@@ -60,7 +60,7 @@ RUN set -eu; \
       upower hwdata rclone fuse3 7zip tar git-core \
       qcom-firmware atheros-firmware wireless-regdb kexec-tools \
       rmtfs tqftpserv qrtr NetworkManager-wwan ModemManager libqmi-utils \
-      phosh phoc stevia gmobile feedbackd phosh-mobile-settings xdg-user-dirs grim; \
+      xdg-user-dirs grim wtype; \
     rpm -q --whatprovides ppd-service > /dev/null \
       || dnf -y install --setopt=install_weak_deps=False --setopt=tsflags=nodocs power-profiles-daemon; \
     ! rpm -q openh264 ffmpeg > /dev/null; \
@@ -85,12 +85,13 @@ COPY --from=host etc/ /etc/
 COPY --from=host usr/ /usr/
 COPY --from=cursors /out/WadOS /usr/share/icons/WadOS
 COPY --from=cursors /out/sound/ /
-COPY --from=bin --chmod=755 wadd wados-shell wadsctl wadbrowser wados-settings wados-files /usr/bin/
+COPY --from=bin --chmod=755 wadd wadsctl wadbrowser wados-settings wados-files wados-phone wados-phone-settings wados-builder /usr/bin/
 COPY --from=bin --chmod=755 wadspaces-clipboard /usr/libexec/wados/
 COPY --from=share --chmod=644 applications/io.wados.Browser.desktop applications/io.wados.Settings.desktop \
      applications/io.wados.Files.desktop /usr/share/applications/
 COPY --from=share --chmod=644 icons/hicolor/scalable/apps/io.wados.Browser.svg /usr/share/icons/hicolor/scalable/apps/
 COPY --from=assets / /usr/share/wados/assets/
+COPY etc/ /etc/
 COPY usr/ /usr/
 RUN glib-compile-schemas --strict /usr/share/glib-2.0/schemas && gtk-update-icon-cache -q -f /usr/share/icons/hicolor
 RUN set -eu; \

@@ -4,13 +4,13 @@
 set -uo pipefail
 bad=0
 no() { echo "image-check: $*" >&2; bad=1; }
-for b in /usr/bin/{wadd,wados-shell,wadsctl,wadbrowser,wados-settings,wados-files,labwc,greetd,foot,phoc,phosh-osk-stevia,rmtfs,tqftpserv} \
+for b in /usr/bin/{wadd,wadsctl,wadbrowser,wados-settings,wados-files,wados-phone,wados-phone-settings,wados-builder,passwd,wtype,labwc,greetd,foot,rmtfs,tqftpserv} \
          /usr/libexec/wados/wadspaces-clipboard; do
     [[ -x "${b}" ]] || { no "${b} is missing"; continue; }
     out="$(ldd -r "${b}" 2>&1)"
     grep -E 'not found|undefined symbol' <<< "${out}" && no "${b} doesn't load"
 done
-for t in Xwayland podman bootc nmcli bluetoothctl btmgmt wpctl pipewire wireplumber tailscaled cloudflared phosh-session \
+for t in Xwayland podman bootc nmcli bluetoothctl btmgmt wpctl pipewire wireplumber tailscaled cloudflared wlr-randr \
          mmcli qmicli kexec dnsmasq amixer git rclone 7z semodule upower; do
     command -v "${t}" > /dev/null || no "no ${t}"
 done
@@ -35,6 +35,14 @@ grep -E 'wados|rmtfs|tqftp|greetd' <<< "${units}" && no "units"
 udevadm verify /usr/lib/udev/rules.d/90-wados-phone.rules > /dev/null || no "udev rules"
 for f in /usr/lib/firmware/qcom/a610_zap.mbn* /usr/lib/firmware/qcom/a630_sqe.fw* /usr/lib/firmware/qcom/a610_sqe.fw*; do ls "${f}" 2> /dev/null; done
 [[ -s /usr/lib/firmware/qcom/sm6225/Moto-G-Play-2024-tplg.bin ]] || no "no sound graph"
+# The session: our shell on labwc, and nothing of Phosh's or GNOME's.
+[[ "$(readlink -f /usr/libexec/wados/session)" == /usr/libexec/wados-phone/session ]] || no "the session isn't the phone's"
+for f in session shell; do bash -n "/usr/libexec/wados-phone/${f}" && [[ -x "/usr/libexec/wados-phone/${f}" ]] || no "${f}"; done
+[[ -s /usr/share/wados-phone/labwc/rc.xml ]] || no "no labwc config for the phone"
+[[ -s /etc/pam.d/wados-lock ]] || no "the lock screen can't check a password"
+echo 135790 | pwscore > /dev/null || no "six digits aren't enough for a new PIN"
+! echo 13579 | pwscore > /dev/null 2>&1 || no "five digits are enough for a new PIN"
+rpm -qa --qf '%{NAME}\n' | grep -xE 'phosh|phoc|stevia|gnome-session|gnome-settings-daemon|callaudiod' && no "Phosh is still in it"
 # Motorola's files and this phone's identity are never in it.
 find / -xdev \( -name 'bdwlan_fogona*' -o -name 'chipone_firmware.bin' -o -name 'modem.mdt' -o -name 'modem_fs?' -o -name firebase.toml \) \
     -not -path '/proc/*' 2> /dev/null | grep . && no "private files in the image"

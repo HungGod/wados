@@ -404,8 +404,13 @@ impl Desk {
         }
     }
 
-    fn find(s: &Saved, k: &str) -> Option<Item> {
-        s.pages.iter().chain([&s.dock]).flatten().find(|i| i.key() == k).cloned()
+    /// Something on Home, in a group too.
+    pub fn find(s: &Saved, k: &str) -> Option<Item> {
+        s.pages.iter().chain([&s.dock]).flatten().find_map(|i| match i {
+            i if i.key() == k => Some(i.clone()),
+            Item::Group { items, .. } => items.iter().find(|x| x.key() == k).cloned(),
+            _ => None,
+        })
     }
 
     /// Changes one of its lists, where `k` is in it.
@@ -426,7 +431,7 @@ impl Desk {
         });
     }
 
-    fn take(me: &Rc<Phone>, k: &str) {
+    pub fn take(me: &Rc<Phone>, k: &str) {
         let was = me.store.saved(Clone::clone);
         Self::change(me, k, |l, i| {
             l.remove(i);
@@ -459,54 +464,54 @@ impl Desk {
                 }
             }
         };
-        let gone = Line::new("x", "Remove from Home", act(Self::take));
+        let gone = || me.home_line(&item, true);
         let lines = match &item {
-            Item::Clock => vec![gone],
-            Item::App { .. } => vec![Line::new("external-link", "Open", act(|me, k| me.desk.tap(me, k))), gone],
+            Item::Clock => vec![gone()],
+            Item::App { .. } => vec![Line::new("external-link", "Open", act(|me, k| me.desk.tap(me, k))), gone()],
             Item::Group { .. } => vec![
                 Line::new("layers", "Open", act(|me, k| me.desk.open_group(me, k))),
-                Line::new(
-                    "pencil",
-                    "Rename",
-                    act(|me, k| {
-                        let was = me.store.saved(|s| Self::find(s, k)).map(|i| title(me, &i)).unwrap_or_default();
-                        me.rename_group(k, &was);
-                    }),
-                ),
+                Line::new("pencil", "Rename", act(Self::rename)),
                 Line::new("layout-grid", "Ungroup", act(Self::ungroup)),
             ],
-            Item::Wadspace { id, big } => {
-                let mut l = vec![Line::new(
-                    "external-link",
-                    if me.space(id).is_some() { "Show" } else { "Open" },
-                    act(|me, k| me.desk.tap(me, k)),
-                )];
-                l.extend(me.space_lines(id));
-                l.push(Line::new(
-                    if *big { "layout-grid" } else { "square" },
-                    if *big { "Make small" } else { "Make large" },
-                    act(Self::resize),
-                ));
-                if me.space(id).is_some() {
-                    l.push(Line::new(
-                        "circle-stop",
-                        "Stop",
-                        act(|me, k| {
-                            let id = k.trim_start_matches("ws:");
-                            me.link.stop(id);
-                            me.drop_space(id);
-                        }),
-                    ));
-                }
-                l.push(gone);
-                l.push(Line::new("trash", "Move to Trash", act(|me, k| me.trash(k.trim_start_matches("ws:")))).bad());
-                l
-            }
+            Item::Wadspace { id, big } => me.space_menu(id, true, Some(*big)),
         };
         me.words.menu(lines, at);
     }
 
-    fn resize(me: &Rc<Phone>, k: &str) {
+    fn rename(me: &Rc<Phone>, k: &str) {
+        let was = me.store.saved(|s| Self::find(s, k)).map(|i| title(me, &i)).unwrap_or_default();
+        me.rename_group(k, &was);
+    }
+
+    /// Puts one that isn't on Home on the page that's shown.
+    pub fn put(me: &Rc<Phone>, item: &Item) {
+        let page = me.desk.page.get();
+        me.store.save(|s| {
+            if let Some(p) = s.pages.get_mut(page) {
+                p.push(item.clone());
+            }
+        });
+        me.desk.draw();
+        me.words.toast("Added to Home", None);
+    }
+
+    /// Takes one out of its group, onto the page that's shown.
+    fn ungroup_one(me: &Rc<Phone>, k: &str) {
+        let page = me.desk.page.get();
+        me.store.save(|s| {
+            let all = s.pages.iter_mut().chain([&mut s.dock]).flatten();
+            let one = all.into_iter().find_map(|i| match i {
+                Item::Group { items, .. } => items.iter().position(|x| x.key() == k).map(|n| items.remove(n)),
+                _ => None,
+            });
+            if let (Some(i), Some(p)) = (one, s.pages.get_mut(page)) {
+                p.push(i);
+            }
+        });
+        me.desk.draw();
+    }
+
+    pub fn resize(me: &Rc<Phone>, k: &str) {
         let page = me.desk.page.get();
         me.store.save(|s| {
             // One in the dock or a group comes out to be large.
@@ -555,7 +560,7 @@ impl Desk {
         };
         let new = Line::new("plus", "New wadspace", act(|me| me.new_space()));
         let wall = Line::new("image", "Wallpaper", act(|me| me.wallpaper_sheet()));
-        me.words.menu(vec![new, wall, all], Spot { x: x - 10.0, y: y - 10.0, w: 20.0, h: 20.0 });
+        me.words.menu(vec![wall, new, all], Spot { x: x - 10.0, y: y - 10.0, w: 20.0, h: 20.0 });
     }
 
     /// What's in a group, in a sheet.
@@ -580,9 +585,24 @@ impl Desk {
                     }
                 }
             });
+            let (weak, key) = (me.weak(), x.key());
+            look::held(&b, move |b| {
+                let Some((me, at)) = weak.upgrade().and_then(|me| me.spot(b).map(|at| (me, at))) else { return };
+                let (weak, key) = (me.weak(), key.clone());
+                let out = move || weak.upgrade().iter().for_each(|me| Self::ungroup_one(me, &key));
+                me.words.menu(vec![Line::new("house", "Put it back on Home", out)], at);
+            });
             grid.attach(&b, i % 4, i / 4, 1, 1);
         }
-        me.words.sheet(&name, &grid);
+        let body = col(0, "");
+        body.append(&grid);
+        let hint = label("Hold one to put it back on Home.", "mut");
+        hint.set_xalign(0.0);
+        body.append(&hint);
+        let pen = gtk::CenterBox::builder().center_widget(&Icon::new("pencil", 20)).css_classes(["ib"]).build();
+        let (weak, key) = (me.weak(), k.to_owned());
+        let pen = look::plain(&pen, "Rename", move |_| weak.upgrade().iter().for_each(|me| Self::rename(me, &key)));
+        me.words.sheet_with(&name, Some(pen.upcast_ref()), &body);
     }
 
     // ------------------------------------------------------------ carrying one
@@ -850,7 +870,7 @@ impl Desk {
     }
 }
 
-fn title(me: &Phone, i: &Item) -> String {
+pub fn title(me: &Phone, i: &Item) -> String {
     match i {
         Item::Clock => String::new(),
         Item::App { key } => look::program(key).map_or(String::new(), |p| p.name.into()),
@@ -860,7 +880,7 @@ fn title(me: &Phone, i: &Item) -> String {
 }
 
 /// Everything a thing's picture is made of, in words: the same words, the same picture.
-fn how(me: &Phone, i: &Item) -> String {
+pub fn how(me: &Phone, i: &Item) -> String {
     match i {
         Item::Clock => time("%H:%M%F"),
         Item::App { key } => key.clone(),
@@ -907,22 +927,8 @@ fn draw(me: &Phone, i: &Item, dock: bool) -> gtk::Widget {
         b.append(&c);
         return b.upcast();
     }
-    let pic = match i {
-        Item::App { key } => look::program(key).map(|p| program_tile(p, 58)),
-        Item::Wadspace { id, .. } => me.store.wadspace(id).map(|w| space_tile(&w, 58)),
-        Item::Group { items, .. } => Some(group_tile(me, items)),
-        Item::Clock => None,
-    };
-    let pic = pic.unwrap_or_else(|| look::tile(&Icon::new("app-window", 28), "c-plain", 58));
-    let open = matches!(i, Item::Wadspace { id, .. } if me.space(id).is_some());
     let b = col(6, "it over");
-    let o = gtk::Overlay::builder().child(&pic).halign(gtk::Align::Center).build();
-    if open {
-        let d = row(0, "run");
-        d.set_halign(gtk::Align::End);
-        d.set_valign(gtk::Align::Start);
-        o.add_overlay(&d);
-    }
+    let o = picture(me, i, 58);
     o.set_valign(if dock { gtk::Align::Center } else { gtk::Align::End });
     o.set_vexpand(true);
     b.append(&o);
@@ -935,6 +941,25 @@ fn draw(me: &Phone, i: &Item, dock: bool) -> gtk::Widget {
         b.append(&l);
     }
     b.upcast()
+}
+
+/// A thing's tile, with a dot when it's open.
+pub fn picture(me: &Phone, i: &Item, side: i32) -> gtk::Widget {
+    let pic = match i {
+        Item::App { key } => look::program(key).map(|p| program_tile(p, side)),
+        Item::Wadspace { id, .. } => me.store.wadspace(id).map(|w| space_tile(&w, side)),
+        Item::Group { items, .. } => Some(group_tile(me, items)),
+        Item::Clock => None,
+    };
+    let pic = pic.unwrap_or_else(|| look::tile(&Icon::new("app-window", side / 2), "c-plain", side));
+    let o = gtk::Overlay::builder().child(&pic).halign(gtk::Align::Center).build();
+    if matches!(i, Item::Wadspace { id, .. } if me.space(id).is_some()) {
+        let d = row(0, "run");
+        d.set_halign(gtk::Align::End);
+        d.set_valign(gtk::Align::Start);
+        o.add_overlay(&d);
+    }
+    o.upcast()
 }
 
 fn group_tile(me: &Phone, items: &[Item]) -> gtk::Widget {

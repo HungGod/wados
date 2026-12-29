@@ -4,6 +4,7 @@
 #   ram.sh start    Android or fastboot to WadOS (person: tester, PIN 1234)
 #   ram.sh wadspace  gives the started system the base its wadspaces run on (build.sh wadspace-store)
 #   ram.sh run …    runs a command in it, as root
+#   ram.sh log       its journal and what crashed, into private/logs
 #   ram.sh vm       the same start in the virtual machine, without the phone
 # The Wi-Fi in private/wifi.txt and the phone's own firmware go only to its RAM.
 set -euo pipefail
@@ -16,9 +17,10 @@ run() { on "/bin/busybox nsenter -t 1 -m -u -i -n -p -r -w /usr/bin/env -i PATH=
 # What goes in /var: the first boot's files (host/usr/libexec/wados/provision).
 make_var() { # folder, with the phone's own things?
     local v="$1/var" p="$1/var/lib/wados/provision"
-    mkdir -p "${p}/nm" "${v}/lib/wados-phone/firmware"; chmod 711 "${v}/lib/wados"; chmod 700 "${p}"
+    mkdir -p "${p}/nm" "${v}/lib/wados-phone/firmware"; chmod 711 "${v}/lib/wados" "${v}/lib/wados-phone"; chmod 700 "${p}"
     printf 'tester\n%s\n' "$(perl -e 'print crypt("1234", "\$6\$wadosram")')" > "${p}/account"
     echo wados-phone > "${p}/hostname"
+    : > "${v}/lib/wados-phone/frames"
     if [[ "$2" == yes ]]; then
         tar -I zstd -xf "${private}/${serial}/firmware.tar.zst" -C "$1" ./usr/lib/firmware
         cp -r "$1/usr/lib/firmware/." "${v}/lib/wados-phone/firmware/"
@@ -81,6 +83,13 @@ P
         systemctl start podman.socket; systemctl try-restart wadd; podman images"
 }
 
+# The Wi-Fi's name may be in it: it stays with the private things.
+log() {
+    local f; mkdir -p "${private}/logs"; f="${private}/logs/$(date +%Y%m%d-%H%M%S).txt"; umask 077
+    T=60 run 'journalctl -b --no-pager -o short-monotonic; echo; echo == crashes; coredumpctl list --no-pager; coredumpctl info --no-pager' > "${f}" 2>&1 || true
+    echo "${f}: $(wc -l < "${f}") lines, $(grep -c 'moving: ' "${f}" || true) of them how smooth it was"
+}
+
 vm() {
     local t="${cache}/out/ram-vm"; rm -rf "${t:?}"; mkdir -p "${t}/disk" "${t}/root"
     make_var "${t}/root" no
@@ -101,6 +110,7 @@ case "${1:-}" in
     start) start ;;
     run) shift; run "$@" ;;
     wadspace) wadspace ;;
+    log) log ;;
     vm) vm ;;
-    *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

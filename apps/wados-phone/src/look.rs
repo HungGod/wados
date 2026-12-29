@@ -41,7 +41,7 @@ pub const PROGRAMS: &[Program] = &[
         icon: "settings",
         colour: "settings",
         app_id: "io.wados.Settings",
-        run: &["wados-settings"],
+        run: &["wados-phone-settings"],
     },
 ];
 
@@ -84,6 +84,20 @@ pub fn plain(child: &impl IsA<gtk::Widget>, name: &str, f: impl Fn(&gtk::Button)
     b
 }
 
+/// A finger that stays on `w` calls `f`, and isn't a tap.
+pub fn held<W: IsA<gtk::Widget>>(w: &W, f: impl Fn(&W) + 'static) {
+    let g =
+        gtk::GestureLongPress::builder().propagation_phase(gtk::PropagationPhase::Capture).delay_factor(0.8).build();
+    let me = w.downgrade();
+    g.connect_pressed(move |g, _, _| {
+        g.set_state(gtk::EventSequenceState::Claimed);
+        if let Some(w) = me.upgrade() {
+            f(&w);
+        }
+    });
+    w.add_controller(g);
+}
+
 /// Something to do: a round picture and its name.
 pub fn act(icon: &'static str, name: &str, size: i32) -> gtk::Box {
     let b = col(5, "act");
@@ -102,6 +116,29 @@ pub fn clear(b: &impl IsA<gtk::Widget>) {
     while let Some(c) = b.first_child() {
         c.unparent();
     }
+}
+
+/// An icon in a row's square.
+pub fn square(icon: &'static str) -> gtk::Widget {
+    gtk::CenterBox::builder()
+        .center_widget(&Icon::new(icon, 22))
+        .css_classes(["ico"])
+        .valign(gtk::Align::Center)
+        .build()
+        .upcast()
+}
+
+/// A question's two buttons: Cancel, and what it's for.
+pub fn two(cancel: impl Fn() + 'static, go: &gtk::Button) -> gtk::Box {
+    let b = row(10, "");
+    b.set_homogeneous(true);
+    b.set_margin_top(18);
+    let no = gtk::Button::builder().label("Cancel").css_classes(["pill", "wide"]).build();
+    no.connect_clicked(move |_| cancel());
+    go.add_css_class("wide");
+    b.append(&no);
+    b.append(go);
+    b
 }
 
 /// A square of the home screen, `side` wide, with one thing in its middle.

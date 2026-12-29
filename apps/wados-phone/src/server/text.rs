@@ -23,6 +23,8 @@ pub enum Kind {
     Url,
     /// Nothing typed here is learned or suggested.
     Secret,
+    /// As that, in digits first.
+    Pin,
     Terminal,
 }
 
@@ -67,7 +69,8 @@ fn field(hint: ContentHint, purpose: ContentPurpose) -> Field {
         P::Digits | P::Number | P::Phone | P::Date | P::Time | P::Datetime => Kind::Number,
         P::Email => Kind::Email,
         P::Url => Kind::Url,
-        P::Password | P::Pin => Kind::Secret,
+        P::Password => Kind::Secret,
+        P::Pin => Kind::Pin,
         P::Terminal => Kind::Terminal,
         _ if hint.intersects(ContentHint::HiddenText | ContentHint::SensitiveData) => Kind::Secret,
         _ => Kind::Text,
@@ -233,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_fields_keys() {
-        assert_eq!(field(ContentHint::empty(), ContentPurpose::Pin).kind, Kind::Secret);
+        assert_eq!(field(ContentHint::empty(), ContentPurpose::Pin).kind, Kind::Pin);
         assert_eq!(field(ContentHint::HiddenText, ContentPurpose::Normal).kind, Kind::Secret);
         let f = field(ContentHint::Multiline, ContentPurpose::Normal);
         assert!(f.lines && f.words && f.kind == Kind::Text);

@@ -3728,6 +3728,7 @@ dependencies = [
 name = "wad-gtk"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "gtk4",
  "pango",
  "resvg",
@@ -3756,6 +3757,19 @@ dependencies = [
  "wad-net",
  "wad-proto",
  "zbus",
+]
+
+[[package]]
+name = "wad-pages"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gtk4",
+ "tokio",
+ "tracing",
+ "wad-gtk",
+ "wad-model",
+ "wad-wadd-client",
 ]
 
 [[package]]
@@ -3982,14 +3996,13 @@ dependencies = [
 name = "wados-builder"
 version = "0.1.0"
 dependencies = [
- "async-channel",
  "gio",
  "gtk4",
- "tokio",
  "tracing",
  "tracing-subscriber",
  "wad-gtk",
  "wad-model",
+ "wad-pages",
  "wad-proto",
  "wad-wadd-client",
 ]
@@ -4048,6 +4061,22 @@ dependencies = [
  "wad-gen",
  "wad-gtk",
  "wad-model",
+ "wad-proto",
+ "wad-wadd-client",
+]
+
+[[package]]
+name = "wados-phone-settings"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "gtk4",
+ "tracing",
+ "tracing-subscriber",
+ "wad-desk",
+ "wad-gtk",
+ "wad-model",
+ "wad-pages",
  "wad-proto",
  "wad-wadd-client",
 ]

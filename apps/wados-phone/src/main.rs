@@ -12,6 +12,7 @@ mod bus;
 mod desk;
 mod drag;
 mod drawer;
+mod frames;
 mod keys;
 mod link;
 mod lock;
@@ -80,6 +81,7 @@ fn start(app: &gtk::Application, windowed: bool, finger: bool) -> Result<Rc<Phon
         for s in me.spaces() {
             me.track(&s, 0.0, 0.0, false);
         }
+        me.ready_soon();
     });
     // A keyboard that's plugged in types into the app.
     let k = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
@@ -105,6 +107,9 @@ fn start(app: &gtk::Application, windowed: bool, finger: bool) -> Result<Rc<Phon
     });
     w.add_controller(k);
     w.present();
+    if let Some(c) = w.frame_clock() {
+        frames::watch(&c);
+    }
     bus::listen(p.weak());
     Ok(p)
 }

@@ -1,7 +1,7 @@
 //! Pulled down from the top: the time, the switches, brightness and sound,
 //! and what has come in.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -10,12 +10,59 @@ use gtk::prelude::*;
 use wad_gtk::Icon;
 
 use crate::drag::drag;
-use crate::look::{self, clear, col, label, plain, row};
+use crate::look::{self, col, label, plain, row};
 use crate::phone::Phone;
 use crate::stage::Pos;
 
-/// Turns one of its tiles on or off.
+/// What a tap on a tile does; whether it's on.
 type Turn = fn(&Rc<Phone>, bool);
+
+/// A switch: its icon, its name, and how it is now.
+struct Tile {
+    button: gtk::Button,
+    face: gtk::Box,
+    under: gtk::Label,
+    on: Rc<Cell<bool>>,
+}
+
+impl Tile {
+    fn new(me: &Weak<Phone>, icon: &'static str, name: &str, f: Turn) -> Self {
+        let face = row(12, "qs");
+        face.append(&Icon::new(icon, 22));
+        let w = col(0, "");
+        w.set_valign(gtk::Align::Center);
+        let (n, under) = (label(name, "strong"), label("", "small sub"));
+        for l in [&n, &under] {
+            l.set_xalign(0.0);
+            l.set_max_width_chars(12);
+            w.append(l);
+        }
+        face.append(&w);
+        let on = Rc::new(Cell::new(false));
+        let (weak, now) = (me.clone(), on.clone());
+        let button = plain(&face, name, move |_| {
+            if let Some(me) = weak.upgrade() {
+                f(&me, !now.get());
+            }
+        });
+        Self { button, face, under, on }
+    }
+
+    fn say(&self, there: bool, on: bool, how: &str) {
+        self.button.set_sensitive(there);
+        self.under.set_label(how);
+        if self.on.replace(on) != on {
+            if on { self.face.add_css_class("on") } else { self.face.remove_css_class("on") }
+        }
+    }
+}
+
+const WIFI: usize = 0;
+const BLUETOOTH: usize = 1;
+const FOCUS: usize = 2;
+const QUIET: usize = 3;
+const TORCH: usize = 4;
+const SAVER: usize = 5;
 
 /// A wide bar that's filled as far as it's slid.
 #[derive(Clone)]
@@ -40,14 +87,23 @@ impl Slider {
             f(v.clamp(0.0, 1.0));
             glib::Propagation::Proceed
         });
-        let icon = Icon::new(icon, 21);
+        let icon = Icon::new(icon, 20);
         icon.set_halign(gtk::Align::Start);
         icon.set_valign(gtk::Align::Center);
-        icon.set_margin_start(18);
+        icon.set_margin_start(16);
         icon.set_can_target(false);
         let widget = gtk::Overlay::builder().child(&scale).build();
         widget.add_overlay(&icon);
         Self { widget, scale, icon, moved }
+    }
+
+    /// Its icon, dark on what's filled.
+    fn shade_icon(&self) {
+        if self.scale.value() > 0.13 {
+            self.icon.add_css_class("filled");
+        } else {
+            self.icon.remove_css_class("filled");
+        }
     }
 
     /// What it is now; not while it's being moved.
@@ -56,12 +112,7 @@ impl Slider {
         if let Some(v) = v.filter(|_| glib::monotonic_time() - self.moved.get() > 700_000) {
             self.scale.set_value(v);
         }
-        // The icon is on what's filled, or beside it.
-        if self.scale.value() > 0.13 {
-            self.icon.add_css_class("filled");
-        } else {
-            self.icon.remove_css_class("filled");
-        }
+        self.shade_icon();
     }
 }
 
@@ -122,14 +173,18 @@ impl Loud {
 pub struct Shade {
     phone: Weak<Phone>,
     pub widget: gtk::Box,
-    top: gtk::Box,
-    tiles: gtk::Grid,
+    time: gtk::Label,
+    under: gtk::Label,
+    tiles: Vec<Tile>,
     light: Slider,
     loud: Slider,
     head: gtk::Box,
+    none: gtk::Label,
     notes: gtk::Box,
     scroll: gtk::ScrolledWindow,
     on: Cell<bool>,
+    /// What the notifications are drawn from: drawn again only when that's something else.
+    shown: RefCell<String>,
 }
 
 impl Shade {
@@ -140,9 +195,56 @@ impl Shade {
         body.set_margin_start(16);
         body.set_margin_end(16);
         body.set_vexpand(true);
-        let top = row(8, "");
-        top.set_margin_bottom(8);
-        let tiles = gtk::Grid::builder().column_homogeneous(true).row_spacing(8).column_spacing(8).build();
+        let top = row(4, "");
+        top.set_margin_bottom(4);
+        top.set_margin_start(4);
+        let words = col(0, "");
+        words.set_hexpand(true);
+        let (time, under) = (label("", "h1"), label("", "mut small"));
+        for l in [&time, &under] {
+            l.set_xalign(0.0);
+            words.append(l);
+        }
+        top.append(&words);
+        let round = |icon, name: &str, f: fn(&Rc<Phone>)| {
+            let weak = me.clone();
+            let b = plain(
+                &gtk::CenterBox::builder().center_widget(&Icon::new(icon, 22)).css_classes(["ib"]).build(),
+                name,
+                move |_| {
+                    if let Some(me) = weak.upgrade() {
+                        f(&me);
+                    }
+                },
+            );
+            b.set_valign(gtk::Align::Center);
+            top.append(&b);
+        };
+        round("settings", "Settings", |me| {
+            if let Some(p) = look::program("settings") {
+                me.open_program(p, &[], None);
+            }
+        });
+        round("power", "Power", |me| {
+            me.shade.close();
+            me.power_menu();
+        });
+        let grid = gtk::Grid::builder().column_homogeneous(true).row_spacing(8).column_spacing(8).build();
+        // In the order they're WIFI, BLUETOOTH and so on.
+        let tiles = vec![
+            Tile::new(me, "wifi", "Wi-Fi", |me, on| me.link.set_wifi(on)),
+            Tile::new(me, "bluetooth", "Bluetooth", |me, on| me.link.set_bluetooth(on)),
+            Tile::new(me, "timer", "Focus", |me, _| {
+                me.shade.close();
+                me.focus_somewhere();
+            }),
+            Tile::new(me, "ban", "Quiet", |me, on| me.set_quiet(on)),
+            Tile::new(me, "flashlight", "Flashlight", |me, _| me.turn_torch()),
+            Tile::new(me, "leaf", "Battery saver", |me, on| me.set_saver(on)),
+        ];
+        for (i, t) in (0..).zip(&tiles) {
+            grid.attach(&t.button, i % 2, i / 2, 1, 1);
+        }
         let w = me.clone();
         let light = Slider::new("sun", "Brightness", move |v| {
             if let Some(me) = w.upgrade() {
@@ -156,7 +258,23 @@ impl Shade {
             }
         });
         let head = row(0, "");
-        head.set_margin_top(14);
+        head.set_margin_top(12);
+        let l = label("Notifications", "mut strong");
+        l.set_xalign(0.0);
+        l.set_hexpand(true);
+        head.append(&l);
+        let weak = me.clone();
+        let clear_all = plain(&label("Clear all", ""), "Clear all", move |_| {
+            if let Some(me) = weak.upgrade() {
+                me.notes.clear();
+            }
+        });
+        clear_all.add_css_class("chip");
+        clear_all.add_css_class("low");
+        clear_all.set_valign(gtk::Align::Center);
+        head.append(&clear_all);
+        let none = label("No notifications", "mut strong");
+        none.set_margin_top(34);
         let notes = col(8, "");
         notes.set_margin_bottom(46);
         let scroll = gtk::ScrolledWindow::builder()
@@ -167,10 +285,11 @@ impl Shade {
             .build();
         for w in [
             top.upcast_ref::<gtk::Widget>(),
-            tiles.upcast_ref(),
+            grid.upcast_ref(),
             light.widget.upcast_ref(),
             loud.widget.upcast_ref(),
             head.upcast_ref(),
+            none.upcast_ref(),
             scroll.upcast_ref(),
         ] {
             body.append(w);
@@ -208,7 +327,21 @@ impl Shade {
                 }
             },
         );
-        Self { phone: me.clone(), widget, top, tiles, light, loud, head, notes, scroll, on: Cell::new(false) }
+        Self {
+            phone: me.clone(),
+            widget,
+            time,
+            under,
+            tiles,
+            light,
+            loud,
+            head,
+            none,
+            notes,
+            scroll,
+            on: Cell::new(false),
+            shown: RefCell::default(),
+        }
     }
 
     pub fn is_on(&self) -> bool {
@@ -236,9 +369,9 @@ impl Shade {
         self.on.set(open);
         if open {
             self.begin(me);
-            me.root.glide(&self.widget, Pos::FULL, 380.0);
+            me.root.glide(&self.widget, Pos::FULL, 300.0);
         } else {
-            me.root.glide(&self.widget, Pos { y: -me.size().1, ..Pos::GONE }, 380.0);
+            me.root.glide(&self.widget, Pos { y: -me.size().1, ..Pos::GONE }, 300.0);
         }
         me.changed();
     }
@@ -247,21 +380,24 @@ impl Shade {
     pub fn close(&self) -> bool {
         let was = self.on.replace(false);
         if let Some(me) = self.phone.upgrade().filter(|_| was) {
-            me.root.glide(&self.widget, Pos { y: -me.size().1, ..Pos::GONE }, 380.0);
+            me.root.glide(&self.widget, Pos { y: -me.size().1, ..Pos::GONE }, 300.0);
         }
         was
     }
 
+    /// As it is now, on the screen or not: it's there at once when it's pulled down.
     pub fn draw(&self) {
-        if let Some(me) = self.phone.upgrade().filter(|_| self.on.get()) {
+        if let Some(me) = self.phone.upgrade() {
             self.fill(&me);
+            me.root.warm(&self.widget);
         }
     }
 
     /// The notifications alone.
     pub fn draw_notes(&self) {
-        if let Some(me) = self.phone.upgrade().filter(|_| self.on.get()) {
+        if let Some(me) = self.phone.upgrade() {
             self.fill_notes(&me);
+            me.root.warm(&self.widget);
         }
     }
 
@@ -272,130 +408,44 @@ impl Shade {
     fn fill(&self, me: &Rc<Phone>) {
         let now =
             |f: &str| glib::DateTime::now_local().and_then(|d| d.format(f)).map_or_else(|_| String::new(), Into::into);
-        clear(&self.top);
-        let words = col(0, "");
-        words.set_hexpand(true);
         let mut under = now("%A %-d %B");
         if let Some(b) = me.sys.battery() {
             under.push_str(&format!(", {}%{}", b.percent, if b.charging { " charging" } else { "" }));
         }
-        let (t, d) = (label(&now("%H:%M"), "h1"), label(&under, "mut small"));
-        t.set_xalign(0.0);
-        d.set_xalign(0.0);
-        words.append(&t);
-        words.append(&d);
-        self.top.append(&words);
-        let round = |icon, name: &str, f: fn(&Rc<Phone>)| {
-            let weak = me.weak();
-            let b = plain(
-                &gtk::CenterBox::builder().center_widget(&Icon::new(icon, 22)).css_classes(["round"]).build(),
-                name,
-                move |_| {
-                    if let Some(me) = weak.upgrade() {
-                        f(&me);
-                    }
-                },
-            );
-            b.set_valign(gtk::Align::Center);
-            self.top.append(&b);
-        };
-        round("settings", "Settings", |me| {
-            if let Some(p) = look::program("settings") {
-                me.open_program(p, &[], None);
-            }
-        });
-        round("power", "Power", |me| {
-            me.shade.close();
-            me.power_menu();
-        });
-
-        clear(&self.tiles);
+        self.time.set_label(&now("%H:%M"));
+        self.under.set_label(&under);
         let r = me.store.radios();
-        let word = |on: bool| if on { "On".to_owned() } else { "Off".to_owned() };
-        let quiet = me.store.saved(|s| s.quiet);
-        let mut tiles: Vec<(&'static str, &str, String, bool, bool, Turn)> = vec![
-            ("wifi", "Wi-Fi", r.wifi_name(), r.wifi == Some(true), r.wifi.is_some(), |me, on| me.link.set_wifi(on)),
-            ("bluetooth", "Bluetooth", r.bt_name(), r.bt == Some(true), r.bt.is_some(), |me, on| {
-                me.link.set_bluetooth(on);
-            }),
-            ("moon", "Quiet", word(quiet), quiet, true, |me, on| {
-                me.store.save(|s| s.quiet = on);
-                me.shade.draw();
-            }),
-        ];
-        if let Some(l) = me.sys.torch() {
-            let on = l.now > 0;
-            tiles.push(("flashlight", "Flashlight", word(on), on, true, |me, on| {
-                me.sys.set_torch(on);
-                // The lamp says so itself, a moment after.
-                let weak = me.weak();
-                glib::timeout_add_local_once(Duration::from_millis(150), move || {
-                    if let Some(me) = weak.upgrade() {
-                        me.shade.draw();
-                    }
-                });
-            }));
-        }
-        // Focus is for the wadspace you're in.
+        let word = |on: bool| if on { "On" } else { "Off" };
+        let (quiet, saver) = me.store.saved(|s| (s.quiet, s.saver));
+        let t = &self.tiles;
+        t[WIFI].say(r.wifi.is_some(), r.wifi == Some(true), &r.wifi_name());
+        t[BLUETOOTH].say(r.bt.is_some(), r.bt == Some(true), &r.bt_name());
         let left = me.focus_left();
-        if me.at().id().is_some() || left.is_some() {
-            let on = left.is_some();
-            tiles.push(("timer", "Focus", left.unwrap_or_else(|| "Off".into()), on, !on, |me, _| {
-                let t = me.at();
-                me.shade.close();
-                if let Some(id) = t.id() {
-                    me.focus_sheet(id);
-                }
-            }));
-        }
-        for (i, (icon, name, state, on, there, f)) in (0..).zip(tiles) {
-            let b = row(12, if on { "qs on" } else { "qs" });
-            b.append(&Icon::new(icon, 22));
-            let w = col(0, "");
-            w.set_valign(gtk::Align::Center);
-            for (t, c) in [(name, "strong"), (state.as_str(), "small sub")] {
-                let l = label(t, c);
-                l.set_xalign(0.0);
-                l.set_max_width_chars(12);
-                w.append(&l);
-            }
-            b.append(&w);
-            let weak = me.weak();
-            let b = plain(&b, name, move |_| {
-                if let Some(me) = weak.upgrade() {
-                    f(&me, !on);
-                }
-            });
-            b.set_sensitive(there);
-            self.tiles.attach(&b, i % 2, i / 2, 1, 1);
-        }
+        let words = left.as_ref().map_or_else(|| "Off".to_owned(), |l| format!("{l} left"));
+        t[FOCUS].say(true, left.is_some(), &words);
+        t[QUIET].say(true, quiet, word(quiet));
+        let lamp = me.sys.torch().map(|l| l.now > 0);
+        t[TORCH].say(lamp.is_some(), lamp == Some(true), lamp.map_or("Not there", word));
+        t[SAVER].say(true, saver, word(saver));
         self.light.say(me.sys.screen().map(|l| l.level()));
         self.say_loud(me);
         self.fill_notes(me);
     }
 
     fn fill_notes(&self, me: &Rc<Phone>) {
-        clear(&self.head);
+        let list = me.notes.list();
+        let now = format!("{} {}", list.len(), crate::notes::how(&list));
+        if *self.shown.borrow() == now {
+            return;
+        }
+        self.shown.replace(now);
+        self.head.set_visible(!list.is_empty());
+        self.none.set_visible(list.is_empty());
         let weak = me.weak();
         crate::notes::fill(&self.notes, &me.notes, 50, false, move |n| {
             if let Some(me) = weak.upgrade() {
                 me.note_tapped(n);
             }
         });
-        let any = !me.notes.list().is_empty();
-        let l = label(if any { "Notifications" } else { "No notifications" }, "mut strong");
-        l.set_xalign(0.0);
-        l.set_hexpand(true);
-        self.head.append(&l);
-        if any {
-            let weak = me.weak();
-            let b = plain(&label("Clear all", "strong"), "Clear all", move |_| {
-                if let Some(me) = weak.upgrade() {
-                    me.notes.clear();
-                }
-            });
-            b.set_size_request(-1, 40);
-            self.head.append(&b);
-        }
     }
 }

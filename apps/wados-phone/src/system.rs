@@ -109,6 +109,8 @@ pub struct System {
     outputs: Option<Outputs>,
     sound: mpsc::Sender<Sound>,
     volume: Cell<Option<(f64, bool)>>,
+    /// The battery, and when it was asked (µs).
+    asked: Cell<Option<(i64, Option<Battery>)>>,
 }
 
 impl System {
@@ -152,6 +154,7 @@ impl System {
             outputs,
             sound: tx,
             volume: Cell::new(None),
+            asked: Cell::new(None),
         });
         let weak = Rc::downgrade(&me);
         glib::spawn_future_local(async move {
@@ -165,8 +168,15 @@ impl System {
         me
     }
 
+    /// As it was a few seconds ago at most: asking the battery itself takes a moment.
     pub fn battery(&self) -> Option<Battery> {
-        battery_in(&self.sys)
+        let now = glib::monotonic_time();
+        if let Some((_, b)) = self.asked.get().filter(|(at, _)| now - at < 4_000_000) {
+            return b;
+        }
+        let b = battery_in(&self.sys);
+        self.asked.set(Some((now, b)));
+        b
     }
 
     pub fn screen(&self) -> Option<Light> {

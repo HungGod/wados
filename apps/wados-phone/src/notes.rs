@@ -269,18 +269,24 @@ fn known(icon: &str) -> &'static str {
     ICONS.iter().find(|i| **i == icon).copied().unwrap_or("bell")
 }
 
+/// What a list of cards is made of, in words: the same words, the same cards.
+pub fn how(l: &[Note]) -> String {
+    let now = glib::real_time() / 1000;
+    l.iter().fold(String::new(), |s, n| format!("{s}|{} {} {} {} {}", n.id, n.at, ago(now - n.at), n.title, n.body))
+}
+
 /// A notification's card. Slid to a side it goes; tapped, it does its thing.
 pub fn card(n: &Note, private: bool, notes: &Weak<Notes>, tap: impl Fn(&Note) + 'static) -> gtk::Widget {
     let b = row(12, "note");
-    let i = gtk::CenterBox::builder().center_widget(&Icon::new(n.icon, 19)).css_classes(["round", "small"]).build();
+    let i = gtk::CenterBox::builder().center_widget(&Icon::new(n.icon, 19)).css_classes(["ico", "small"]).build();
     i.set_valign(gtk::Align::Start);
     b.append(&i);
     let w = col(1, "");
     w.set_hexpand(true);
     let when = ago(glib::real_time() / 1000 - n.at);
-    let mut lines = vec![(format!("{}, {when}", n.from), "mut small", 1), (n.title.clone(), "strong", 2)];
+    let mut lines = vec![(format!("{} \u{b7} {when}", n.from), "mut small", 1), (n.title.clone(), "strong", 2)];
     if !n.body.is_empty() && !private {
-        lines.push((n.body.clone(), "mut", 3));
+        lines.push((n.body.clone(), "said", 3));
     }
     if let Some(a) = n.act.as_ref().filter(|_| !private) {
         lines.push((a.label.clone(), "strong lime", 1));

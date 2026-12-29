@@ -11,8 +11,13 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 mkdir -p "$1"; shots="$(realpath "$1")"; script="$(realpath "$2")"
 cd "${root}"
+# TRY_FAST=1: as quick as on the phone, to read WADOS_FRAMES=1's numbers (TRY_LOG=1).
+if [[ -n "${TRY_FAST:-}" ]]; then
+  export CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_PROFILE_DEV_DEBUG=0
+  export CARGO_TARGET_DIR="${WADOS_MOBILE_CACHE:-${HOME}/.cache/wados-mobile}/fast"
+fi
 # What it runs is what's in the source (a moment when nothing has changed).
-cargo build -q -p wados-phone -p wadspaces-home -p wados-files -p wados-settings -p wados-builder
+cargo build -q -p wados-phone -p wadspaces-home -p wados-files -p wados-phone-settings -p wados-builder
 cargo build -q -p wadd --example pretend
 cargo build -q -p wad-wayland --example pointer
 target="${CARGO_TARGET_DIR:-${root}/target}"
@@ -28,14 +33,12 @@ cleanup() {
   rm -rf "${tmp:?}"
 }
 trap cleanup EXIT
-mkdir -p "${tmp}/conf" "${tmp}/apps" "${tmp}/home/Documents"
-# One key of its own, so labwc doesn't take the volume keys as it does with none.
-echo '<labwc_config><core><gap>0</gap></core><keyboard><keybind key="W-F35"/></keyboard></labwc_config>' > "${tmp}/conf/rc.xml"
+mkdir -p "${tmp}/apps" "${tmp}/home/Documents"
 echo 'Lemons, coffee, bread' > "${tmp}/home/Documents/Shopping.txt"
 app() { printf '[Desktop Entry]\nType=Application\nName=%s\nIcon=%s\nExec=%s\n' "$2" "$3" "$4" > "${tmp}/apps/$1.desktop"; }
 app 01-foot Terminal utilities-terminal "foot -o colors.background=1a1326 -f monospace:size=11"
 app 02-files Files "${root}/assets/apps/obsidian/icon.png" "wados-files"
-HL_CONFIG="${tmp}/conf" start_labwc 1
+HL_CONFIG="${root}/mobile/os/usr/share/wados-phone/labwc" start_labwc 1
 in_labwc wlr-randr --output HEADLESS-1 --custom-mode 720x1600 --scale 2 > /dev/null
 python3 tools/seed-library.py "${tmp}/state" > /dev/null
 printf '[machine]\nid = "m-surface"\nname = "Phone"\n[daemon]\nscreen_dir = "%s/screen"\n' "${tmp}" > "${tmp}/wadd.toml"

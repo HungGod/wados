@@ -39,6 +39,8 @@ struct Parts {
     menu: gtk::Box,
     sheet: gtk::Box,
     toast: gtk::Box,
+    /// What the question is in.
+    scroll: RefCell<Option<gtk::ScrolledWindow>>,
     on: Cell<bool>,
     going: RefCell<Option<glib::SourceId>>,
     /// Called when a menu or a question has come or gone.
@@ -64,6 +66,7 @@ impl Words {
             menu,
             sheet,
             toast,
+            scroll: RefCell::default(),
             on: Cell::new(false),
             going: RefCell::default(),
             told: RefCell::default(),
@@ -74,6 +77,37 @@ impl Words {
             me.close();
         });
         w.0.scrim.add_controller(g);
+        // Pulled down, a question goes.
+        let on = Rc::new(Cell::new(false));
+        let (a, b, c) = (w.clone(), w.clone(), w.clone());
+        let (o0, o1) = (on.clone(), on.clone());
+        crate::drag::drag(
+            &w.0.sheet,
+            gtk::PropagationPhase::Capture,
+            move |_, _| {
+                o0.set(false);
+                a.0.scroll.borrow().as_ref().is_none_or(|s| s.vadjustment().value() <= 0.0)
+            },
+            move |d| {
+                if d.dy > 12.0 && d.dy > d.dx.abs() * 1.5 {
+                    o1.set(true);
+                }
+                if let Some(r) = b.root().filter(|_| o1.get()) {
+                    r.set(&b.0.sheet, Pos { y: d.dy.max(0.0), ..Pos::FULL });
+                }
+                o1.get()
+            },
+            move |d, _| {
+                if !on.get() {
+                    return;
+                }
+                if d.dy > 90.0 || d.vy > 0.5 {
+                    c.close();
+                } else if let Some(r) = c.root() {
+                    r.glide(&c.0.sheet, Pos::FULL, 220.0);
+                }
+            },
+        );
         w
     }
 
@@ -155,6 +189,11 @@ impl Words {
 
     /// Comes up from the bottom, with a title and what's under it.
     pub fn sheet(&self, title: &str, body: &impl IsA<gtk::Widget>) {
+        self.sheet_with(title, None, body);
+    }
+
+    /// The same, with something at the title's end. No title: the body has its own.
+    pub fn sheet_with(&self, title: &str, end: Option<&gtk::Widget>, body: &impl IsA<gtk::Widget>) {
         let Some(r) = self.root() else { return };
         self.close();
         let s = &self.0.sheet;
@@ -168,8 +207,24 @@ impl Words {
         l.set_wrap(true);
         l.set_xalign(0.0);
         s.append(&grip);
-        s.append(&l);
-        s.append(body);
+        l.set_hexpand(true);
+        let top = row(8, "");
+        top.append(&l);
+        if let Some(e) = end {
+            top.append(e);
+        }
+        top.set_visible(!title.is_empty());
+        s.append(&top);
+        // One that's longer than there's room for scrolls.
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::External)
+            .propagate_natural_height(true)
+            .max_content_height(r.height() * 82 / 100 - 110)
+            .child(body)
+            .build();
+        s.append(&scroll);
+        self.0.scroll.replace(Some(scroll));
         let tall = f64::from(s.measure(gtk::Orientation::Vertical, r.width()).1);
         self.0.scrim.set_css_classes(&["scrim"]);
         r.set(&self.0.scrim, Pos::FULL.fade(0.0));
@@ -177,6 +232,32 @@ impl Words {
         r.set(s, Pos { y: tall, ..Pos::FULL });
         r.glide(s, Pos::FULL, 320.0);
         self.turn(true);
+    }
+
+    /// One of several, each a row: `lines`' names, with a picture of its own or an icon, and a few words under it.
+    pub fn choose(&self, title: &str, lines: Vec<(Line, Option<gtk::Widget>, &str)>) {
+        let b = col(0, "rows");
+        b.set_margin_top(8);
+        for (l, pic, under) in lines {
+            let r = row(14, if l.bad { "bad" } else { "" });
+            r.append(&pic.unwrap_or_else(|| crate::look::square(l.icon)));
+            let w = col(0, "");
+            w.set_valign(gtk::Align::Center);
+            for (t, c) in [(l.name.as_str(), "name"), (under, "mut small")] {
+                if !t.is_empty() {
+                    let t = label(t, c);
+                    t.set_xalign(0.0);
+                    w.append(&t);
+                }
+            }
+            r.append(&w);
+            let (me, act) = (self.clone(), l.act.clone());
+            b.append(&plain(&r, &l.name, move |_| {
+                me.close();
+                act();
+            }));
+        }
+        self.sheet(title, &b);
     }
 
     /// A few words, with an Undo when there's one.

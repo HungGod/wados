@@ -19,7 +19,7 @@ use wad_gtk::picture::Picture;
 use crate::drag::drag;
 use crate::look::{clear, col, label, plain, row};
 use crate::phone::Phone;
-use crate::stage::{MS, Pos, Stage};
+use crate::stage::{Pos, Stage};
 
 /// The longest PIN or password it takes.
 const LONGEST: usize = 128;
@@ -55,19 +55,29 @@ fn check(typed: &str) -> bool {
     wad_desk::pam::check(&service, &who, typed).map_err(|e| tracing::info!("not unlocked: {e}")).is_ok()
 }
 
+/// What a key of the PIN's does.
+type Act = Box<dyn Fn(&Lock, &Rc<Phone>)>;
+
+/// The most dots there are.
+const DOTS: usize = 12;
+
 pub struct Lock {
     phone: Weak<Phone>,
     pub widget: gtk::Overlay,
     wall: Picture,
     stage: Stage,
-    front: gtk::Box,
+    front: gtk::Overlay,
     time: gtk::Label,
     date: gtk::Label,
     notes: gtk::Box,
+    lamp: gtk::Button,
     pad: gtk::Box,
-    dots: gtk::Label,
+    dots: gtk::Box,
     say: gtk::Label,
     digits: gtk::Grid,
+    /// Beside 0: the letters, or a tick for a PIN whose length isn't known.
+    side: Icon,
+    letters: gtk::Label,
     entry: gtk::Entry,
     other: gtk::Button,
     pin: RefCell<String>,
@@ -77,6 +87,8 @@ pub struct Lock {
     /// A password is typed, not a PIN.
     words: Cell<bool>,
     busy: Cell<bool>,
+    /// What the notifications are drawn from: drawn again only when that's something else.
+    shown: RefCell<String>,
     /// It never locks (WADOS_NO_LOCK: a test).
     never: bool,
 }
@@ -89,39 +101,73 @@ impl Lock {
         widget.add_overlay(&row(0, "lock-dim"));
         widget.add_overlay(&stage);
 
-        let front = col(0, "");
-        front.set_margin_top(86);
-        front.set_margin_start(16);
-        front.set_margin_end(16);
-        let (time, date) = (label("", "clock big"), label("", "date"));
+        let clock = col(6, "");
+        clock.set_valign(gtk::Align::Start);
+        clock.set_margin_top(84);
+        let (time, date) = (label("", "clock big"), label("", "date big"));
+        time.set_justify(gtk::Justification::Center);
+        clock.append(&time);
+        clock.append(&date);
         let notes = col(8, "");
-        notes.set_margin_top(28);
-        notes.set_vexpand(true);
-        let hint = label("Swipe up to unlock", "date small");
-        hint.set_margin_bottom(44);
-        for w in [time.upcast_ref::<gtk::Widget>(), date.upcast_ref(), notes.upcast_ref(), hint.upcast_ref()] {
-            front.append(w);
+        notes.set_valign(gtk::Align::End);
+        notes.set_margin_start(14);
+        notes.set_margin_end(14);
+        notes.set_margin_bottom(104);
+        let foot = gtk::CenterBox::new();
+        foot.set_valign(gtk::Align::End);
+        foot.set_margin_start(24);
+        foot.set_margin_end(24);
+        foot.set_margin_bottom(34);
+        foot.set_center_widget(Some(&label("Swipe up to unlock", "date small")));
+        let weak = me.clone();
+        let face = gtk::CenterBox::builder()
+            .center_widget(&Icon::new("flashlight", 22))
+            .css_classes(["round", "glass"])
+            .build();
+        let lamp = plain(&face, "Flashlight", move |_| {
+            if let Some(me) = weak.upgrade() {
+                me.turn_torch();
+            }
+        });
+        foot.set_start_widget(Some(&lamp));
+        // As wide as the lamp's: the words stay in the middle.
+        let other_side = row(0, "");
+        other_side.set_size_request(48, 48);
+        foot.set_end_widget(Some(&other_side));
+        let front = gtk::Overlay::new();
+        for w in [clock.upcast_ref::<gtk::Widget>(), notes.upcast_ref(), foot.upcast_ref()] {
+            front.add_overlay(w);
         }
         stage.add(&front, Pos::FULL);
 
-        let pad = col(0, "");
-        pad.set_margin_start(16);
-        pad.set_margin_end(16);
-        pad.set_margin_bottom(40);
+        let pad = col(0, "pinpage");
+        let inner = col(0, "");
+        inner.set_valign(gtk::Align::End);
+        inner.set_vexpand(true);
+        inner.set_margin_start(24);
+        inner.set_margin_end(24);
+        inner.set_margin_bottom(60);
+        pad.append(&inner);
         let say = label("Enter your PIN", "h2");
         say.set_ellipsize(gtk::pango::EllipsizeMode::None);
         say.set_wrap(true);
         say.set_justify(gtk::Justification::Center);
-        say.set_margin_top(110);
-        let dots = label("", "pin");
-        dots.set_size_request(-1, 44);
-        dots.set_margin_top(10);
+        let dots = row(16, "");
+        dots.set_halign(gtk::Align::Center);
+        dots.set_margin_top(26);
+        dots.set_margin_bottom(32);
+        for _ in 0..DOTS {
+            let d = row(0, "pd");
+            d.set_visible(false);
+            dots.append(&d);
+        }
         let entry = gtk::Entry::builder()
             .css_classes(["find"])
             .visibility(false)
             .max_length(LONGEST as i32)
             .placeholder_text("Password")
-            .margin_top(20)
+            .margin_top(26)
+            .margin_bottom(20)
             .visible(false)
             .build();
         let weak = me.clone();
@@ -132,49 +178,67 @@ impl Lock {
         });
         let digits = gtk::Grid::builder()
             .column_homogeneous(true)
-            .row_spacing(12)
-            .column_spacing(18)
+            .row_spacing(14)
+            .column_spacing(20)
             .halign(gtk::Align::Center)
-            .margin_top(20)
             .build();
-        let key = |face: &gtk::Widget, name: &str, class: &str, f: fn(&Lock, &Rc<Phone>)| {
+        // It's typed as the finger comes down, not as it leaves.
+        let key = |face: &gtk::Widget, name: &str, class: &str, f: Act| {
             let c = gtk::CenterBox::builder().center_widget(face).css_classes(["pinkey"]).build();
             class.split_whitespace().for_each(|k| c.add_css_class(k));
+            let b = plain(&c, name, |_| {});
+            let g = gtk::GestureClick::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
             let weak = me.clone();
-            plain(&c, name, move |_| {
+            g.connect_pressed(move |_, _, _, _| {
                 if let Some(me) = weak.upgrade() {
                     f(&me.lock, &me);
                 }
-            })
+            });
+            b.add_controller(g);
+            b
         };
         for d in 1..=10u8 {
             let c = char::from(b'0' + d % 10);
-            let b = gtk::CenterBox::builder().center_widget(&label(&c.to_string(), "")).css_classes(["pinkey"]).build();
-            let weak = me.clone();
-            let b = plain(&b, &c.to_string(), move |_| {
-                if let Some(me) = weak.upgrade() {
-                    me.lock.digit(c);
-                }
-            });
+            let b =
+                key(label(&c.to_string(), "").upcast_ref(), &c.to_string(), "", Box::new(move |l, me| l.digit(me, c)));
             let i = i32::from(d) - 1;
             let (x, y) = if d == 10 { (1, 3) } else { (i % 3, i / 3) };
             digits.attach(&b, x, y, 1, 1);
         }
-        let del = key(Icon::new("delete", 24).upcast_ref(), "Delete", "side", |l, _| {
-            l.pin.borrow_mut().pop();
-            l.draw_dots();
-        });
-        let ok = key(Icon::new("check", 26).upcast_ref(), "Unlock", "go", |l, me| {
-            let p = l.pin.borrow().clone();
-            l.enter(me, p);
-        });
-        digits.attach(&del, 0, 3, 1, 1);
-        digits.attach(&ok, 2, 3, 1, 1);
+        let del = key(
+            Icon::new("delete", 24).upcast_ref(),
+            "Delete",
+            "side",
+            Box::new(|l, _| {
+                l.pin.borrow_mut().pop();
+                l.draw_dots();
+            }),
+        );
+        let (side, letters) = (Icon::new("check", 26), label("ABC", ""));
+        let faces = gtk::Overlay::builder().child(&letters).build();
+        faces.add_overlay(&side);
+        let way = key(
+            faces.upcast_ref(),
+            "Letters, or done",
+            "side",
+            Box::new(|l, me| {
+                let p = l.pin.borrow().clone();
+                if p.is_empty() {
+                    l.words.set(true);
+                    l.show_way(me);
+                } else if l.length() == 0 {
+                    l.enter(me, p);
+                }
+            }),
+        );
+        digits.attach(&way, 0, 3, 1, 1);
+        digits.attach(&del, 2, 3, 1, 1);
         let weak = me.clone();
-        let other = gtk::Button::builder().css_classes(["bare", "strong"]).margin_top(22).height_request(44).build();
+        let other =
+            gtk::Button::builder().label("Use the PIN keys").css_classes(["bare", "strong"]).height_request(44).build();
         other.connect_clicked(move |_| {
             if let Some(me) = weak.upgrade() {
-                me.lock.words.set(!me.lock.words.get());
+                me.lock.words.set(false);
                 me.lock.show_way(&me);
             }
         });
@@ -185,7 +249,7 @@ impl Lock {
             digits.upcast_ref(),
             other.upcast_ref(),
         ] {
-            pad.append(w);
+            inner.append(w);
         }
         stage.add(&pad, Pos::GONE);
         Self::gestures(me, &widget);
@@ -198,10 +262,13 @@ impl Lock {
             time,
             date,
             notes,
+            lamp,
             pad,
             dots,
             say,
             digits,
+            side,
+            letters,
             entry,
             other,
             pin: RefCell::default(),
@@ -209,6 +276,7 @@ impl Lock {
             asks: Cell::new(false),
             words: Cell::new(false),
             busy: Cell::new(false),
+            shown: RefCell::default(),
             never: std::env::var_os("WADOS_NO_LOCK").is_some(),
         }
     }
@@ -233,7 +301,7 @@ impl Lock {
                 }
                 if o1.get() && !l.asks.get() {
                     let f = (way / 260.0).clamp(0.0, 1.0);
-                    l.stage.set(&l.front, Pos { y: d.dy.min(0.0) * 0.6, o: 1.0 - f, ..Pos::FULL });
+                    l.stage.set(&l.front, Pos { y: d.dy.min(0.0) * 0.35, o: 1.0 - f * 0.6, ..Pos::FULL });
                 }
                 o1.get()
             },
@@ -261,13 +329,16 @@ impl Lock {
         self.draw();
         me.root.set(&self.widget, Pos::FULL);
         me.changed();
+        // The PIN's side comes at once, too.
+        self.stage.warm(&self.pad);
     }
 
     fn unlock(&self, me: &Rc<Phone>) {
         self.on.set(false);
+        self.pin.borrow_mut().clear();
         self.entry.set_text("");
         me.keys_down();
-        me.root.glide(&self.widget, Pos { y: -me.size().1, ..Pos::GONE }, MS);
+        me.root.glide(&self.widget, Pos { y: -me.size().1, ..Pos::GONE }, 280.0);
         me.changed();
     }
 
@@ -279,16 +350,15 @@ impl Lock {
         self.entry.set_text("");
         if asks {
             self.words.set(false);
-            self.stage.set(&self.pad, Pos { y: 60.0, o: 0.0, ..Pos::FULL });
-            self.stage.glide(&self.pad, Pos::FULL, 260.0);
-            let h = me.size().1;
-            self.stage.glide(&self.front, Pos { y: -h * 0.3, o: 0.0, ..Pos::GONE }, 220.0);
+            self.stage.set(&self.pad, Pos::FULL.fade(0.0));
+            self.stage.glide(&self.pad, Pos::FULL, 200.0);
+            self.stage.set(&self.front, Pos::GONE);
             self.show_way(me);
             self.count();
         } else {
             me.keys_down();
-            self.stage.glide(&self.pad, Pos { y: 60.0, o: 0.0, ..Pos::GONE }, 180.0);
-            self.stage.glide(&self.front, Pos::FULL, 260.0);
+            self.stage.glide(&self.pad, Pos::GONE.fade(0.0), 160.0);
+            self.stage.glide(&self.front, Pos::FULL, 200.0);
         }
     }
 
@@ -298,7 +368,7 @@ impl Lock {
         self.digits.set_visible(!words);
         self.dots.set_visible(!words);
         self.entry.set_visible(words);
-        self.other.set_label(if words { "Use the PIN keys" } else { "Use letters" });
+        self.other.set_visible(words);
         self.say.set_label(if words { "Enter your password" } else { "Enter your PIN" });
         if words {
             me.keys_for(&self.entry, false);
@@ -307,16 +377,41 @@ impl Lock {
         }
     }
 
-    fn digit(&self, c: char) {
+    /// How many digits the PIN has; 0: it isn't known.
+    fn length(&self) -> usize {
+        self.phone.upgrade().map_or(0, |me| me.store.saved(|s| usize::from(s.pin)))
+    }
+
+    fn digit(&self, me: &Rc<Phone>, c: char) {
         if self.busy.get() || self.pin.borrow().len() >= LONGEST {
             return;
         }
         self.pin.borrow_mut().push(c);
         self.draw_dots();
+        // The last of them: there's nothing more to press.
+        let p = self.pin.borrow().clone();
+        if p.len() == self.length() {
+            self.enter(me, p);
+        }
     }
 
     fn draw_dots(&self) {
-        self.dots.set_label(&"\u{25cf}".repeat(self.pin.borrow().len().min(16)));
+        let (typed, all) = (self.pin.borrow().len(), self.length());
+        let shown = if all > 0 { all } else { typed + 1 }.min(DOTS);
+        let mut d = self.dots.first_child();
+        let mut i = 0;
+        while let Some(w) = d {
+            w.set_visible(i < shown);
+            if i < typed {
+                w.add_css_class("on")
+            } else {
+                w.remove_css_class("on")
+            }
+            (d, i) = (w.next_sibling(), i + 1);
+        }
+        let done = typed > 0 && all == 0;
+        self.side.set_visible(done);
+        self.letters.set_visible(typed == 0);
     }
 
     fn enter(&self, me: &Rc<Phone>, typed: String) {
@@ -324,26 +419,38 @@ impl Lock {
             return;
         }
         self.busy.set(true);
-        self.say.set_label("Checking");
+        let digits = !self.words.get() && typed.bytes().all(|b| b.is_ascii_digit());
+        let length = if digits { u8::try_from(typed.len()).unwrap_or(0) } else { 0 };
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || tx.send_blocking(check(&typed)));
+        // Said only when it takes long enough to wonder.
+        let weak = me.weak();
+        glib::timeout_add_local_once(Duration::from_millis(400), move || {
+            if let Some(me) = weak.upgrade().filter(|me| me.lock.busy.get()) {
+                me.lock.say.set_label("Checking");
+            }
+        });
         let weak = me.weak();
         glib::spawn_future_local(async move {
             // A check that fell over isn't a yes.
             let ok = rx.recv().await.unwrap_or(false);
             let Some(me) = weak.upgrade() else { return };
             me.lock.busy.set(false);
-            me.lock.pin.borrow_mut().clear();
-            me.lock.draw_dots();
             me.lock.entry.set_text("");
             if ok {
-                me.store.save(|s| (s.wrong, s.wait_until) = (0, 0));
+                me.store.save(|s| (s.wrong, s.wait_until, s.pin) = (0, 0, length));
                 return me.lock.unlock(&me);
             }
             me.store.save(|s| {
                 s.wrong = s.wrong.saturating_add(1);
                 s.wait_until = now() + wait(s.wrong);
+                // It may have another length now: then it's entered with the tick.
+                if s.wrong >= 3 {
+                    s.pin = 0;
+                }
             });
+            me.lock.pin.borrow_mut().clear();
+            me.lock.draw_dots();
             me.lock.say.set_label("That isn\u{2019}t it. Try again");
             me.lock.shake();
             me.lock.count();
@@ -386,12 +493,23 @@ impl Lock {
         let Some(me) = self.phone.upgrade().filter(|_| self.on.get()) else { return };
         let said =
             |f: &str| glib::DateTime::now_local().and_then(|d| d.format(f)).map_or_else(|_| String::new(), Into::into);
-        self.time.set_label(&said("%H:%M"));
+        self.time.set_label(&said("%H\n%M"));
         self.date.set_label(&said("%A %-d %B"));
         self.wall.set_wallpaper(&me.store.home_wallpaper());
+        let lamp = me.sys.torch();
+        self.lamp.set_visible(lamp.is_some());
+        if let Some(c) = self.lamp.child() {
+            if lamp.is_some_and(|l| l.now > 0) { c.add_css_class("on") } else { c.remove_css_class("on") }
+        }
+        let list = me.notes.list();
+        let told = Settings::load().lock.notifications;
+        let now = format!("{told} {}", crate::notes::how(&list));
+        if *self.shown.borrow() == now {
+            return;
+        }
+        self.shown.replace(now);
         let weak = me.weak();
-        let n = me.notes.list().len();
-        if Settings::load().lock.notifications {
+        if told {
             crate::notes::fill(&self.notes, &me.notes, 3, true, move |_| {
                 if let Some(me) = weak.upgrade() {
                     me.lock.ask(&me, true);
@@ -401,8 +519,8 @@ impl Lock {
             clear(&self.notes);
         }
         let shown = self.notes.observe_children().n_items() as usize;
-        if n > shown {
-            let more = n - shown;
+        if list.len() > shown {
+            let more = list.len() - shown;
             let what = if more == 1 { "notification" } else { "notifications" };
             self.notes.append(&label(&format!("{more} {}{what}", if shown > 0 { "more " } else { "" }), "date small"));
         }

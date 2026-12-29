@@ -70,6 +70,8 @@ pub struct Keys {
     /// The shell's own field that's written in, when it isn't an app's.
     own: RefCell<Option<gtk::Entry>>,
     repeat: RefCell<Option<glib::SourceId>>,
+    /// It goes in a moment, unless another field asks for it.
+    pub leaves: Cell<bool>,
 }
 
 impl Keys {
@@ -83,6 +85,7 @@ impl Keys {
             panel,
             phone: me.clone(),
             on: Cell::new(false),
+            leaves: Cell::new(false),
             shift: Cell::new(false),
             signs: Cell::new(false),
             field: RefCell::default(),
@@ -100,12 +103,15 @@ impl Keys {
     }
 
     pub fn show(&self, root: &Stage, f: &Field) {
+        if f.asked {
+            self.leaves.set(false);
+        }
         let was = self.field.replace(f.clone());
         let new = !self.on.replace(true);
         let shift = f.words && starts(&f.before);
         if new || was.kind != f.kind || was.lines != f.lines || shift != self.shift.get() {
             if new || was.kind != f.kind {
-                self.signs.set(f.kind == Kind::Number);
+                self.signs.set(matches!(f.kind, Kind::Number | Kind::Pin));
             }
             self.shift.set(shift);
             self.draw();
@@ -179,6 +185,7 @@ impl Keys {
         top.append(&gtk::Box::builder().hexpand(true).build());
         let hide = self.key(Icon::new("chevron-down", 22).upcast_ref(), Do::Hide, "Hide the keyboard", "");
         hide.set_size_request(48, 36);
+        hide.set_hexpand(false);
         top.append(&hide);
         self.panel.append(&top);
         let letter = |c: char| {
@@ -301,8 +308,7 @@ impl Keys {
                 }
                 // In one line of text it does the thing, and the keyboard goes.
                 if !lines && self.field.borrow().kind != Kind::Terminal {
-                    let me = me.clone();
-                    glib::idle_add_local_once(move || me.keys_down());
+                    me.keys_leave();
                 }
             }
             Do::Delete => {

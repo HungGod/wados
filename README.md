@@ -16,12 +16,14 @@ The software that runs a WadSpaces machine: a Fedora 44 bootc computer that boot
 | `crates/wad-podman`, `wad-systemd` | Podman's libpod REST API and systemd over D-Bus (v1's). |
 | `crates/wad-clip`, `wad-session` | The clipboard bridge and `wadspaces-session` (v1's), built into the base image. |
 | `crates/wad-gtk` | WadSpaces' look in GTK4, dark only: the spike's tokens as CSS custom properties, Inter and Space Grotesk, lucide icons (`assets/lucide`), springs, and the session lock (gtk4-layer-shell's, through our FFI). |
+| `crates/wad-pages` | What the phone's own programs are made of: a window with one page, a sheet over it, the phone's back, and the line to wadd. |
 | `crates/wad-wayland` | A Wayland socket the compositor serves to one sandboxed wadspace (`wp_security_context_v1`), plus probes (`examples/`). |
 | `apps/wadd` | The machine's daemon. It keeps the library (edits, Undo, events), builds wadspaces (packages, chains, sets, jobs) and runs them on the screen through their own sockets. It serves `/v1` on `/run/wadd/wadd.sock`; `dev/try.sh` shows all of it. |
 | `apps/wados-shell` | The shell on labwc. The launcher and the desktop are a scroll apart. The bar, the overlays and the lock screen are layer-shell surfaces, and the Builder is a window (`src/builder/`: its board of stacks and its sidebar). Drags between them go through `src/dnd.rs`. It handles window management with foreign-toplevel and answers `wadsctl`. |
 | `crates/wadbrowser-{core,privacy,webkit,ui}`, `apps/wadbrowser` | WadBrowser, forked from [Cactus](https://github.com/yohannes-mesay/cactus-browser) (MPL-2.0, its LICENSE in each folder): the pages and pure logic, the ad blocker, WebKit (sessions, keys, filters, the `wadbrowser://` scheme), the window, and the program. `tools/wadbrowser-e2e.sh` checks it end to end. |
 | `apps/wados-installer` | WadSpaces Live's installer: the computer's name, the account, the disk and its encryption. |
 | `apps/wados-settings`, `apps/wados-files` | Settings (every panel, and Set up WadSpaces) and Files (this machine's places, the Trash, Open with, viewers, and Machines: your other machines, their homes over Taildrive, their wadspaces). |
+| `apps/wados-phone`, `wados-phone-settings`, `wados-builder`, `wadspaces-home` | WadOS on a phone: its shell, Settings, the Builder, and a wadspace's home screen ([`mobile/`](mobile/README.md)). |
 | `crates/wad-tailscale`, `wad-github`, `wad-git` | tailscaled's LocalAPI and CLI (Taildrive shares made as the person), GitHub's device flow and REST, and git clones with the machine's token. |
 | `apps/wadsctl` | Tells the shell what to do: what labwc's keybinds run, and what tests drive it with. |
 | `apps/selkies-desktop` | The panel and Start menu inside each wadspace (C, v1's). |

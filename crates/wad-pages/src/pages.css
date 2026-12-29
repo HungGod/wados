@@ -1,4 +1,4 @@
-window.builder { background: var(--surface); color: var(--fg); font-size: 16px; }
+window.pages { background: var(--surface); color: var(--fg); font-size: 16px; }
 .b { background: none; border: none; box-shadow: none; outline: none; padding: 0; margin: 0; min-width: 0; min-height: 0; border-radius: 18px; color: inherit; font-weight: inherit; text-shadow: none; }
 .b:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .head { min-height: 64px; padding: 4px 10px 4px 8px; }
@@ -45,3 +45,19 @@ window.builder { background: var(--surface); color: var(--fg); font-size: 16px; 
 .toast { min-height: 52px; padding: 0 8px 0 18px; margin: 0 14px 112px; border-radius: 18px; background: #f5f2fa; color: #0a0614; font-weight: 500; }
 .toast .b { min-height: 38px; padding: 0 12px; border-radius: 12px; background: #ded7ea; font-weight: 700; }
 .tile { border-radius: 15px; }
+.between { min-width: 1px; min-height: 28px; background: #4a3f63; }
+.turn { min-height: 62px; padding: 0 12px 0 14px; }
+.slide { min-height: 46px; padding: 0; }
+.slide > trough { min-height: 46px; border-radius: 18px; background: var(--surface-2); border: none; outline: none; }
+.slide > trough > highlight { min-height: 46px; margin: 0; border-radius: 18px; background: #fff; border: none; }
+.slide > trough > slider { min-width: 1px; min-height: 26px; margin: 0; padding: 0; background: none; border: none; box-shadow: none; outline: none; }
+wad-icon.over { color: #0a0614; }
+wad-icon.over.low { color: var(--fg); }
+.code { font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 34px; letter-spacing: 4px; }
+.wrong { color: #ff8ba0; font-size: 14px; }
+.lone { padding: 14px 18px; }
+.fact { padding: 9px 14px; }
+.show check { min-width: 24px; min-height: 24px; margin-right: 10px; border-radius: 8px; border: 2px solid #5b5370; background: none; box-shadow: none; }
+.show:checked check { border-color: var(--accent); background: var(--accent); color: #0a0614; }
+overscroll, overshoot, undershoot { background: none; box-shadow: none; }
+.show { margin-left: 4px; min-height: 40px; color: #b0aabd; font-size: 15px; }

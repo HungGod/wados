@@ -2,14 +2,14 @@
 
 One GTK program that's also the Wayland compositor for the apps (with [Smithay](https://github.com/Smithay/smithay)). An app's window is a picture in the same scene as Home and the cards, so it moves and shrinks under the finger with them.
 
-It runs full screen on labwc, which handles the panel. An ordinary wlroots or Smithay compositor with the shell as a separate program was the other choice.
+It runs full screen on labwc, which handles the panel (`os/usr/libexec/wados-phone/{session,shell}`, `os/usr/share/wados-phone/labwc`). If it ends, it's started again, locked. An ordinary wlroots or Smithay compositor with the shell as a separate program was the other choice.
 
 **For:** cards, menus and windows move as one; it's the approved design as drawn; it runs in a window on any computer.
 
 **Against:**
 - If the shell crashes, the open apps close. The wadspaces are meant to go on running and wait for it (`wadspace/`), not tried
 - A window goes through GTK and then labwc, which may cost a frame. Not measured on the phone
-- GTK's renderer on the Adreno 610 has to keep up. Not tried
+- GTK's renderer on the Adreno 610 has to keep up. The first try felt a little slow (2026-12-29); what was changed since is under [How smooth it is](#how-smooth-it-is)
 
 If those turn out badly on the phone, `src/server` can move to a compositor of its own; the rest stays.
 
@@ -18,22 +18,25 @@ If those turn out badly on the phone, `src/server` can move to a compositor of i
 | `server/` | The apps' display: windows, drawing, touch and text fields |
 | `phone.rs` | The spaces (Home and the open wadspaces) and the gestures |
 | `switch.rs` | Cards, the bar on top and the whole menu |
-| `desk.rs`, `drawer.rs`, `shade.rs` | Home, all wadspaces, quick settings |
+| `desk.rs`, `drawer.rs`, `shade.rs` | Home; every wadspace and app of the phone in one grid, with search; quick settings |
 | `lock.rs` | The lock screen: PIN or password, checked by PAM (`wados-lock`) |
 | `sheets.rs` | What comes up from the bottom: a name, focus, wallpaper, access, power |
 | `notes.rs` | Notifications (`org.freedesktop.Notifications`) |
 | `system.rs` | Battery, brightness, flashlight, volume, the panel, restart and off |
 | `keys.rs` | The keyboard |
-| `bus.rs` | `io.wados.Shell`: the Builder asks it to open a wadspace or start a focus |
+| `bus.rs` | `io.wados.Shell`: the Builder and Settings ask it to open, edit or focus on a wadspace, and Settings sets its light, sound, wallpaper, quiet and battery saver |
+| `frames.rs` | How smooth it is, in numbers (`WADOS_FRAMES=1`) |
 | `store.rs`, `link.rs` | What wadd says, and asking it |
 
 A window's wadspace is known by the socket it came through, made by wadd for that wadspace, not by what the app says.
 
-The Builder is a program of its own, `apps/wados-builder`; it talks to wadd like Settings does.
+The Builder (`apps/wados-builder`) and Settings (`apps/wados-phone-settings`) are programs of their own that talk to wadd. Both are made of `crates/wad-pages`: one page, a sheet over it, and the phone's back (Alt+Left). `apps/wados-settings` is the computer's and isn't opened on the phone.
 
 ## How it behaves
 
 - **Lock:** it starts locked. After 5 wrong tries it waits 30 s, then 1, 5 and 15 min; a restart doesn't clear that. The locked screen goes off after 15 s
+- **PIN:** once one has opened it, the shell remembers how many digits it has (not which) and checks by itself after the last. Three wrong in a row, or a new PIN, and it asks for the tick again. A new PIN has six digits or more: `pwquality` takes no less (`os/etc/security/pwquality.conf.d`)
+- **Battery saver:** nothing glides, and the screen goes off after 30 s
 - **Power button:** pressed, the screen goes off and locks, or comes on; held, a menu
 - **Focus:** wadd keeps the time. Until it's over, only that wadspace opens, and the phone's own apps don't
 
@@ -42,7 +45,25 @@ The Builder is a program of its own, `apps/wados-builder`; it talks to wadd like
 - **Access only shows** what a wadspace can use. wadd has no switches for one wadspace's internet, microphone or camera
 - Notifications from programs inside a wadspace don't reach the phone
 - "Starts with" isn't in the Builder
-- Phone, Messages and Camera, media controls, battery saver
+- Phone, Messages and Camera, so no camera button or emergency call on the lock screen; media controls; turning with the phone
+- Settings has no accounts to sign in to: that needs a browser outside a wadspace
+- A Bluetooth device that asks to pair is answered only while Settings is open
+
+## How smooth it is
+
+`WADOS_FRAMES=1` writes a line for each stretch of moving: how many frames, how many late, the longest. A start from RAM has it on, and `ram.sh log` fetches it.
+
+What was slow, measured on the computer with an optimised build (2026-12-29): each page was built anew as it opened, blurred shadows were drawn again for every frame, and wallpapers were cut from the whole picture. Pages are now kept and changed in place, no shadow is blurred, and cut pictures are kept in `~/.cache/wados/pictures`.
+
+With GTK's `gl` renderer, in software, the third time each opened:
+
+| | Longest frame before | After |
+|---|---|---|
+| All wadspaces | 83 ms | 33 ms |
+| Quick settings | 125 ms | 33 ms |
+| After unlocking (the first time) | 435 ms | 260 ms |
+
+The first time is mostly the driver making its shaders. **The phone's own numbers aren't taken yet.**
 
 ## Trying it on a computer
 
@@ -53,5 +74,6 @@ The Builder is a program of its own, `apps/wados-builder`; it talks to wadd like
 | `WADOS_PHONE=1` | The phone's sizes and defaults, in every WadOS program |
 | `WADOS_SYS` | Another `/sys/class`: a pretend battery, light and lamp |
 | `WADOS_LOGIND_DRY_RUN=1` | Restart and Turn off only say so |
+| `WADOS_FRAMES=1` | Says how smooth it is; with `TRY_FAST=1`, which builds it as for the phone |
 | `WADOS_NO_LOCK=1` | Starts unlocked |
 | `WADOS_TEST_PIN` | A PIN instead of PAM's (debug builds only) |

@@ -14,7 +14,7 @@ It can't show the phone's GPU speed, touch panel, radios, sleep or memory limits
 |---|---|---|
 | Get in over USB: shell, files, ports | `adb`. The phone's end is Debian's build of `adbd`, the computer's is Fedora's `android-tools` | Works in the rescue and RAM images. **Not in the installed image yet** |
 | Get in over the network | `ssh`, keys only. The USB cable is also a network, with the phone at 172.16.42.1 | In the image. A wadspace only gets raw USB, so from there use `adb forward tcp:2222 tcp:22` |
-| Read logs | `journalctl` | In the image |
+| Read logs | `journalctl`; `scripts/ram.sh log` saves them, with what crashed and how smooth the shell was, in `private/logs` | In the image |
 | Look into a crashed program | `coredumpctl`, `gdb` | `gdb` from the debug container; check that `coredumpctl` is in the image |
 | Look into a running one | `gdbserver` over `adb forward`, `strace`, `perf`, `sysprof` | From Fedora, in the debug container |
 | Look into an app's windows | `GTK_DEBUG=interactive`, `WAYLAND_DEBUG=1` | Built into GTK and Wayland |

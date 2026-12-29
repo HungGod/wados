@@ -751,8 +751,7 @@ impl Phone {
             ("shield-check", "Access", |me, t| t.id().into_iter().for_each(|id| me.access_sheet(id))),
             ("square", "Stop", |me, t| {
                 if let Some(id) = t.id() {
-                    me.link.stop(id);
-                    me.drop_space(id);
+                    me.stop_space(id);
                 }
             }),
         ]

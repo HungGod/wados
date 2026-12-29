@@ -67,6 +67,10 @@ pub struct Saved {
     pub met: Vec<String>,
     /// Notifications come in without a word over what's on the screen.
     pub quiet: bool,
+    /// The screen goes dark sooner, and nothing glides.
+    pub saver: bool,
+    /// How many digits the right PIN had; 0: it isn't known, or it's a password.
+    pub pin: u8,
     /// The wrong PINs since the last right one, and until when the next waits (seconds).
     pub wrong: u32,
     pub wait_until: i64,
@@ -82,6 +86,8 @@ impl Default for Saved {
             wallpaper: Wallpaper::image("/wallpapers/art/silk.svg"),
             met: vec![],
             quiet: false,
+            saver: false,
+            pin: 0,
             wrong: 0,
             wait_until: 0,
         }
@@ -197,6 +203,7 @@ pub struct Radios {
     pub bt: Option<bool>,
     /// The device that's connected.
     pub device: Option<String>,
+    pub airplane: bool,
 }
 
 impl Radios {
@@ -364,6 +371,14 @@ impl Store {
         l
     }
 
+    /// The tags those have, by name.
+    pub fn tags(&self) -> Vec<(String, String)> {
+        let live = self.live();
+        let l = self.library.borrow();
+        let used = l.tags.iter().filter(|t| live.iter().any(|w| w.tag.as_ref() == Some(&t.id)));
+        used.map(|t| (t.id.clone(), t.name.clone())).collect()
+    }
+
     /// Something wadd said.
     pub fn apply(&self, e: Event) {
         match e {
@@ -422,7 +437,7 @@ impl Store {
             Event::Network(n) => {
                 {
                     let mut r = self.radios.borrow_mut();
-                    (r.wifi, r.network) = (Some(n.wifi_on), n.connected.clone());
+                    (r.wifi, r.network, r.airplane) = (Some(n.wifi_on), n.connected.clone(), n.airplane);
                 }
                 self.tell(&Change::Radios);
             }

@@ -166,12 +166,21 @@ thread_local! {
 }
 
 /// `p` covering `w` × `h` pixels, on a phone: made on a thread of its own, as
-/// a wallpaper takes longer than a frame there. None until it is; then `who`
-/// is drawn again.
+/// a wallpaper takes longer than a frame there. None until there's one, a rough
+/// one first when it takes long; then `who` is drawn again. What was made is kept
+/// for the next start.
 fn cut(p: &Path, w: i32, h: i32, who: &gtk::Widget) -> Option<gdk::Texture> {
     let stamp = std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
     let key: Cut = (p.to_path_buf(), w.clamp(1, 4096), h.clamp(1, 4096), stamp);
     if let Some(t) = CUTS.with(|c| c.borrow().get(&key).cloned()) {
+        // A rough one: who's shown it is told of the right one too.
+        WAITING.with(|m| {
+            if let Some(l) = m.borrow_mut().get_mut(&key)
+                && !l.iter().any(|w| w.upgrade().as_ref() == Some(who))
+            {
+                l.push(who.downgrade());
+            }
+        });
         return t;
     }
     let first = WAITING.with(|m| {
@@ -183,19 +192,90 @@ fn cut(p: &Path, w: i32, h: i32, who: &gtk::Widget) -> Option<gdk::Texture> {
     if first {
         glib::spawn_future_local(async move {
             let k = key.clone();
-            let made = gtk::gio::spawn_blocking(move || cut_now(&k.0, k.1, k.2)).await.ok().flatten();
-            CUTS.with(|c| {
-                let mut c = c.borrow_mut();
-                if c.len() >= CACHE_MAX {
-                    c.clear();
+            let (tx, rx) = async_channel::bounded(2);
+            gtk::gio::spawn_blocking(move || {
+                let (p, w, h) = (&k.0, k.1, k.2);
+                let file = kept(p, w, h);
+                if let Some(t) = file.as_deref().and_then(|f| read_kept(f, w, h)) {
+                    return drop(tx.send_blocking(Some(t)));
                 }
-                c.insert(key.clone(), made);
+                if w.max(h) >= ROUGH_FROM {
+                    let _ = tx.send_blocking(cut_now(p, (w / 8).max(1), (h / 8).max(1)));
+                }
+                let made = cut_now(p, w, h);
+                if let (Some(f), Some(t)) = (file, &made) {
+                    keep(&f, t);
+                }
+                let _ = tx.send_blocking(made);
             });
-            let who = WAITING.with(|m| m.borrow_mut().remove(&key)).unwrap_or_default();
-            who.iter().filter_map(glib::WeakRef::upgrade).for_each(|w| w.queue_draw());
+            while let Ok(made) = rx.recv().await {
+                CUTS.with(|c| {
+                    let mut c = c.borrow_mut();
+                    if c.len() >= CACHE_MAX {
+                        c.clear();
+                    }
+                    c.insert(key.clone(), made);
+                });
+                WAITING.with(|m| {
+                    let m = m.borrow();
+                    let who = m.get(&key).into_iter().flatten();
+                    who.filter_map(glib::WeakRef::upgrade).for_each(|w| w.queue_draw());
+                });
+            }
+            WAITING.with(|m| m.borrow_mut().remove(&key));
         });
     }
     None
+}
+
+/// The least a side has to be for a rough one to be worth it.
+const ROUGH_FROM: i32 = 600;
+/// How many are kept between starts.
+const KEPT_MAX: usize = 60;
+
+/// Where a big one is kept: known by what's in its file, so another picture under the same name is another one.
+fn kept(p: &Path, w: i32, h: i32) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    if w.max(h) < ROUGH_FROM {
+        return None;
+    }
+    let mut d = std::hash::DefaultHasher::new();
+    std::fs::read(p).ok()?.hash(&mut d);
+    Some(glib::user_cache_dir().join("wados/pictures").join(format!("{:016x}-{w}x{h}", d.finish())))
+}
+
+fn read_kept(f: &Path, w: i32, h: i32) -> Option<gdk::Texture> {
+    let b = std::fs::read(f).ok()?;
+    let stride = w as usize * 4;
+    (b.len() == stride * h as usize).then(|| {
+        let b = glib::Bytes::from_owned(b);
+        gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::R8g8b8a8Premultiplied, &b, stride).upcast()
+    })
+}
+
+fn keep(f: &Path, t: &gdk::Texture) {
+    let mut d = gdk::TextureDownloader::new(t);
+    d.set_format(gdk::MemoryFormat::R8g8b8a8Premultiplied);
+    let (b, stride) = d.download_bytes();
+    // One of another size would never be read.
+    if stride != t.width() as usize * 4 || !f.to_string_lossy().ends_with(&format!("-{}x{}", t.width(), t.height())) {
+        return;
+    }
+    let Some(dir) = f.parent() else { return };
+    let made = std::fs::create_dir_all(dir).and_then(|()| {
+        let new = f.with_extension("new");
+        std::fs::write(&new, &b)?;
+        std::fs::rename(new, f)
+    });
+    if let Err(e) = made {
+        return tracing::debug!("a picture isn't kept: {e}");
+    }
+    let all = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut all: Vec<_> = all.filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    all.sort();
+    for (_, old) in all.iter().rev().skip(KEPT_MAX) {
+        let _ = std::fs::remove_file(old);
+    }
 }
 
 fn cut_now(p: &Path, w: i32, h: i32) -> Option<gdk::Texture> {
@@ -361,6 +441,21 @@ mod tests {
         let pb = Pixbuf::new(Colorspace::Rgb, false, 8, w, h).unwrap();
         pb.fill(grey << 24 | grey << 16 | grey << 8 | 0xff);
         pb.savev(path, "png", &[]).unwrap();
+    }
+
+    #[test]
+    fn a_big_one_is_kept_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("wad-gtk-kept-{}", std::process::id()));
+        let f = dir.join("0-4x2");
+        let px: Vec<u8> = (0..32).map(|i| if i % 4 == 3 { 255 } else { i }).collect();
+        let b = glib::Bytes::from_owned(px.clone());
+        let t = gdk::MemoryTexture::new(4, 2, gdk::MemoryFormat::R8g8b8a8Premultiplied, &b, 16).upcast();
+        keep(&f, &t);
+        assert_eq!(std::fs::read(&f).unwrap(), px);
+        let back = read_kept(&f, 4, 2).unwrap();
+        assert_eq!((back.width(), back.height()), (4, 2));
+        assert!(read_kept(&f, 5, 2).is_none(), "not of that size");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

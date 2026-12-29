@@ -1,0 +1,19 @@
+[package]
+name = "wados-phone-settings"
+description = "Settings on a phone: Wi-Fi, Bluetooth, the screen, sound, the lock screen, wadspaces, storage, updates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gio.workspace = true
+gtk.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wad-desk.workspace = true
+wad-gtk.workspace = true
+wad-model.workspace = true
+wad-pages.workspace = true
+wad-proto.workspace = true
+wad-wadd-client.workspace = true

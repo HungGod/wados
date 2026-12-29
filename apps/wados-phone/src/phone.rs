@@ -31,6 +31,8 @@ use crate::words::Words;
 
 /// A wadspace's home screen, as its window calls itself.
 const SPACE_HOME: &str = "io.wados.WadspaceHome";
+/// How long the screen stays on by itself while the battery's saved (seconds).
+const SAVER_REST: i64 = 30;
 /// The room between two apps as one slides past the other.
 const GAP: f64 = 16.0;
 
@@ -138,6 +140,8 @@ pub struct Phone {
     moving: Cell<bool>,
     hold: RefCell<Option<glib::SourceId>>,
     field: RefCell<Option<Field>>,
+    /// What isn't on the screen is made ready in a moment.
+    readying: Cell<bool>,
     /// Where the last finger went down: what a new window comes out of.
     touched: Cell<(f64, f64)>,
     me: Weak<Phone>,
@@ -228,6 +232,7 @@ impl Phone {
                 moving: Cell::new(false),
                 hold: RefCell::default(),
                 field: RefCell::default(),
+                readying: Cell::new(false),
                 touched: Cell::default(),
                 me: me.clone(),
             }
@@ -296,7 +301,61 @@ impl Phone {
             None => glib::ControlFlow::Break,
         });
         self.lock.lock(self);
+        self.set_moves();
         self.changed();
+    }
+
+    /// Makes what's pulled in from the edges ready, once what's moving has come to rest.
+    pub fn ready_soon(&self) {
+        if self.readying.replace(true) {
+            return;
+        }
+        let me = self.me.clone();
+        glib::timeout_add_local_full(Duration::from_millis(MS as u64 + 80), glib::Priority::LOW, move || {
+            if let Some(me) = me.upgrade() {
+                me.readying.set(false);
+                me.drawer.draw();
+                me.shade.draw();
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    // ------------------------------------------------------------ the switches
+
+    pub fn set_quiet(&self, on: bool) {
+        self.store.save(|s| s.quiet = on);
+        self.switched();
+    }
+
+    pub fn set_saver(&self, on: bool) {
+        self.store.save(|s| s.saver = on);
+        self.set_moves();
+        self.switched();
+    }
+
+    /// Nothing glides while the battery's saved.
+    fn set_moves(&self) {
+        self.root.settings().set_gtk_enable_animations(!self.store.saved(|s| s.saver));
+    }
+
+    pub fn turn_torch(&self) {
+        let Some(l) = self.sys.torch() else { return };
+        self.sys.set_torch(l.now == 0);
+        // The lamp says so itself, a moment after.
+        let me = self.me.clone();
+        glib::timeout_add_local_once(Duration::from_millis(150), move || {
+            if let Some(me) = me.upgrade() {
+                me.switched();
+                me.lock.draw();
+            }
+        });
+    }
+
+    fn switched(&self) {
+        self.shade.draw();
+        self.say_status();
+        crate::bus::changed(self);
     }
 
     pub fn weak(&self) -> Weak<Self> {
@@ -750,12 +809,11 @@ impl Phone {
         }
         let s = wad_desk::settings::Settings::load();
         let shown = self.at().window();
+        let rest = i64::from(s.power.blank_min) * 60;
+        let rest = if self.store.saved(|s| s.saver) && rest > 0 { rest.min(SAVER_REST) } else { rest };
         if self.lock.is_on() {
             self.sleep(true);
-        } else if s.power.blank_min > 0
-            && idle >= i64::from(s.power.blank_min) * 60
-            && !shown.is_some_and(|w| self.handle.with(|s| s.keeps_on(w)))
-        {
+        } else if rest > 0 && idle >= rest && !shown.is_some_and(|w| self.handle.with(|s| s.keeps_on(w))) {
             self.sleep(s.lock.auto_lock_min > 0);
         }
     }
@@ -885,6 +943,8 @@ impl Phone {
         self.spaces.borrow_mut().push(t.clone());
         self.track(&t, 0.0, 0.0, false);
         self.desk.draw();
+        self.ready_soon();
+        crate::bus::changed(self);
         t
     }
 
@@ -907,6 +967,8 @@ impl Phone {
         });
         self.desk.draw();
         self.ov_draw();
+        self.ready_soon();
+        crate::bus::changed(self);
     }
 
     /// Into the Trash, with an Undo.
@@ -1015,7 +1077,7 @@ impl Phone {
                 match f {
                     Some(f) if asked || self.keys.is_on() => self.keys_up(&f),
                     Some(_) => {}
-                    None if had => self.keys_down(),
+                    None if had => self.keys_leave(),
                     None => {}
                 }
             }
@@ -1147,9 +1209,13 @@ impl Phone {
                 }
                 self.home.back.set_wallpaper(&self.store.home_wallpaper());
                 self.desk.draw();
-                self.drawer.draw();
                 self.ov_draw();
                 self.lock.draw();
+                if self.drawer.is_on() {
+                    self.drawer.draw();
+                }
+                self.ready_soon();
+                crate::bus::changed(self);
                 self.say_status();
             }
         }
@@ -1410,7 +1476,20 @@ impl Phone {
         self.words.set_keys(crate::keys::HEIGHT - 24);
     }
 
+    /// The keyboard goes, unless the next field wants it: one that's left for
+    /// another says so before the other asks.
+    pub fn keys_leave(&self) {
+        self.keys.leaves.set(true);
+        let me = self.me.clone();
+        glib::timeout_add_local_once(Duration::from_millis(120), move || {
+            if let Some(me) = me.upgrade().filter(|me| me.keys.leaves.take()) {
+                me.keys_down();
+            }
+        });
+    }
+
     pub fn keys_down(&self) {
+        self.keys.leaves.set(false);
         if self.keys.hide(&self.root) {
             self.drawer.set_keys(0);
             self.words.set_keys(0);
@@ -1425,6 +1504,8 @@ impl Phone {
     fn say_status(&self) {
         let time =
             glib::DateTime::now_local().and_then(|d| d.format("%H:%M")).map_or_else(|_| String::new(), Into::into);
+        // The lock screen has a clock of its own.
+        let time = if self.lock.is_on() { String::new() } else { time };
         let t = self.at();
         let quiet = self.ov.is_on() || self.drawer.is_on() || self.shade.is_on() || self.lock.is_on();
         let mut who = t.id().filter(|_| !quiet).map(|_| self.name_of(&t)).unwrap_or_default();
@@ -1434,7 +1515,9 @@ impl Phone {
         }
         let (r, b) = (self.store.radios(), self.sys.battery());
         let notes = self.notes.list().len();
-        let right = format!("{:?} {:?} {b:?} {notes}", r.wifi, r.network.is_some());
+        let quiet_on = self.store.saved(|s| s.quiet);
+        let lamp = self.sys.torch().is_some_and(|l| l.now > 0);
+        let right = format!("{r:?} {b:?} {} {quiet_on} {lamp}", notes > 0);
         let now = (time.clone(), who.clone(), right);
         if *self.status.said.borrow() == now {
             return;
@@ -1448,7 +1531,18 @@ impl Phone {
         if notes > 0 {
             icon("bell");
         }
-        if r.wifi == Some(true) {
+        if quiet_on {
+            icon("ban");
+        }
+        if lamp {
+            icon("flashlight");
+        }
+        if r.bt == Some(true) {
+            icon("bluetooth");
+        }
+        if r.airplane {
+            icon("plane");
+        } else if r.wifi == Some(true) {
             icon(if r.network.is_some() { "wifi" } else { "wifi-low" });
         }
         if let Some(b) = b {
@@ -1490,10 +1584,17 @@ impl Phone {
                 d.dy > 8.0
             },
             move |d, _| {
-                if let Some(me) = b.upgrade()
-                    && d.dy > 8.0
-                {
+                let Some(me) = b.upgrade() else { return };
+                if d.dy > 8.0 {
                     me.shade.let_go(&me, d.dy > 90.0 || d.vy > 0.4);
+                } else if d.dx.hypot(d.dy) < 9.0
+                    && let Some(who) = me.spot(&me.status.who).filter(|s| s.w > 0.0)
+                    && d.x > who.x - 8.0
+                    && d.x < who.x + who.w + 8.0
+                    && let Some(id) = me.at().id()
+                    && !me.covered()
+                {
+                    me.access_sheet(id);
                 }
             },
         );

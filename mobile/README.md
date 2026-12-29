@@ -19,7 +19,7 @@ It's part of the WadSpaces repo so the phone uses the same crates as the machine
 | `boot/` | The boot stage: starts the installed system, or is the rescue |
 | `vm/`, `scripts/vm.sh` | The image in a virtual arm64 machine on this computer |
 | `scripts/handover.sh` | Tries the boot stage, its handover and the watchdog on the phone, from RAM |
-| `scripts/ram.sh` | Starts the whole WadOS image on the phone from RAM, with every disk read-only |
+| `scripts/ram.sh` | Starts the whole WadOS image on the phone from RAM, with every disk read-only; `ram.sh log` saves its journal and crashes |
 | `scripts/shot.sh` | A picture of a program at the phone's size, on this computer |
 | `scripts/trial.sh` | Sends the trial's userland to the phone and runs its tests |
 | `docs/` | [Hardware](docs/HARDWARE.md), [reverse engineering](docs/REVERSE-ENGINEERING.md), [tasks](docs/TASKS.md), [tools](docs/TOOLS.md), [safety](docs/SAFETY.md), [the shell](docs/SHELL.md), [debugging](docs/DEBUGGING.md) |

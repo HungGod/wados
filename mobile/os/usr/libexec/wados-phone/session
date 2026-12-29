@@ -1,7 +1,19 @@
 #!/bin/bash
-# The phone's session, as the machine's person (greetd runs it, through
-# /usr/libexec/wados/session): Phosh, until apps/wados-phone is ready. Phosh
-# locks before anything else shows.
+# The phone's session, as its person (greetd runs it, through
+# /usr/libexec/wados/session): labwc with the phone's shell, which locks
+# before anything else shows. labwc is started again if it ends, for as long
+# as it takes: a login prompt is no use without a keyboard.
+#
+# The logs: journalctl -t labwc, journalctl -t wados-phone.
 export WADOS_SESSION=machine WADOS_PHONE=1 XDG_SESSION_TYPE=wayland XCURSOR_THEME=WadOS XCURSOR_SIZE=24
-unset WADOS_NO_LOCK
-exec systemd-cat -t phosh -- phosh-session
+unset WADOS_NO_LOCK WADOS_TEST_PIN WADOS_SYS WADOS_LOGIND_DRY_RUN
+
+gpu() { compgen -G '/dev/dri/renderD*' > /dev/null; }
+for _ in $(seq 1 15); do gpu && break; sleep 1; done
+
+while true; do
+    # Without the GPU's firmware it's slow, but it's there.
+    if gpu; then unset WLR_RENDERER GSK_RENDERER; else export WLR_RENDERER=pixman GSK_RENDERER=cairo; fi
+    systemd-cat -t labwc -- labwc -C /usr/share/wados-phone/labwc -S /usr/libexec/wados-phone/shell
+    sleep 3
+done
