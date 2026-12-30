@@ -62,7 +62,7 @@
 - [ ] **6. WadOS on it:** wadd, arm64 wadspaces, update and rollback
 - [ ] **7. Missing hardware** ([REVERSE-ENGINEERING](REVERSE-ENGINEERING.md)): USB-C, front camera, sensors, suspend, modem and SMS, GPS, calls, SAR and FM, fingerprint
 - [ ] **8. The phone's shell:** `apps/wados-phone`
-  - [x] **First its look, as a clickable page** (`WadOS mobile spike.html` on the desktop, 2026-12-24; sources in `mobile/spike/`). No more starts from the phone's memory until the person is happy with it
+  - [x] **First its look, as a clickable page** (`WadOS mobile spike.html` on the desktop, 2026-12-24; its sources stay out of the repository). No more starts from the phone's memory until the person is happy with it
     - The person likes the look (2026-12-29). They approved it the same day, after trying it on the phone. **Next: build it for real** (`apps/wados-phone`, Rust and GTK), on the computer first. Their rules, all in the spike:
       - **Inside a wadspace every gesture belongs to it**, as in a small phone: the line swiped up goes to its home, along it to its next open app
       - **Home is a space like a wadspace, only it can't be closed.** Its apps are the phone's own (Files, Settings, Builder and so on)

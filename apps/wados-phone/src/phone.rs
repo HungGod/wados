@@ -1,6 +1,6 @@
 //! The phone: its spaces (Home and the open wadspaces), each with a home
 //! screen and open apps, and the gestures that move between them. A gesture
-//! stays inside the space it's made in (mobile/spike is the design).
+//! stays inside the space it's made in (mobile/docs/SHELL.md).
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

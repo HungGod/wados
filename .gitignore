@@ -9,6 +9,8 @@
 /secrets/
 /host/secrets/
 *.secret.toml
+# The phone's clickable design, kept on the machine it was made on
+/mobile/spike/
 # Python
 __pycache__/
 *.pyc
