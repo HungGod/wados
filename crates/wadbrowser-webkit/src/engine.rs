@@ -33,6 +33,8 @@ pub type ViewsHook = Box<dyn Fn(&WebView, &WebView)>;
 pub type MoveHook = Box<dyn Fn(&WebView, &SessionBundle, &str)>;
 /// A hook on a view and a message.
 pub type MessageHook = Box<dyn Fn(&WebView, &str)>;
+/// A hook on a view's page that's read on, or scrolled back up.
+pub type BarHook = Box<dyn Fn(&WebView, bool)>;
 /// A hook on a view's permission question.
 pub type AskHook = Box<dyn Fn(&WebView, crate::permissions::Ask)>;
 
@@ -54,6 +56,9 @@ pub struct Hooks {
     /// A site asks for the camera, the microphone, notifications…: ask the
     /// person, then `ask.answer(allow, remember)`. Dropping it unanswered denies.
     pub ask_permission: AskHook,
+    /// On a phone: the page is read on (`false`: the bar is in the way), or
+    /// scrolled back up.
+    pub bar: BarHook,
 }
 
 thread_local! {

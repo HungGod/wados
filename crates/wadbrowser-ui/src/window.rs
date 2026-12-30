@@ -69,7 +69,7 @@ struct WindowCtx {
     find_entry: SearchEntry,
     tabs: Rc<chrome::TabStrip>,
     header: chrome::Header,
-    /// A phone's bar at the bottom (its tab bar is the overview's).
+    /// A phone's bar at the bottom (the overview is its tab bar).
     hand: Option<chrome::HandBar>,
     /// Its kind (wadbrowser_core::modes), and the chrome that shows it.
     id: u64,
@@ -175,22 +175,24 @@ pub(crate) fn build_window_as(
 
     let root = GtkBox::new(Orientation::Vertical, 0);
     root.append(&tabs.root);
-    root.append(&header.root);
     tab_view.add_css_class("wb-page");
-    root.append(&tab_view);
+    let hand = wad_gtk::phone::is().then(|| chrome::HandBar::new(&header, &tab_view));
+    match &hand {
+        Some(h) => root.append(&h.root),
+        None => {
+            root.append(&header.root);
+            root.append(&tab_view);
+        }
+    }
     root.append(&find_revealer);
     let toast = ToastOverlay::new();
     toast.set_child(Some(&root));
-    let hand = wad_gtk::phone::is().then(|| {
+    if let Some(hand) = &hand {
         window.add_css_class("phone");
-        let hand = chrome::HandBar::new(&header);
-        root.append(&hand.root);
         // Every tab as a picture of its page, over the whole screen.
         let all = adw::TabOverview::builder().view(&tab_view).child(&toast).enable_new_tab(true).build();
         all.set_show_start_title_buttons(false);
         all.set_show_end_title_buttons(false);
-        let new = with(|ctx| new_tab(ctx, NEW_TAB_URI));
-        hand.new_tab.connect_clicked(move |_| new());
         let (a, m) = (all.downgrade(), me.clone());
         all.connect_create_tab(move |_| {
             let ctx = m.borrow().upgrade().expect("the overview's window");
@@ -202,9 +204,7 @@ pub(crate) fn build_window_as(
             }
         });
         window.set_content(Some(&all));
-        hand
-    });
-    if hand.is_none() {
+    } else {
         window.set_content(Some(&toast));
     }
 
@@ -299,7 +299,11 @@ pub(crate) fn build_window_as(
             let prefs = ctx.state.prefs.borrow().clone();
             let uri = normalize_navigation_input(&text, &prefs);
             open_uri(&ctx, &uri, false);
-            if let Some(v) = current_webview(&ctx) {
+            if ctx.hand.is_some() {
+                // The page there is may have a field of its own picked: the
+                // keyboard would stay up for it, and over the page that comes.
+                gtk::prelude::GtkWindowExt::set_focus(&ctx.window, gtk::Widget::NONE);
+            } else if let Some(v) = current_webview(&ctx) {
                 v.grab_focus();
             }
         }
@@ -368,6 +372,7 @@ pub(crate) fn build_window_as(
         ctx,
         move |_| {
             ctx.header.address.done();
+            show_bar(&ctx, true);
             sync_chrome(&ctx);
             sync_mode(&ctx);
             wire::sync_shield(&ctx);
@@ -394,6 +399,7 @@ pub(crate) fn build_window_as(
         ctx,
         move |_| {
             ctx.find_revealer.set_reveal_child(false);
+            show_bar(&ctx, true);
             if let Some(view) = current_webview(&ctx)
                 && let Some(finder) = view.find_controller()
             {
@@ -583,6 +589,9 @@ fn wire_webview(ctx: &Rc<WindowCtx>, view: &WebView, page: &TabPage) {
             if event == LoadEvent::Committed && ctx.hand.is_some() && view.has_focus() {
                 wad_gtk::phone::put_keyboard_away(&ctx.window, view);
             }
+            if event == LoadEvent::Started && is_selected(&ctx, &page) {
+                show_bar(&ctx, true);
+            }
             if event != LoadEvent::Finished {
                 return;
             }
@@ -611,6 +620,19 @@ fn wire_webview(ctx: &Rc<WindowCtx>, view: &WebView, page: &TabPage) {
             }
         }
     )));
+    if ctx.hand.is_some() {
+        // A page's video on the whole screen.
+        let w = Rc::downgrade(ctx);
+        let fill = move |on| {
+            if let Some(h) = w.upgrade().as_ref().and_then(|c| c.hand.as_ref()) {
+                h.fill(on);
+            }
+            false
+        };
+        let f = fill.clone();
+        ids.push(view.connect_enter_fullscreen(move |_| f(true)));
+        ids.push(view.connect_leave_fullscreen(move |_| fill(false)));
+    }
     // Right-click: the page menu, but on a link, a picture, a video, words
     // picked out or a field, WebKit's own (copy, paste…), a link's with
     // ours to open it in a new tab or a new window (link_items).
@@ -872,8 +894,25 @@ fn sync_chrome(ctx: &WindowCtx) {
         );
     }
     ctx.header.back.set_sensitive(view.can_go_back());
+    if ctx.hand.is_some() {
+        ctx.header.back.set_visible(view.can_go_back());
+    }
     ctx.header.forward.set_sensitive(view.can_go_forward());
     sync_loading(ctx, &view);
+}
+
+fn find_in_page(ctx: &WindowCtx) {
+    ctx.find_revealer.set_reveal_child(true);
+    show_bar(ctx, false);
+    ctx.find_entry.grab_focus();
+}
+
+/// A phone's bar comes back, or goes (never while something's typed in it).
+fn show_bar(ctx: &WindowCtx, on: bool) {
+    if let Some(h) = &ctx.hand {
+        // Finding in the page has its place.
+        h.show((on || ctx.header.address.editing()) && !ctx.find_revealer.reveals_child());
+    }
 }
 
 /// The loading line under the header bar.
@@ -994,8 +1033,7 @@ fn setup_shortcuts(ctx: &Rc<WindowCtx>) {
                 return glib::Propagation::Stop;
             }
             if ctrl && !shift && key == Key::f {
-                ctx.find_revealer.set_reveal_child(true);
-                ctx.find_entry.grab_focus();
+                find_in_page(&ctx);
                 return glib::Propagation::Stop;
             }
             // Zoom is per site (wadbrowser_webkit::zoom).

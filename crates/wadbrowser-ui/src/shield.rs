@@ -141,6 +141,10 @@ impl Shield {
             .child(&col)
             .build();
         popover.set_offset(0, 6);
+        if wad_gtk::phone::is() {
+            popover.set_position(gtk::PositionType::Top);
+            popover.set_offset(0, -8);
+        }
         popover.set_parent(&button);
 
         let me = Rc::new(Shield {

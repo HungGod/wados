@@ -13,7 +13,7 @@ use wad_gtk::{Icon, clock};
 use wad_model::{Op, Wallpaper};
 
 use crate::desk::Desk;
-use crate::drag::drag;
+use crate::drag::{Rest, drag};
 use crate::drawer::Drawer;
 use crate::keys::Keys;
 use crate::link::Link;
@@ -37,6 +37,8 @@ const SAVER_REST: i64 = 30;
 const WAITS: i64 = 15 * 60;
 /// The room between two apps as one slides past the other.
 const GAP: f64 = 16.0;
+/// How far up from the bottom line a finger goes before it means something.
+const UP: f64 = 56.0;
 
 /// A place on the screen that something comes out of, or goes into.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -250,6 +252,7 @@ impl Phone {
 
     fn build(self: &Rc<Self>) {
         self.surfs.add(&self.home.stage, Pos::FULL);
+        self.home.stage.as_picture(&self.home.home);
         self.root.add(&self.surfs, Pos::FULL);
         self.root.add(&self.ov.stage, Pos::GONE);
         self.root.add(&self.drawer.widget, Pos::GONE);
@@ -308,6 +311,9 @@ impl Phone {
             }
             None => glib::ControlFlow::Break,
         });
+        if self.store.saved(|s| s.pin.is_none()) {
+            self.store.save(|s| s.pin = Some(crate::lock::first_length()));
+        }
         self.lock.lock(self);
         self.set_moves();
         self.changed();
@@ -484,7 +490,7 @@ impl Phone {
         let p = (-y / h).clamp(0.0, 1.0);
         let apps = t.apps.borrow();
         let apart = |i: usize| (i + 1) as f64 - c as f64;
-        t.stage.go(&t.back, Pos::FULL.on(!still || anim), false);
+        t.stage.go(&t.back, Pos::FULL.on(!still || anim), anim);
         if y < 0.0 && c > 0 {
             let k = 1.0 - p * 0.62;
             let dim = (1.0 - p * 1.6).clamp(0.0, 1.0) * 0.9;
@@ -1141,6 +1147,10 @@ impl Phone {
             Event::Closed(id) => match self.find(id) {
                 Some((s, Some(a))) => {
                     let shown = s.app().is_some_and(|b| Rc::ptr_eq(&a, &b));
+                    // One that ended by itself doesn't say its field is gone.
+                    if shown && Rc::ptr_eq(&s, &self.at()) && self.field.take().is_some() {
+                        self.keys_leave();
+                    }
                     if shown && !self.ov_shows(&s) {
                         self.inner_home(&s);
                     }
@@ -1355,10 +1365,12 @@ impl Phone {
         let axis: Rc<Cell<Option<Axis>>> = Rc::default();
         // How far the switcher was pulled down as the finger came, if it was there.
         let f0: Rc<Cell<Option<f64>>> = Rc::default();
-        let (me, ax, f) = (self.me.clone(), axis.clone(), f0.clone());
+        let rest: Rc<Rest> = Rc::default();
+        let (me, ax, f, r) = (self.me.clone(), axis.clone(), f0.clone(), rest.clone());
         let start = move |_: f64, _: f64| {
             let Some(me) = me.upgrade() else { return false };
             ax.set(None);
+            r.clear();
             me.cancel_hold();
             f.set(me.ov.is_on().then(|| me.ov.f()));
             !me.put_away()
@@ -1401,12 +1413,14 @@ impl Phone {
                 } else {
                     me.track(&t, 0.0, d.dy.min(0.0), false)
                 }
-                me.cancel_hold();
-                if d.dy < -90.0 {
-                    // A finger that rests wants the switcher; one that only stuttered doesn't.
-                    let wait = if d.vy.abs() < 0.25 { 190 } else { 330 };
+                // A finger that rests wants the switcher.
+                if d.dy > -UP {
+                    rest.clear();
+                    me.cancel_hold();
+                } else if rest.moved(d.dx, d.dy) {
+                    me.cancel_hold();
                     let again = me.me.clone();
-                    let id = glib::timeout_add_local_once(Duration::from_millis(wait), move || {
+                    let id = glib::timeout_add_local_once(Duration::from_millis(Rest::MS), move || {
                         if let Some(me) = again.upgrade() {
                             me.hold.borrow_mut().take();
                             me.moving.set(false);
@@ -1466,7 +1480,9 @@ impl Phone {
                         me.show_ov(&t)
                     }
                 }
-                Some(Axis::Y) if d.dy < -70.0 || d.vy < -0.4 => me.inner_home(&t),
+                // Let go slowly well up the screen, it was on its way to the switcher too.
+                Some(Axis::Y) if d.dy < -110.0 && d.vy > -0.25 => me.show_ov(&t),
+                Some(Axis::Y) if d.dy < -UP || d.vy < -0.35 => me.inner_home(&t),
                 Some(Axis::Y) => me.track(&t, 0.0, 0.0, true),
             }
         };
@@ -1705,7 +1721,7 @@ impl Phone {
             move |d, _| {
                 let Some(me) = b.upgrade() else { return };
                 if d.dy > 8.0 {
-                    me.shade.let_go(&me, d.dy > 90.0 || d.vy > 0.4);
+                    me.shade.let_go(&me, d.dy > 70.0 || d.vy > 0.3);
                 } else if d.dx.hypot(d.dy) < 9.0
                     && let Some(who) = me.spot(&me.status.who).filter(|s| s.w > 0.0)
                     && d.x > who.x - 8.0

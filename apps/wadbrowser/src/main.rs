@@ -74,7 +74,11 @@ fn hand_to_the_shell(pages: &[String]) -> i32 {
 /// - nouveau's render node: Mesa's nouveau GL driver, not Zink on NVK, which
 ///   Mesa 26.2 picks for Turing and later and which crashed WebKit's page
 ///   process (a recursion in `zink_render_attachment_shadow`). Older cards
-///   already have nouveau's own.
+///   already have nouveau's own;
+/// - `msm_dpu` (a Qualcomm phone's Adreno): the processor paints a page's tiles
+///   and the GPU only puts them together. With several threads painting, Mesa
+///   26.3's freedreno can look for ever for a batch that's gone
+///   (`fd_batch_from_fb`), and the page stands still.
 ///
 /// Anything already in the environment wins.
 fn gpu(wanted: Option<&str>) {
@@ -101,6 +105,8 @@ fn gl_env(wanted: Option<&str>, driver: Option<&str>) -> Vec<(&'static str, &'st
         vec![("LIBGL_ALWAYS_SOFTWARE", "1")]
     } else if driver == Some("nouveau") {
         vec![("NOUVEAU_USE_ZINK", "0")]
+    } else if driver.is_some_and(|d| d.starts_with("msm")) {
+        vec![("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1")]
     } else {
         vec![]
     }
@@ -138,6 +144,8 @@ mod tests {
         // nouveau: its own GL driver, not Zink.
         assert_eq!(gl_env(None, Some("nouveau")), [("NOUVEAU_USE_ZINK", "0")]);
         assert_eq!(gl_env(Some("on"), Some("nouveau")), [("NOUVEAU_USE_ZINK", "0")]);
+        // A phone's Adreno: its pages aren't painted by the GPU.
+        assert_eq!(gl_env(None, Some("msm_dpu")), [("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1")]);
         // Others as Mesa has them.
         assert!(gl_env(None, Some("amdgpu")).is_empty());
         assert!(gl_env(Some("on"), None).is_empty());

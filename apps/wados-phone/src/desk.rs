@@ -77,7 +77,7 @@ pub struct Desk {
 }
 
 fn time(me: &Phone) -> String {
-    clock::say(clock::short(me.h24.get()))
+    clock::large(me.h24.get())
 }
 
 /// The day, as the clock says it: "Tuesday 29 December".
@@ -386,8 +386,8 @@ impl Desk {
                 };
                 self.set_page(self.page.get().saturating_add_signed(by));
             }
-            Some(Pull::Drawer) => me.drawer.let_go(me, d.dy < -110.0 || d.vy < -0.4),
-            Some(Pull::Shade) => me.shade.let_go(me, d.dy > 90.0 || d.vy > 0.4),
+            Some(Pull::Drawer) => me.drawer.let_go(me, d.dy < -80.0 || d.vy < -0.3),
+            Some(Pull::Shade) => me.shade.let_go(me, d.dy > 70.0 || d.vy > 0.3),
             Some(Pull::Held) => self.drop(me),
             Some(Pull::Menu | Pull::Done) => {}
         }
@@ -901,7 +901,8 @@ fn draw(me: &Phone, i: &Item, dock: bool) -> gtk::Widget {
     if *i == Item::Clock {
         let b = col(2, "over");
         b.set_margin_start(10);
-        let (t, d) = (label(&time(me), "clock"), label(&day(), "date"));
+        let (t, d) = (label("", "clock"), label(&day(), "date"));
+        t.set_markup(&time(me));
         t.set_xalign(0.0);
         d.set_xalign(0.0);
         t.set_valign(gtk::Align::End);

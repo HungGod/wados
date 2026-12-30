@@ -60,7 +60,7 @@ impl Item {
 pub struct Saved {
     pub pages: Vec<Vec<Item>>,
     pub dock: Vec<Item>,
-    /// The switcher's bar is pushed up.
+    /// The switcher's bar is out of the way.
     pub bar_up: bool,
     pub wallpaper: Wallpaper,
     /// The wadspaces that have been put on Home: one taken off it stays off.
@@ -69,8 +69,9 @@ pub struct Saved {
     pub quiet: bool,
     /// The screen goes dark sooner, and nothing glides.
     pub saver: bool,
-    /// How many digits the right PIN had; 0: it isn't known, or it's a password.
-    pub pin: u8,
+    /// How many digits the PIN has; 0: it's a password; none: nobody
+    /// has said yet (see [`crate::lock::first_length`]).
+    pub pin: Option<u8>,
     /// The wrong PINs since the last right one, and until when the next waits (seconds).
     pub wrong: u32,
     pub wait_until: i64,
@@ -87,7 +88,7 @@ impl Default for Saved {
             met: vec![],
             quiet: false,
             saver: false,
-            pin: 0,
+            pin: None,
             wrong: 0,
             wait_until: 0,
         }

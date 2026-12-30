@@ -8,7 +8,7 @@ use gtk::prelude::*;
 use wad_gtk::Icon;
 
 use crate::desk;
-use crate::drag::drag;
+use crate::drag::sheet;
 use crate::look::{self, PROGRAMS, clear, col, held, label, plain, row};
 use crate::phone::Phone;
 use crate::stage::{Pos, moves};
@@ -98,32 +98,19 @@ impl Drawer {
                 None => me.keys_down(),
             }
         });
-        // At the top of the list, a pull down closes it.
-        let (a, b, c) = (me.clone(), me.clone(), me.clone());
-        let on = Rc::new(Cell::new(false));
-        let (o1, o2, o3) = (on.clone(), on.clone(), on);
-        drag(
+        let (a, b) = (me.clone(), me.clone());
+        sheet(
             &widget,
-            gtk::PropagationPhase::Capture,
-            move |_, _| {
-                o1.set(false);
-                a.upgrade().is_some_and(|me| me.drawer.scroll.vadjustment().value() <= 0.0)
-            },
-            move |d| {
-                let Some(me) = b.upgrade() else { return false };
-                if !o2.get() && d.dy > 10.0 && d.dy > d.dx.abs() {
-                    o2.set(true);
+            &scroll,
+            1.0,
+            move |y| {
+                if let Some(me) = a.upgrade().filter(|me| me.drawer.is_on()) {
+                    me.root.set(&me.drawer.widget, Pos { y, ..Pos::FULL });
                 }
-                if o2.get() {
-                    me.root.set(&me.drawer.widget, Pos { y: d.dy.max(0.0), ..Pos::FULL });
-                }
-                o2.get()
             },
-            move |d, _| {
-                if let Some(me) = c.upgrade()
-                    && o3.get()
-                {
-                    me.drawer.let_go(&me, d.dy < 120.0 && d.vy < 0.5);
+            move |gone| {
+                if let Some(me) = b.upgrade().filter(|me| me.drawer.is_on()) {
+                    me.drawer.let_go(&me, !gone);
                 }
             },
         );

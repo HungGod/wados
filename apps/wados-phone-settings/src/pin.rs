@@ -143,7 +143,7 @@ impl Pin {
     pub fn start(&self) {
         self.now.borrow_mut().clear();
         self.new.borrow_mut().clear();
-        self.to(Step::Now, "The one you unlock the phone with");
+        self.to(Step::Now, "");
     }
 
     /// The question before, if there is one to go back to.
@@ -183,7 +183,8 @@ impl Pin {
 
     fn draw(&self) {
         let (typed, all) = (self.typed.borrow().len(), self.length());
-        let shown = all.unwrap_or(typed.max(words::PIN_LEN)).min(DOTS);
+        let least = if self.step.get() == Step::New { words::PIN_LEN } else { 1 };
+        let shown = all.unwrap_or(0).max(typed).max(if least > 1 { least } else { 0 }).min(DOTS);
         let mut d = self.dots.first_child();
         let mut i = 0;
         while let Some(w) = d {
@@ -195,7 +196,6 @@ impl Pin {
             }
             (d, i) = (w.next_sibling(), i + 1);
         }
-        let least = if self.step.get() == Step::New { words::PIN_LEN } else { 1 };
         self.side.set_visible_child_name(match self.step.get() {
             Step::Now if typed == 0 => "letters",
             _ if all.is_none() && typed >= least => "done",
@@ -229,7 +229,7 @@ impl Pin {
             Step::New if typed == *self.now.borrow() => self.choose("That\u{2019}s the PIN you have. Choose another"),
             Step::New => {
                 self.new.replace(typed);
-                self.to(Step::Again, "To be sure of it");
+                self.to(Step::Again, "");
             }
             Step::Again if typed != *self.new.borrow() => {
                 self.choose("Those two weren\u{2019}t the same. Choose it again");

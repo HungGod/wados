@@ -50,7 +50,8 @@
       - 19 s was Podman, copying the image to give it a wadspace's owners. That's only so in a start from RAM: its storage is first on the image's own overlay, so Podman notes in `/run/containers/storage/overlay` that the kernel can't stack another, and goes on through `fuse-overlayfs`, which doesn't take wadd's three ranges. `ram.sh wadspace` now clears that note and gives the image as a read-only store at `/usr/lib/containers/storage`; the kernel then shows it with those owners, and nothing is copied
       - 8 s was systemd reading every unit again. On a phone wadd now gives it the wadspace's service alone (`apps/wadd/src/quick_units.rs`): 0.3 s in the virtual phone. It still reloads if systemd says it has an older one
       - With both, wadd's own opening in the virtual phone (slower than the real one) has the container up in 5 s, and 3 s the second time; before, over 150 s
-    - [ ] The same on the phone, and on the installed ext4
+    - [x] The same on the phone, from RAM: 5 s from the tap to ready (2026-12-30)
+    - [ ] On the installed ext4
     - [ ] Packages for it (its ABI is `fedora44.1-phone`, so no x86_64 one is ever put on it), and a set of phone wadspaces: Web, Notes, Chat, Media, Terminal
     - [ ] Moving to a stream (`images/stream`): not on a phone yet; the base says so by having no `io.wadspaces.display` label
     - Android in a container (redroid, Waydroid) is left out for now, as asked
@@ -77,6 +78,11 @@
     - [ ] Sound: the slider and the volume keys are written, not tried (no sound service where it's tested)
     - [x] In place of Phosh in the image, on the phone from RAM (2026-12-29). The person's verdict: no crashes, the cards are right; a little slow; its words and buttons not yet the spike's; all wadspaces should be a grid, not large covers; the computer's Settings kept failing
     - [x] What that asked for, on the phone from RAM (2026-12-29): smoother, the grid and Settings are right, no crashes. Still asked for: fades between lock and Home; Settings keeping its place; PIN dots and changing the PIN; a wadspace opens slowly and the screen went dark first; the cards more and more clunky; "Open" as a green dot; Stream in place of Wallpaper; a 12-hour clock with time zones; Settings within reach in every wadspace
-    - [ ] All of those, done and tried on the computer, **not yet on the phone** ([SHELL](SHELL.md)). Stream only says it isn't there yet
+    - [x] All of those, on the phone from RAM (2026-12-30): a wadspace opens in 5 s, the fade, the clock and Settings are right. Still asked for: as many dots as the PIN has digits, and four will do; the cards sooner from inside an app; an arrow to hide the bar, which kept quick settings from being reached; no Settings in the cards' menu; closing quick settings and all wadspaces with one swipe
+    - [x] Those, done and tried on the computer and with sent touches on the phone (2026-12-30), and nearly twice as many frames a second ([SHELL](SHELL.md))
+    - [x] The person's verdict (2026-12-30): PIN, arrow, gear and one-swipe closing are right, and the cards come at once, but abruptly. Still asked for: a softer way into the cards; the time on one line; a slimmer browser bar that hides while a page is scrolled
+    - [x] Those, and WadBrowser no longer stands still on the phone ([SHELL](SHELL.md)). The person's verdict (2026-12-30): it all works
+    - [ ] WadBrowser fetches a long video before it is played (Wikipedia's front page, 2026-12-30: 14 MB a second), though the page says not to
+    - [ ] The wadspace image has no Chinese, Japanese or Korean letters: they are boxes
     - Why the computer's Settings failed isn't known: it didn't here, and that start's log is gone (now `ram.sh log`). It never took the phone's back
   - [ ] [Debugging](DEBUGGING.md) on the phone

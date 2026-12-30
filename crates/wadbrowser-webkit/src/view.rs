@@ -38,6 +38,7 @@ use webkit6::{
 /// The shield's counter's world, and its message handler.
 const SHIELD_WORLD: &str = "wadbrowser";
 const SHIELD_HANDLER: &str = "wadbrowserBlocked";
+const BAR_HANDLER: &str = "wadbrowserBar";
 /// `wadbrowser://` pages' message handler (wadbrowser-core's `internal::PageAction`).
 pub const PAGE_HANDLER: &str = "wadbrowser";
 const STATE: &str = "wadbrowser-view";
@@ -247,6 +248,20 @@ fn setup(view: &WebView, st: ViewState, prefs: &Preferences) {
             &[],
             &[],
         ));
+        st.ucm.add_script(&UserScript::for_world(
+            include_str!("bar.js"),
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            SHIELD_WORLD,
+            &[],
+            &[],
+        ));
+        st.ucm.register_script_message_handler(BAR_HANDLER, Some(SHIELD_WORLD));
+        let weak = view.downgrade();
+        st.ucm.connect_script_message_received(Some(BAR_HANDLER), move |_, value| {
+            let (Some(view), on) = (weak.upgrade(), value.to_boolean()) else { return };
+            later(move |h| (h.bar)(&view, on));
+        });
     }
     let shield = UserScript::for_world(
         SHIELD_JS,

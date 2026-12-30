@@ -77,6 +77,13 @@ pub(super) fn ensure(ctx: &Rc<WindowCtx>) {
             }),
             page_action: Box::new(page_action),
             ask_permission: Box::new(ask_permission),
+            bar: Box::new(|view, on| {
+                if let Some(ctx) = window_of(view)
+                    && current_webview(&ctx).as_ref() == Some(view)
+                {
+                    super::show_bar(&ctx, on);
+                }
+            }),
         });
         wadbrowser_webkit::set_page_source(page_source);
         downloads::connect(download_news);

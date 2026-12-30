@@ -334,15 +334,24 @@ button.wb-back-to {
 }
 button.wb-back-to:hover { background-color: var(--surface-3); }
 
-/* On a phone: the address over the page, everything else under it. */
-.phone .wb-header { min-height: 60px; padding: 0 12px; background-color: var(--bg); border-bottom: none; }
-.phone .wb-addr { border-radius: 99px; }
-.phone .wb-addr-shown, .phone entry.wb-addr-entry { min-height: 44px; border-radius: 99px; font-size: 16px; }
-.phone button.wb-hb { min-height: 44px; min-width: 28px; }
-.phone .wb-hand { padding: 4px 8px 10px; background-color: var(--bg); }
-.phone .wb-hand button.wb-hb { min-height: 48px; border-radius: 16px; }
-.phone .wb-count { min-width: 22px; min-height: 20px; border-radius: 7px; border: 2px solid var(--fg); font-size: 12px; font-weight: 700; }
-.phone popover.wb-menu > contents { border-radius: 20px; }
+/* On a phone: one slim bar, under the page. */
+.phone .wb-header { min-height: 52px; padding: 0 6px; background-color: var(--bg); border-bottom: none; border-top: 1px solid var(--line); }
+.phone .wb-addr { border: none; border-radius: 99px; background-color: var(--surface-2); }
+.phone .wb-addr.editing { box-shadow: 0 0 0 2px var(--accent); }
+.phone .wb-addr-shown, .phone entry.wb-addr-entry { min-height: 40px; border-radius: 99px; font-size: 15px; }
+.phone .wb-addr-shown { padding: 0 34px 0 10px; }
+.phone button.wb-hb { min-height: 44px; min-width: 28px; border-radius: 14px; }
+.phone button.wb-shield { min-height: 36px; min-width: 20px; margin-right: 2px; border-radius: 99px; }
+.phone .wb-shield-count { font-size: 0; }
+.phone .wb-count { min-width: 19px; min-height: 18px; border-radius: 6px; border: 2px solid var(--fg); font-size: 11.5px; font-weight: 700; }
+.phone popover.wb-menu > contents { border-radius: 20px; padding: 8px; min-width: 232px; }
+.phone button.wb-menu-item { min-height: 46px; border-radius: 12px; }
+.phone .wb-menu-label { font-size: 15.5px; }
+.wb-menu-page { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+.phone taboverview { --overview-bg-color: var(--bg); --overview-fg-color: var(--fg); }
+.phone taboverview > .overview .new-tab-button { min-height: 44px; padding: 0 22px; background-color: var(--accent); color: var(--accent-fg); box-shadow: none; }
+.phone .find-bar { padding: 5px 6px 5px 10px; background-color: var(--bg); border-top: 1px solid var(--line); }
+.phone .find-bar entry { min-height: 40px; border: none; border-radius: 99px; padding: 0 14px; background-color: var(--surface-2); font-size: 15px; outline: none; box-shadow: 0 0 0 2px var(--accent); }
 
 /* A GitHub sign-in's code, under the header bar. */
 .wb-code { min-height: 44px; padding: 0 12px; background-color: var(--surface); border-bottom: 1px solid var(--line); }

@@ -12,7 +12,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 
 /// How long a move takes.
-pub const MS: f64 = 420.0;
+pub const MS: f64 = 340.0;
 
 /// Where a thing is, from filling the stage.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,14 +64,28 @@ impl Pos {
 
 /// How a move goes: off quickly, and softly there (cubic-bezier(.2,.85,.25,1)).
 pub fn ease(t: f64) -> f64 {
+    bezier((0.2, 0.85), (0.25, 1.0), t)
+}
+
+/// For what a finger holds still: it sets off gently too.
+pub fn soft(t: f64) -> f64 {
+    bezier((0.3, 0.15), (0.15, 1.0), t)
+}
+
+/// For what comes once the rest has nearly settled.
+pub fn late(t: f64) -> f64 {
+    soft((t - 0.4) / 0.6)
+}
+
+fn bezier((x1, y1): (f64, f64), (x2, y2): (f64, f64), t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     let b = |p1: f64, p2: f64, u: f64| 3.0 * p1 * u * (1.0 - u).powi(2) + 3.0 * p2 * u * u * (1.0 - u) + u.powi(3);
     let (mut lo, mut hi) = (0.0, 1.0);
     for _ in 0..24 {
         let mid = (lo + hi) / 2.0;
-        if b(0.2, 0.25, mid) < t { lo = mid } else { hi = mid }
+        if b(x1, x2, mid) < t { lo = mid } else { hi = mid }
     }
-    b(0.85, 1.0, (lo + hi) / 2.0)
+    b(y1, y2, (lo + hi) / 2.0)
 }
 
 /// Whether things move at all, or are just there.
@@ -85,6 +99,7 @@ struct Move {
     from: Pos,
     to: Pos,
     ms: f64,
+    how: fn(f64) -> f64,
     /// When it began, once a frame has said.
     t0: Option<i64>,
 }
@@ -93,7 +108,77 @@ struct Child {
     w: gtk::Widget,
     pos: Pos,
     going: Option<Move>,
+    /// While it's smaller it's drawn as one picture (see [`Stage::as_picture`]).
+    shot: Option<Shot>,
 }
+
+/// A picture of a child.
+#[derive(Default)]
+struct Shot {
+    /// What it's made from, and the picture.
+    made: RefCell<Option<(gsk::RenderNode, gdk::Texture)>>,
+    /// What the child drew last, and when that was something new (µs).
+    now: RefCell<Option<gsk::RenderNode>>,
+    since: std::cell::Cell<i64>,
+    /// Since when the picture isn't what the child draws (µs).
+    old: std::cell::Cell<i64>,
+    /// It's being shown as a picture.
+    shown: std::cell::Cell<bool>,
+}
+
+impl Shot {
+    /// The child drew this.
+    fn drew(&self, node: &gsk::RenderNode) {
+        if self.now.borrow().as_ref().is_none_or(|n| n.as_ptr() != node.as_ptr()) {
+            let (fresh, now) = (!self.stale(), glib::monotonic_time());
+            self.now.replace(Some(node.clone()));
+            self.since.set(now);
+            if fresh {
+                self.old.set(now);
+            }
+        }
+    }
+
+    fn stale(&self) -> bool {
+        let (now, made) = (self.now.borrow(), self.made.borrow());
+        now.as_ref().is_some_and(|n| made.as_ref().is_none_or(|(m, _)| m.as_ptr() != n.as_ptr()))
+    }
+
+    /// The picture to show. A tap or a swipe changes a little in the child
+    /// just as the move begins; making the picture again then would hold the
+    /// move up, so the one there is stays until it's calm.
+    fn show(&self, o: &Stage) -> Option<gdk::Texture> {
+        let first = !self.shown.replace(true);
+        if self.stale() {
+            o.picture_soon();
+            if (!first || glib::monotonic_time() - self.old.get() < JUST)
+                && let Some((_, t)) = &*self.made.borrow()
+            {
+                return Some(t.clone());
+            }
+        }
+        self.picture(o)
+    }
+
+    /// The picture of what it drew last: made once, for as long as nothing in it changes.
+    fn picture(&self, o: &Stage) -> Option<gdk::Texture> {
+        if self.stale() {
+            let (inner, native) = (self.now.borrow().clone()?, o.native()?);
+            let (renderer, k) = (native.renderer()?, native.surface()?.scale() as f32);
+            let big = gsk::TransformNode::new(&inner, Some(&gsk::Transform::new().scale(k, k)));
+            let whole = graphene::Rect::new(0.0, 0.0, (o.width() as f32 * k).ceil(), (o.height() as f32 * k).ceil());
+            let t = renderer.render_texture(&big, Some(&whole));
+            self.made.replace(Some((inner, t)));
+        }
+        self.made.borrow().as_ref().map(|(_, t)| t.clone())
+    }
+}
+
+/// How long nothing in a child changes before its picture is made ahead (µs).
+const CALM: i64 = 350_000;
+
+/// What changed in a child this shortly before a move is the touch that began it (µs).
+const JUST: i64 = 250_000;
 
 mod imp {
     use super::*;
@@ -106,6 +191,10 @@ mod imp {
         pub(super) size: std::cell::Cell<(i32, i32)>,
         /// It's as high as what's on it.
         pub(super) fits: std::cell::Cell<bool>,
+        /// Pictures are made in a moment.
+        pub(super) soon: std::cell::Cell<bool>,
+        /// When something on it was last moved (µs).
+        pub(super) moved: std::cell::Cell<i64>,
     }
 
     #[glib::object_subclass]
@@ -181,7 +270,11 @@ mod imp {
                 if p.r > 0.5 {
                     snap.push_rounded_clip(&gsk::RoundedRect::from_rect(area, p.r as f32));
                 }
-                o.snapshot_child(&c.w, snap);
+                if let Some(shot) = &c.shot {
+                    super::draw_shot(&o, c, shot, &area, snap);
+                } else {
+                    o.snapshot_child(&c.w, snap);
+                }
                 if p.dim > 0.004 {
                     snap.append_color(&gdk::RGBA::new(0.04, 0.024, 0.08, (p.dim * 0.72) as f32), &area);
                 }
@@ -198,6 +291,30 @@ mod imp {
 
 glib::wrapper! {
     pub struct Stage(ObjectSubclass<imp::Stage>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+/// Draws a child, or its picture while it's smaller.
+fn draw_shot(o: &Stage, c: &Child, shot: &Shot, area: &graphene::Rect, snap: &gtk::Snapshot) {
+    let own = gtk::Snapshot::new();
+    o.snapshot_child(&c.w, &own);
+    let Some(node) = own.to_node() else { return };
+    // What the child drew itself, without where it is: the same one until it draws again.
+    if transform(c.pos, o.width(), o.height()).is_none() {
+        shot.drew(&node);
+        if shot.stale() {
+            o.picture_soon();
+        }
+    } else if let Some(n) = node.downcast_ref::<gsk::TransformNode>() {
+        shot.drew(&n.child());
+    }
+    if c.pos.s == 1.0 {
+        shot.shown.set(false);
+        snap.append_node(&node);
+    } else if let Some(t) = shot.show(o) {
+        snap.append_scaled_texture(&t, gsk::ScalingFilter::Linear, area);
+    } else {
+        snap.append_node(&node);
+    }
 }
 
 fn transform(p: Pos, w: i32, h: i32) -> Option<gsk::Transform> {
@@ -239,7 +356,7 @@ impl Stage {
         let w = w.clone().upcast::<gtk::Widget>();
         w.set_parent(self);
         w.set_child_visible(pos.on);
-        self.imp().children.borrow_mut().push(Child { w, pos, going: None });
+        self.imp().children.borrow_mut().push(Child { w, pos, going: None, shot: None });
         self.queue_resize();
     }
 
@@ -266,6 +383,38 @@ impl Stage {
         w.allocate(wide, high, -1, None);
     }
 
+    /// Makes the pictures while nothing's going on, so a move doesn't begin with that.
+    fn picture_soon(&self) {
+        if self.imp().soon.replace(true) {
+            return;
+        }
+        let me = self.downgrade();
+        glib::timeout_add_local_full(std::time::Duration::from_millis(400), glib::Priority::LOW, move || {
+            let Some(me) = me.upgrade() else { return glib::ControlFlow::Break };
+            let i = me.imp();
+            let all = i.children.borrow();
+            let shots = || all.iter().filter_map(|c| c.shot.as_ref()).filter(|s| s.stale());
+            let recent = |t: i64| glib::monotonic_time() - t < CALM;
+            if recent(i.moved.get()) || shots().any(|s| recent(s.since.get())) {
+                return glib::ControlFlow::Continue;
+            }
+            shots().for_each(|s| drop(s.picture(&me)));
+            if all.iter().any(|c| c.shot.as_ref().is_some_and(|s| s.shown.get())) {
+                me.queue_draw();
+            }
+            i.soon.set(false);
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// Has a thing drawn as one picture while it's smaller. Otherwise GTK
+    /// draws every letter in it again for each size there is on the way.
+    pub fn as_picture(&self, w: &impl IsA<gtk::Widget>) {
+        if let Some(c) = self.imp().children.borrow_mut().iter_mut().find(|c| c.w == *w.upcast_ref::<gtk::Widget>()) {
+            c.shot = Some(Shot::default());
+        }
+    }
+
     /// Over everything else on it.
     pub fn raise(&self, w: &impl IsA<gtk::Widget>) {
         let mut c = self.imp().children.borrow_mut();
@@ -284,12 +433,22 @@ impl Stage {
 
     /// There, now.
     pub fn set(&self, w: &impl IsA<gtk::Widget>, pos: Pos) {
-        self.put(w, pos, None);
+        self.put(w, pos, None, ease);
     }
 
     /// There, over `ms` milliseconds, from where it is.
     pub fn glide(&self, w: &impl IsA<gtk::Widget>, pos: Pos, ms: f64) {
-        self.put(w, pos, moves(self).then_some(ms));
+        self.put(w, pos, moves(self).then_some(ms), ease);
+    }
+
+    /// The same, setting off gently ([`soft`]).
+    pub fn drift(&self, w: &impl IsA<gtk::Widget>, pos: Pos, ms: f64) {
+        self.put(w, pos, moves(self).then_some(ms), soft);
+    }
+
+    /// The same, after most of the others ([`late`]).
+    pub fn follow(&self, w: &impl IsA<gtk::Widget>, pos: Pos, ms: f64) {
+        self.put(w, pos, moves(self).then_some(ms), late);
     }
 
     /// There, with a move or without.
@@ -297,7 +456,7 @@ impl Stage {
         if anim { self.glide(w, pos, MS) } else { self.set(w, pos) }
     }
 
-    fn put(&self, w: &impl IsA<gtk::Widget>, pos: Pos, ms: Option<f64>) {
+    fn put(&self, w: &impl IsA<gtk::Widget>, pos: Pos, ms: Option<f64>, how: fn(f64) -> f64) {
         let i = self.imp();
         {
             let mut cs = i.children.borrow_mut();
@@ -306,7 +465,7 @@ impl Stage {
                 // What isn't seen before or after has nothing to move for.
                 Some(ms) if c.pos != pos && (c.pos.on || pos.on) => {
                     if c.going.as_ref().is_none_or(|m| m.to != pos) {
-                        c.going = Some(Move { from: c.pos, to: pos, ms, t0: None });
+                        c.going = Some(Move { from: c.pos, to: pos, ms, how, t0: None });
                     }
                     c.w.set_child_visible(true);
                     c.pos.on = true;
@@ -324,6 +483,7 @@ impl Stage {
                 }
             }
         }
+        i.moved.set(glib::monotonic_time());
         self.queue_allocate();
         self.queue_draw();
         let going = i.children.borrow().iter().any(|c| c.going.is_some());
@@ -340,7 +500,7 @@ impl Stage {
             let Some(m) = &mut c.going else { continue };
             let t0 = *m.t0.get_or_insert(now);
             let t = (now - t0) as f64 / 1000.0 / m.ms;
-            c.pos = m.from.mix(m.to, if t >= 1.0 { 1.0 } else { ease(t) });
+            c.pos = m.from.mix(m.to, if t >= 1.0 { 1.0 } else { (m.how)(t) });
             if t >= 1.0 {
                 c.pos = m.to;
                 c.w.set_child_visible(m.to.on);
@@ -349,6 +509,7 @@ impl Stage {
                 left = true;
             }
         }
+        i.moved.set(glib::monotonic_time());
         self.queue_allocate();
         self.queue_draw();
         if left {
@@ -413,6 +574,8 @@ mod tests {
     fn a_move_starts_and_ends_where_it_should() {
         assert!(ease(0.0).abs() < 1e-3 && (ease(1.0) - 1.0).abs() < 1e-3);
         assert!(ease(0.3) > 0.7, "quick at first");
+        assert!(soft(0.1) < 0.1 && soft(0.5) > 0.7 && soft(1.0) > 0.999, "gently off, and most of it soon");
+        assert!(late(0.4) < 1e-3 && late(1.0) > 0.999, "nothing until the others are nearly there");
         let (a, b) = (Pos::FULL, Pos::at(10.0, -20.0, 0.5, 24.0).on(false));
         assert_eq!(a.mix(b, 1.0), b);
         let half = a.mix(b, 0.5);

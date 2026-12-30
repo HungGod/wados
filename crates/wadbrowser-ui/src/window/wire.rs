@@ -31,7 +31,7 @@ use crate::dialogs::create_app::{CreateAppActions, CreateAppInfo, create_app};
 use crate::dialogs::permission::{PermissionInfo, permission};
 use crate::dialogs::signins::{add_signin, edit_signins};
 use crate::menu_popover::{MenuPopover, Place};
-use crate::menus::{MainActions, PageActions, PageMenu};
+use crate::menus::{Entry, MainActions, PageActions, PageMenu};
 use crate::shield::ShieldInfo;
 
 /// Where a wadspace's web apps are (wad-gen's extras).
@@ -167,7 +167,53 @@ pub(super) fn main_menu(ctx: &Rc<WindowCtx>, button: &gtk::Button, autohide: boo
             }
         }),
     };
-    MenuPopover::show(button, Place::Below, crate::menus::main_menu(&a), autohide)
+    let mut entries = crate::menus::main_menu(&a);
+    if ctx.hand.is_none() {
+        return MenuPopover::show(button, Place::Below, entries, autohide);
+    }
+    // A phone has no keys to press for them.
+    for e in &mut entries {
+        if let Entry::Item(it) = e {
+            it.shortcut = None;
+        }
+    }
+    let m = MenuPopover::show(button, Place::Below, entries, autohide);
+    if let Some(list) = m.popover().child().and_downcast::<gtk::Box>() {
+        list.prepend(&page_buttons(ctx, &m));
+    }
+    m
+}
+
+/// Over a phone's menu: what a computer's header bar has for the page.
+fn page_buttons(ctx: &Rc<WindowCtx>, menu: &Rc<MenuPopover>) -> gtk::Box {
+    let row = gtk::Box::builder().homogeneous(true).css_classes(["wb-menu-page"]).build();
+    let view = current_webview(ctx);
+    let (forward, loading) = view.as_ref().map_or((false, false), |v| (v.can_go_forward(), v.is_loading()));
+    let web = view.and_then(|v| v.uri()).is_some_and(|u| !super::is_newtab(&u));
+    let add = |icon, name, on, f: fn(&WindowCtx, &WebView)| {
+        let b = super::chrome::icon_button(icon, 20, name);
+        b.set_sensitive(on);
+        let (w, m) = (Rc::downgrade(ctx), Rc::downgrade(menu));
+        b.connect_clicked(move |_| {
+            if let Some(m) = m.upgrade() {
+                m.close();
+            }
+            if let Some(ctx) = w.upgrade()
+                && let Some(v) = current_webview(&ctx)
+            {
+                f(&ctx, &v);
+            }
+        });
+        row.append(&b);
+    };
+    add("arrow-right", "Forward", forward, |_, v| v.go_forward());
+    if loading {
+        add("x", "Stop", true, |_, v| v.stop_loading());
+    } else {
+        add("refresh-cw", "Reload", web, |_, v| v.reload());
+    }
+    add("search", "Find in page", web, |ctx, _| super::find_in_page(ctx));
+    row
 }
 
 /// This window as another kind (the spike's `setMode`; wadbrowser.conf's

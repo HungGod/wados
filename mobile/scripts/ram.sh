@@ -20,6 +20,8 @@ make_var() { # folder, with the phone's own things?
     mkdir -p "${p}/nm" "${v}/lib/wados-phone/firmware"; chmod 711 "${v}/lib/wados" "${v}/lib/wados-phone"; chmod 700 "${p}"
     printf 'tester\n%s\n' "$(perl -e 'print crypt("1234", "\$6\$wadosram")')" > "${p}/account"
     echo wados-phone > "${p}/hostname"
+    # How many digits that has: the lock screen shows as many dots.
+    echo 4 > "${v}/lib/wados-phone/pin-digits"; chmod 644 "${v}/lib/wados-phone/pin-digits"
     : > "${v}/lib/wados-phone/frames"
     if [[ "$2" == yes ]]; then
         tar -I zstd -xf "${private}/${serial}/firmware.tar.zst" -C "$1" ./usr/lib/firmware

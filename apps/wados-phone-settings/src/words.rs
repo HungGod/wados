@@ -8,8 +8,8 @@ use wad_proto::bluetooth::{BtAsk, BtDevice, BtKind, BtPrompt};
 use wad_proto::network::{Network, WifiNetwork};
 use wad_proto::updates::{Updates, Version};
 
-/// A PIN's fewest digits (the image's pwquality has the same).
-pub const PIN_LEN: usize = 6;
+/// A PIN's fewest digits (mobile/os/etc/pam.d/passwd has the same).
+pub const PIN_LEN: usize = 4;
 
 pub fn signal_icon(s: u8) -> &'static str {
     match s {

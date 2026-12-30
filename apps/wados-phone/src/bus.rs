@@ -44,7 +44,7 @@ fn all(me: &Phone) -> HashMap<String, glib::Variant> {
     let mut m = HashMap::from([
         ("quiet".to_owned(), quiet.to_variant()),
         ("saver".to_owned(), saver.to_variant()),
-        ("pin".to_owned(), me.store.saved(|s| s.pin).to_variant()),
+        ("pin".to_owned(), me.store.saved(|s| s.pin.unwrap_or(0)).to_variant()),
         ("wallpaper".to_owned(), wall.to_variant()),
         ("open".to_owned(), open.to_variant()),
     ]);
@@ -80,7 +80,7 @@ fn set(me: &Rc<Phone>, what: &str, to: &glib::Variant) -> Result<(), glib::Error
         // Another PIN, of so many digits: the lock screen shows as many dots.
         "pin" => {
             let n = to.get::<u8>().ok_or_else(|| bad("the shell doesn\u{2019}t know that one"))?;
-            me.store.save(|s| s.pin = n);
+            me.store.save(|s| s.pin = Some(n));
         }
         // The clock's hours, or its zone (which is read each time).
         "clock" => {

@@ -58,10 +58,27 @@ fn check(typed: &str) -> bool {
 /// What a key of the PIN's does.
 type Act = Box<dyn Fn(&Lock, &Rc<Phone>)>;
 
-/// The most dots there are, and how many there are while the PIN's length isn't
-/// known: a new PIN's fewest digits.
+/// The most dots there are.
 const DOTS: usize = 12;
-const FEWEST: usize = 6;
+/// How many digits the PIN has that this phone was set up with (mobile/scripts/ram.sh,
+/// and the installer): the shell can't know it otherwise until it was changed or entered once.
+const FIRST: &str = "/var/lib/wados-phone/pin-digits";
+/// So many wrong ones, and the PIN may have another length than it had.
+const UNSURE: u32 = 3;
+
+/// How many digits the first PIN has.
+pub fn first_length() -> u8 {
+    #[cfg(debug_assertions)]
+    if let Ok(pin) = std::env::var("WADOS_TEST_PIN") {
+        return first(&pin.len().to_string());
+    }
+    std::fs::read_to_string(FIRST).map_or(0, |s| first(&s))
+}
+
+/// The length in [`FIRST`].
+fn first(said: &str) -> u8 {
+    said.trim().parse().ok().filter(|n| (4..=LONGEST as u8).contains(n)).unwrap_or(0)
+}
 
 pub struct Lock {
     phone: Weak<Phone>,
@@ -228,7 +245,7 @@ impl Lock {
                 if p.is_empty() {
                     l.words.set(true);
                     l.show_way(me);
-                } else if l.length() == 0 {
+                } else if !l.sure() {
                     l.enter(me, p);
                 }
             }),
@@ -351,7 +368,8 @@ impl Lock {
         self.draw_dots();
         self.entry.set_text("");
         if asks {
-            self.words.set(false);
+            // A lock that isn't digits is typed.
+            self.words.set(self.length() == 0);
             if self.stage.pos(&self.pad).is_none_or(|p| !p.on) {
                 self.stage.set(&self.pad, Pos::FULL.fade(0.0));
             }
@@ -381,9 +399,14 @@ impl Lock {
         }
     }
 
-    /// How many digits the PIN has; 0: it isn't known.
+    /// How many digits the PIN has; 0: it's a password.
     fn length(&self) -> usize {
-        self.phone.upgrade().map_or(0, |me| me.store.saved(|s| usize::from(s.pin)))
+        self.phone.upgrade().map_or(0, |me| me.store.saved(|s| usize::from(s.pin.unwrap_or(0))))
+    }
+
+    /// The last digit is the last of the PIN's: there's nothing more to press.
+    fn sure(&self) -> bool {
+        self.length() > 0 && self.phone.upgrade().is_some_and(|me| me.store.saved(|s| s.wrong < UNSURE))
     }
 
     fn digit(&self, me: &Rc<Phone>, c: char) {
@@ -392,16 +415,15 @@ impl Lock {
         }
         self.pin.borrow_mut().push(c);
         self.draw_dots();
-        // The last of them: there's nothing more to press.
         let p = self.pin.borrow().clone();
-        if p.len() == self.length() {
+        if p.len() == self.length() && self.sure() {
             self.enter(me, p);
         }
     }
 
     fn draw_dots(&self) {
         let (typed, all) = (self.pin.borrow().len(), self.length());
-        let shown = if all > 0 { all } else { typed.max(FEWEST) }.min(DOTS);
+        let shown = all.max(typed).min(DOTS);
         let mut d = self.dots.first_child();
         let mut i = 0;
         while let Some(w) = d {
@@ -413,7 +435,7 @@ impl Lock {
             }
             (d, i) = (w.next_sibling(), i + 1);
         }
-        let done = typed > 0 && all == 0;
+        let done = typed > 0 && !self.sure();
         self.side.set_visible(done);
         self.letters.set_visible(typed == 0);
     }
@@ -423,7 +445,7 @@ impl Lock {
             return;
         }
         self.busy.set(true);
-        let digits = !self.words.get() && typed.bytes().all(|b| b.is_ascii_digit());
+        let digits = typed.len() >= 4 && typed.bytes().all(|b| b.is_ascii_digit());
         let length = if digits { u8::try_from(typed.len()).unwrap_or(0) } else { 0 };
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || tx.send_blocking(check(&typed)));
@@ -442,16 +464,12 @@ impl Lock {
             me.lock.busy.set(false);
             me.lock.entry.set_text("");
             if ok {
-                me.store.save(|s| (s.wrong, s.wait_until, s.pin) = (0, 0, length));
+                me.store.save(|s| (s.wrong, s.wait_until, s.pin) = (0, 0, Some(length)));
                 return me.lock.unlock(&me);
             }
             me.store.save(|s| {
                 s.wrong = s.wrong.saturating_add(1);
                 s.wait_until = now() + wait(s.wrong);
-                // It may have another length now: then it's entered with the tick.
-                if s.wrong >= 3 {
-                    s.pin = 0;
-                }
             });
             me.lock.pin.borrow_mut().clear();
             me.lock.draw_dots();
@@ -495,7 +513,7 @@ impl Lock {
     /// What it says, as it is now.
     pub fn draw(&self) {
         let Some(me) = self.phone.upgrade().filter(|_| self.on.get()) else { return };
-        self.time.set_label(&clock::say(clock::short(me.h24.get())).replace(':', "\n"));
+        self.time.set_markup(&clock::large(me.h24.get()));
         self.date.set_label(&clock::say("%A %-d %B"));
         self.wall.set_wallpaper(&me.store.home_wallpaper());
         let lamp = me.sys.torch();
@@ -532,6 +550,11 @@ impl Lock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_pins_length_is_read_and_nonsense_isnt() {
+        assert_eq!(["4\n", "6", "", "3", "x", "200"].map(first), [4, 6, 0, 0, 0, 0]);
+    }
 
     #[test]
     fn wrong_ones_make_it_wait() {

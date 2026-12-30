@@ -1,8 +1,10 @@
 //! A space's switcher: its home screen and its open apps as cards, under a
-//! bar of the open spaces. The bar pulled down is a whole menu, with the open
-//! apps as icons at the bottom; pushed up it's out of the way, and stays so.
+//! bar of the open spaces. The bar pulled down by its handle is a whole menu,
+//! with the open apps as icons at the bottom; the arrow at its end puts it out
+//! of the way, and it stays so. A finger from the top, over the bar too, is
+//! quick settings', as everywhere.
 //!
-//! `f` is how far it's pulled: 1 all the way down, 0 the bar, -1 pushed up.
+//! `f` is how far it's pulled: 1 all the way down, 0 the bar, -1 out of the way.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -16,10 +18,15 @@ use wad_gtk::Icon;
 use crate::drag::drag;
 use crate::look::{self, col, cover, face, home_tile, label, plain, row, space_tile};
 use crate::phone::{App, Phone, Space};
-use crate::stage::{Going, MS, Pos, Stage};
+use crate::stage::{Going, MS, Pos, Stage, moves};
 
 const BAR: f64 = 134.0;
-const PUSHED: f64 = 60.0;
+/// How long the cards take to come.
+const IN: f64 = 380.0;
+/// How long Home takes to fade from behind an app then.
+const FADE: f64 = 130.0;
+/// Its handle, at its lower edge.
+const GRIP: f64 = 26.0;
 
 mod imp {
     use super::*;
@@ -62,8 +69,8 @@ mod imp {
             }
             if let Some(b) = &*self.handle.borrow() {
                 let _ = b.measure(gtk::Orientation::Vertical, w);
-                let t = gsk::Transform::new().translate(&graphene::Point::new(0.0, self.h.get() as f32 - 26.0));
-                b.allocate(w, 26, -1, Some(t));
+                let t = gsk::Transform::new().translate(&graphene::Point::new(0.0, (self.h.get() - GRIP) as f32));
+                b.allocate(w, GRIP as i32, -1, Some(t));
             }
         }
 
@@ -113,7 +120,9 @@ impl Curtain {
 /// What part of the switcher a finger began on.
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
-    Bar,
+    /// The top of the screen, and the bar but for its handle.
+    Top,
+    Handle,
     Icons,
     Cards,
 }
@@ -121,6 +130,7 @@ enum Zone {
 #[derive(Clone, Copy, PartialEq)]
 enum Pull {
     Nothing,
+    Shade,
     Curtain,
     Along,
     Throw,
@@ -139,6 +149,9 @@ pub struct Switcher {
     menu: gtk::Box,
     icons: gtk::Box,
     foot: gtk::Box,
+    /// Puts the bar out of the way, and back.
+    arrow: gtk::Button,
+    arrows: (Icon, Icon),
     inside: Stage,
     /// What it's drawn from: drawn again only when that's something else.
     drawn: RefCell<String>,
@@ -167,25 +180,13 @@ impl Switcher {
         s.set_hexpand(true);
         bar.set_halign(gtk::Align::Start);
         bar.set_margin_start(10);
-        // The open spaces, and at the end, always in the same place, Settings.
         let top = row(0, "");
         top.set_valign(gtk::Align::Start);
         top.set_margin_top(34);
+        // The arrow's room.
+        top.set_margin_end(58);
         top.set_size_request(-1, 78);
         top.append(&s);
-        if let Some(p) = look::program("settings") {
-            let m = me.clone();
-            let gear = item(&look::program_tile(p, 48), p.name, 68, false, move |_| {
-                if let Some(me) = m.upgrade() {
-                    me.settings(None);
-                }
-            });
-            // (Its name's label would have it take half the bar.)
-            gear.set_hexpand(false);
-            gear.set_margin_start(4);
-            gear.set_margin_end(10);
-            top.append(&gear);
-        }
         inside.add(&top, Pos::FULL);
         menu.set_margin_top(38);
         menu.set_margin_bottom(128 + 26);
@@ -197,14 +198,7 @@ impl Switcher {
         let m = me.clone();
         let grip = plain(&grip, "The whole menu", move |_| {
             if let Some(me) = m.upgrade() {
-                let f = me.ov.f();
-                me.settle(if f == 1.0 {
-                    me.ov_base()
-                } else if f < 0.0 {
-                    0.0
-                } else {
-                    1.0
-                });
+                me.settle(if me.ov.f() == 1.0 { me.ov_base() } else { 1.0 });
             }
         });
         let curtain = Curtain::new(&inside, &grip);
@@ -228,6 +222,22 @@ impl Switcher {
         icons.set_margin_start(10);
         icons.set_margin_end(10);
         stage.add(&s, Pos::GONE);
+        let arrows = (Icon::new("chevron-up", 20), Icon::new("chevron-down", 20));
+        let face = gtk::Overlay::builder().child(&arrows.0).css_classes(["round", "small", "glass"]).build();
+        face.add_overlay(&arrows.1);
+        let m = me.clone();
+        let arrow = plain(&face, "Hide or show the open wadspaces", move |_| {
+            if let Some(me) = m.upgrade() {
+                let up = !me.store.saved(|s| s.bar_up);
+                me.store.save(|s| s.bar_up = up);
+                me.settle(me.ov_base());
+            }
+        });
+        arrow.set_halign(gtk::Align::End);
+        arrow.set_valign(gtk::Align::Start);
+        arrow.set_margin_top(44);
+        arrow.set_margin_end(12);
+        stage.add(&arrow, Pos::FULL);
         Self::gestures(me, &stage);
         Self {
             stage,
@@ -237,6 +247,8 @@ impl Switcher {
             menu,
             icons,
             foot,
+            arrow,
+            arrows,
             inside,
             drawn: RefCell::default(),
             rev: Cell::new(0),
@@ -276,8 +288,11 @@ impl Switcher {
             let (_, h) = me.size();
             p.set(None);
             f.set(me.ov.f());
-            z.set(if y < me.ov.height(h) {
-                Zone::Bar
+            let low = me.ov.height(h);
+            z.set(if y < 40.0 || (me.ov.f() < 1.0 && y < BAR - GRIP) {
+                Zone::Top
+            } else if y < low + 8.0 {
+                Zone::Handle
             } else if y > h - 122.0 {
                 Zone::Icons
             } else {
@@ -295,8 +310,12 @@ impl Switcher {
                     return false;
                 }
                 let down = d.dy.abs() > d.dx.abs();
-                p.set(Some(if z.get() == Zone::Bar || full {
+                p.set(Some(if z.get() == Zone::Top && down && d.dy > 0.0 {
+                    Pull::Shade
+                } else if full {
                     if down { Pull::Curtain } else { Pull::Nothing }
+                } else if matches!(z.get(), Zone::Top | Zone::Handle) {
+                    if down && d.dy > 0.0 { Pull::Curtain } else { Pull::Nothing }
                 } else if !down {
                     Pull::Along
                 } else if d.dy > 0.0 {
@@ -306,13 +325,15 @@ impl Switcher {
                 }));
             }
             match p.get() {
+                Some(Pull::Shade) => me.shade.pull(&me, d.dy),
                 Some(Pull::Curtain) => {
-                    let dy = if f.get() < 0.0 { d.dy - 80.0 } else { d.dy };
                     me.ov.going.stop();
                     me.ov.f.set(if full {
                         (1.0 + d.dy / (h * 0.35)).clamp(0.0, 1.0)
                     } else {
-                        (if dy < 0.0 { dy / 80.0 } else { dy / (h * 0.5) }).clamp(-1.0, me.most())
+                        // The same way for the finger, whether the bar was there or not.
+                        let from = f.get();
+                        (from + (1.0 - from) * d.dy / (h * 0.5)).clamp(from, me.most().max(from))
                     });
                     me.track(&t, 0.0, 0.0, false);
                 }
@@ -334,18 +355,12 @@ impl Switcher {
             match pull.get() {
                 None if whole && zone.get() == Zone::Cards && f0.get() != 1.0 => me.tap_cards(&t, d.x, d.y),
                 Some(Pull::Curtain) => {
-                    let (f, from) = (me.ov.f(), f0.get());
-                    let (down, up) = (d.vy > 0.35, d.vy < -0.35);
-                    me.settle(if from == 1.0 {
-                        if up || (f < 0.72 && !down) { me.ov_base() } else { 1.0 }
-                    } else if f > 0.24 || (down && from == 0.0 && d.dy > 0.0) {
-                        1.0
-                    } else if (up && d.dy < 0.0) || f < if from < 0.0 { -0.6 } else { -0.4 } {
-                        -1.0
-                    } else {
-                        0.0
-                    });
+                    let (down, up) = (d.vy > 0.3, d.vy < -0.3);
+                    let open =
+                        if f0.get() == 1.0 { !up && (down || d.dy > -70.0) } else { !up && (down || d.dy > 90.0) };
+                    me.settle(if open { 1.0 } else { me.ov_base() });
                 }
+                Some(Pull::Shade) => me.shade.let_go(&me, d.dy > 70.0 || d.vy > 0.3),
                 // The home screen can be nudged, but not thrown away.
                 Some(Pull::Throw) if me.ov.pos.get() > 0.0 && (d.dy < -120.0 || d.vy < -0.6) => me.throw(&t),
                 Some(Pull::Throw) => me.track(&t, 0.0, 0.0, true),
@@ -373,7 +388,7 @@ impl Switcher {
     /// How far down its panel comes.
     fn height(&self, h: f64) -> f64 {
         let f = self.f.get();
-        if f < 0.0 { mix(BAR, PUSHED, -f) } else { mix(BAR, h - 128.0, f) }
+        if f < 0.0 { mix(BAR, 0.0, -f) } else { mix(BAR, h - 128.0, f) }
     }
 
     /// The cards' top, their size, and how far apart they are.
@@ -393,6 +408,9 @@ impl Switcher {
         }
         self.inside.set(&self.menu, seen(d * 2.0 - 0.7));
         self.stage.set(&self.foot, seen(1.0 - d * 3.0));
+        self.stage.set(&self.arrow, seen(1.0 - d * 3.0));
+        self.arrows.0.set_visible(f >= 0.0);
+        self.arrows.1.set_visible(f < 0.0);
         if let Some(s) = self.icons.ancestor(gtk::ScrolledWindow::static_type()) {
             self.stage.set(&s, Pos { y: (1.0 - d) * -60.0, ..seen(d * 2.0 - 1.0) });
         }
@@ -404,7 +422,7 @@ fn mix(a: f64, b: f64, f: f64) -> f64 {
 }
 
 impl Phone {
-    /// Pushed up out of the way, or not: as it was left.
+    /// Out of the way, or not: as it was left.
     pub fn ov_base(&self) -> f64 {
         if self.store.saved(|s| s.bar_up) { -1.0 } else { 0.0 }
     }
@@ -448,11 +466,46 @@ impl Phone {
         ov.on.set(true);
         ov.pos.set(t.cur.get() as f64);
         ov.f.set(self.ov_base());
+        let cards: Vec<gtk::Widget> = std::iter::once(t.home.clone().upcast())
+            .chain(t.apps.borrow().iter().map(|a| a.card.clone().upcast()))
+            .collect();
+        let was: Vec<_> = cards.iter().map(|c| t.stage.pos(c)).collect();
+        // Everything at its place, and then the cards go there from where the finger has them.
         self.ov_draw();
-        self.root.set(&ov.stage, Pos { y: -30.0, o: 0.0, ..Pos::FULL });
-        self.root.glide(&ov.stage, Pos::FULL, 320.0);
-        t.stage.set(&t.back, Pos { dim: 1.0, ..Pos::FULL });
-        self.track(t, 0.0, 0.0, true);
+        let mid = t.cur.get();
+        for (i, (c, was)) in cards.iter().zip(was).enumerate() {
+            let Some(to) = t.stage.pos(c).filter(|p| p.on) else { continue };
+            let side = if i < mid { -60.0 } else { 60.0 };
+            let away = Pos { x: to.x + side, o: 0.0, ..to };
+            match was.filter(|p| p.on) {
+                // Home is behind the app: it fades there, and comes back beside it.
+                Some(p) if i == 0 && mid > 0 && moves(&t.stage) => {
+                    t.stage.set(c, p);
+                    t.stage.drift(c, p.fade(0.0), FADE);
+                    let (me, t) = (self.weak(), t.clone());
+                    glib::timeout_add_local_once(Duration::from_millis(FADE as u64 + 20), move || {
+                        let on = me.upgrade().is_some_and(|me| me.ov.is_on() && Rc::ptr_eq(&t, &me.at()));
+                        // Unless a finger has put it somewhere since.
+                        if on && t.stage.pos(&t.home).is_some_and(|p| p.o < 0.01 && p.x == 0.0) {
+                            t.stage.set(&t.home, away);
+                            t.stage.drift(&t.home, to, IN - FADE);
+                        }
+                    });
+                }
+                Some(p) => {
+                    t.stage.set(c, p);
+                    t.stage.drift(c, to, IN);
+                }
+                // One that wasn't seen comes in from its side.
+                None => {
+                    t.stage.set(c, away);
+                    t.stage.drift(c, to, IN);
+                }
+            }
+        }
+        self.root.set(&ov.stage, Pos { y: -16.0, o: 0.0, ..Pos::FULL });
+        self.root.follow(&ov.stage, Pos::FULL, IN);
+        t.stage.drift(&t.back, Pos { dim: 1.0, ..Pos::FULL }, IN);
         self.changed();
     }
 
@@ -474,12 +527,9 @@ impl Phone {
         self.changed();
     }
 
-    /// Lets the bar go where it's nearest: down, the bar, or up.
+    /// The bar goes there: all the way down, the bar, or out of the way.
     pub fn settle(&self, to: f64) {
         let to = to.min(self.most());
-        if to < 1.0 {
-            self.store.save(|s| s.bar_up = to < 0.0);
-        }
         let (a, from) = (self.weak(), self.ov.f());
         let step = move |f: f64| {
             if let Some(me) = a.upgrade().filter(|me| me.ov.is_on()) {
@@ -807,7 +857,6 @@ impl Phone {
             return vec![
                 ("monitor-up", "Stream", stream),
                 ("plus", "New", |me, _| me.new_space()),
-                ("settings", "Settings", |me, _| me.settings(None)),
                 ("lock", "Lock", |me, _| me.lock.lock(me)),
             ];
         }
@@ -849,7 +898,7 @@ mod tests {
 
     #[test]
     fn the_bar_is_as_far_down_as_its_pulled() {
-        assert_eq!(mix(BAR, PUSHED, 1.0), 60.0);
+        assert_eq!(mix(BAR, 0.0, 1.0), 0.0);
         assert_eq!(mix(BAR, 800.0 - 128.0, 1.0), 672.0);
         assert_eq!(mix(1.0, 3.0, 0.5), 2.0);
     }

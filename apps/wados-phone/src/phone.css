@@ -140,7 +140,7 @@ wad-icon.filled { color: #0a0614; }
 /* locked, and dark */
 .lock { background: #0a0614; }
 .lock-dim { background-image: linear-gradient(to bottom, rgb(8 4 16 / 0.3), transparent 40%, rgb(8 4 16 / 0.6)); }
-.clock.big { font-size: 96px; letter-spacing: -3px; line-height: 0.95; }
+.clock.big { font-size: 80px; letter-spacing: -2px; }
 .round.glass { background: rgb(20 13 34 / 0.6); }
 .round.glass.on { background: #fff; color: #0a0614; }
 .pinpage { background: rgb(10 6 20 / 0.9); }

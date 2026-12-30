@@ -43,8 +43,9 @@ command -v jq > /dev/null || no "no jq: the shell's script can't choose the scre
 [[ -s /usr/share/zoneinfo/zone1970.tab ]] || no "no list of time zones"
 [[ -s /usr/share/polkit-1/rules.d/50-wados-phone.rules ]] || no "nobody at the phone can set its clock"
 [[ -s /etc/pam.d/wados-lock ]] || no "the lock screen can't check a password"
-echo 135790 | pwscore > /dev/null || no "six digits aren't enough for a new PIN"
-! echo 13579 | pwscore > /dev/null 2>&1 || no "five digits are enough for a new PIN"
+# A PIN of four digits will do (tried on the phone: passwd isn't root under emulation).
+grep -q '^password .*pam_unix.so .*minlen=4' /etc/pam.d/passwd && ! grep -q '^password .*\(pwquality\|system-auth\)' /etc/pam.d/passwd \
+    || no "four digits aren't enough for a new PIN"
 grep -q '^"/usr/lib/containers/storage"' /usr/share/containers/storage.conf && [[ -d /usr/lib/containers/storage ]] || no "Podman doesn't look for a read-only store"
 [[ -x /usr/lib/systemd/system-generators/podman-system-generator ]] || no "no quadlet where wadd runs it"
 grep -q '^ReadWritePaths=/run/systemd$' <<< "$(systemctl cat wadd.service)" || no "wadd can't make a wadspace's service"

@@ -57,6 +57,11 @@ impl MenuPopover {
                 popover.set_pointing_to(Some(&gdk::Rectangle::new(0, 0, p.width().max(1), p.height().max(1))));
                 popover.set_halign(gtk::Align::End);
                 popover.set_offset(0, 6);
+                if wad_gtk::phone::is() {
+                    // Its bar is at the bottom.
+                    popover.set_position(gtk::PositionType::Top);
+                    popover.set_offset(0, -8);
+                }
             }
         }
         let me = Rc::new_cyclic(|me| MenuPopover {

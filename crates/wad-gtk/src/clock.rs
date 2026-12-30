@@ -33,6 +33,15 @@ pub fn long(h24: bool) -> &'static str {
     if h24 { "%H:%M" } else { "%-I:%M %P" }
 }
 
+/// Now as [`long`] says it, for a large label (Pango's markup): am and pm are smaller.
+pub fn large(h24: bool) -> String {
+    let t = say(long(h24));
+    match t.split_once(' ') {
+        Some((t, half)) => format!("{t}<span size=\"45%\" letter_spacing=\"0\"> {half}</span>"),
+        None => t,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

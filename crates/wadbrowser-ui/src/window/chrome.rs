@@ -382,11 +382,18 @@ pub(super) fn favicon(view: &WebView, size: i32) -> gtk::Widget {
 
 // ------------------------------------------------------------ the address
 
+/// What follows the address being typed in, or not any more.
+type OnEdit = Box<dyn Fn(bool)>;
+
 /// Full's address field (`.entry`): the address shown (its icon, the host,
 /// the rest of it faint; the placeholder on a new tab) until it's clicked,
 /// then an entry with it selected.
 pub(super) struct Address {
     pub root: adw::Clamp,
+    /// The field, and what's on it (a phone's shield).
+    over: gtk::Overlay,
+    /// It's being typed in, or not any more.
+    on_edit: RefCell<Option<OnEdit>>,
     stack: gtk::Stack,
     shown: gtk::Button,
     icon: wad_gtk::Icon,
@@ -434,14 +441,15 @@ impl Address {
         let stack = gtk::Stack::builder().css_classes(["wb-addr"]).hhomogeneous(true).vhomogeneous(true).build();
         stack.add_named(&shown, Some("shown"));
         stack.add_named(&entry, Some("edit"));
+        let over = gtk::Overlay::builder().child(&stack).build();
         let root = adw::Clamp::builder()
             .maximum_size(720)
             .tightening_threshold(720)
             .hexpand(true)
             .valign(gtk::Align::Center)
-            .child(&stack)
+            .child(&over)
             .build();
-        Address { root, stack, shown, icon, logo, host, rest, placeholder, entry }
+        Address { root, over, on_edit: RefCell::default(), stack, shown, icon, logo, host, rest, placeholder, entry }
     }
 
     /// Shows `uri` (a new tab: `placeholder`).
@@ -470,7 +478,9 @@ impl Address {
             }
             None => (uri.to_string(), String::new()),
         };
-        self.host.set_label(&host);
+        // A phone has no room for what every site has.
+        let host = if wad_gtk::phone::is() { host.strip_prefix("www.").unwrap_or(&host) } else { &host };
+        self.host.set_label(host);
         self.rest.set_label(&rest);
         self.shown.set_tooltip_text(Some(uri));
     }
@@ -478,6 +488,9 @@ impl Address {
     /// The entry, with `text` in it, selected.
     pub fn edit(&self, text: &str) {
         self.entry.set_text(text);
+        if let Some(f) = &*self.on_edit.borrow() {
+            f(true);
+        }
         self.stack.set_visible_child_name("edit");
         self.stack.add_css_class("editing");
         self.entry.grab_focus();
@@ -486,6 +499,12 @@ impl Address {
 
     /// Back to the address shown.
     pub fn done(&self) {
+        if !self.editing() {
+            return;
+        }
+        if let Some(f) = &*self.on_edit.borrow() {
+            f(false);
+        }
         self.stack.set_visible_child_name("shown");
         self.stack.remove_css_class("editing");
     }
@@ -555,25 +574,21 @@ impl CodeBar {
 
 // ------------------------------------------------------------ the header bar
 
-/// A phone's bar at the bottom, where a thumb is: back, forward, a new tab,
-/// the tabs (how many) and the menu.
+/// On a phone the header bar is the only one, at the bottom where a thumb is:
+/// back (when there's a page to go back to), the address with the shield in
+/// it, the tabs (how many) and the menu. It's over the page's foot, and slides
+/// away while the page is read; the page gets its room.
 pub(super) struct HandBar {
-    pub root: gtk::Box,
-    pub new_tab: gtk::Button,
+    /// The page, and the bar over it.
+    pub root: gtk::Overlay,
     pub tabs: gtk::Button,
     count: gtk::Label,
+    bar: gtk::Revealer,
+    page: gtk::Widget,
 }
 
 impl HandBar {
-    /// Takes the header's own buttons down to it.
-    pub fn new(header: &Header) -> HandBar {
-        let root = gtk::Box::builder().homogeneous(true).css_classes(["wb-hand"]).build();
-        for b in [&header.back, &header.forward, &header.menu] {
-            if let Some(p) = b.parent().and_downcast::<gtk::Box>() {
-                p.remove(b);
-            }
-        }
-        let new_tab = icon_button("plus", 24, "New tab");
+    pub fn new(header: &Header, page: &impl IsA<gtk::Widget>) -> HandBar {
         let count = gtk::Label::builder()
             .css_classes(["wb-count"])
             .halign(gtk::Align::Center)
@@ -581,16 +596,73 @@ impl HandBar {
             .build();
         let tabs = gtk::Button::builder().child(&count).css_classes(["wb-hb"]).tooltip_text("Tabs").build();
         tabs.update_property(&[gtk::accessible::Property::Label("Tabs")]);
-        root.append(&header.back);
-        root.append(&header.forward);
-        root.append(&new_tab);
-        root.append(&tabs);
-        root.append(&header.menu);
-        HandBar { root, new_tab, tabs, count }
+        header.row.set_spacing(2);
+        // Forward and reload are in the menu there.
+        header.nav.remove(&header.forward);
+        header.nav.remove(&header.reload);
+        header.end.insert_child_after(&tabs, header.menu.prev_sibling().as_ref());
+        let shield = header.shield.button();
+        header.end.remove(shield);
+        shield.set_halign(gtk::Align::End);
+        header.address.over.add_overlay(shield);
+        header.loading.set_valign(gtk::Align::Start);
+        // While the address is typed it has the bar to itself.
+        let (nav, end, s) = (header.nav.clone(), header.end.clone(), shield.clone());
+        header.address.on_edit.replace(Some(Box::new(move |on| {
+            nav.set_visible(!on);
+            end.set_visible(!on);
+            s.set_visible(!on);
+        })));
+
+        let page = page.as_ref().clone();
+        let bar = gtk::Revealer::builder()
+            .child(&header.root)
+            .transition_type(gtk::RevealerTransitionType::SlideUp)
+            .transition_duration(200)
+            .reveal_child(true)
+            .valign(gtk::Align::End)
+            .build();
+        let root = gtk::Overlay::builder().child(&page).vexpand(true).build();
+        root.add_overlay(&bar);
+        // The page is laid out once for each, not at every step on the way.
+        let p = page.downgrade();
+        let fit = move |bar: &gtk::Revealer| {
+            let Some(p) = p.upgrade() else { return };
+            let high = bar.child().map_or(0, |c| c.measure(gtk::Orientation::Vertical, -1).1);
+            let on = bar.reveals_child() && bar.is_child_revealed();
+            p.set_margin_bottom(if on { high } else { 0 });
+        };
+        bar.connect_child_revealed_notify(fit.clone());
+        bar.connect_reveal_child_notify(fit.clone());
+        // Its height is known once it's on the screen, in the phone's style.
+        bar.connect_map(fit.clone());
+        // A sign-in's code makes it higher.
+        let b = bar.downgrade();
+        header.code.root.connect_visible_notify(move |_| {
+            if let Some(b) = b.upgrade() {
+                fit(&b);
+            }
+        });
+        HandBar { root, tabs, count, bar, page }
     }
 
     pub fn sync(&self, tabs: i32) {
         self.count.set_label(&tabs.to_string());
+    }
+
+    /// There, or out of the way.
+    pub fn show(&self, on: bool) {
+        self.bar.set_reveal_child(on);
+    }
+
+    /// A page's video fills the screen.
+    pub fn fill(&self, on: bool) {
+        self.bar.set_visible(!on);
+        if on {
+            self.page.set_margin_bottom(0);
+        } else {
+            self.bar.notify("reveal-child");
+        }
     }
 }
 
@@ -609,6 +681,7 @@ pub(super) struct Header {
     pub controls: gtk::WindowControls,
     /// A GitHub sign-in's code, under it.
     pub code: CodeBar,
+    row: gtk::Box,
     /// Back, forward and reload; the downloads, the shield and the menu.
     nav: gtk::Box,
     end: gtk::Box,
@@ -668,7 +741,7 @@ impl Header {
         column.append(&overlay);
         column.append(&code.root);
         let root = gtk::WindowHandle::builder().child(&column).build();
-        Header { root, back, forward, reload, address, downloads, shield, menu, loading, controls, code, nav, end }
+        Header { root, back, forward, reload, address, downloads, shield, menu, loading, controls, code, row, nav, end }
     }
 
     /// Only its name and the window's buttons (`on`: a browser that only

@@ -9,7 +9,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use wad_gtk::{Icon, clock};
 
-use crate::drag::drag;
+use crate::drag::{drag, sheet};
 use crate::look::{col, label, plain, row};
 use crate::phone::Phone;
 use crate::stage::Pos;
@@ -82,11 +82,16 @@ impl Slider {
         scale.update_property(&[gtk::accessible::Property::Label(name)]);
         let moved: Rc<Cell<i64>> = Rc::default();
         let m = moved.clone();
+        let f = Rc::new(f);
+        let g = f.clone();
         scale.connect_change_value(move |_, _, v| {
             m.set(glib::monotonic_time());
-            f(v.clamp(0.0, 1.0));
+            g(v.clamp(0.0, 1.0));
             glib::Propagation::Proceed
         });
+        // A finger slides it along from where it is, or taps where it should
+        // be; one that goes up or down isn't for it.
+        scale.set_can_target(false);
         let icon = Icon::new(icon, 20);
         icon.set_halign(gtk::Align::Start);
         icon.set_valign(gtk::Align::Center);
@@ -94,6 +99,43 @@ impl Slider {
         icon.set_can_target(false);
         let widget = gtk::Overlay::builder().child(&scale).build();
         widget.add_overlay(&icon);
+        let (on, v0) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0.0)));
+        let to = {
+            let (s, m) = (scale.clone(), moved.clone());
+            move |v: f64| {
+                let v = v.clamp(0.0, 1.0);
+                m.set(glib::monotonic_time());
+                s.set_value(v);
+                f(v);
+            }
+        };
+        let (s, o, v, to2) = (scale.clone(), on.clone(), v0.clone(), to.clone());
+        let (s0, o0, v00) = (scale.clone(), on.clone(), v0);
+        let wide = move || f64::from(s0.width().max(1));
+        let wide2 = wide.clone();
+        drag(
+            &widget,
+            gtk::PropagationPhase::Bubble,
+            move |_, _| {
+                o0.set(false);
+                v00.set(s.value());
+                true
+            },
+            move |d| {
+                if !on.get() && d.dx.abs() > 5.0 && d.dx.abs() > d.dy.abs() {
+                    on.set(true);
+                }
+                if on.get() {
+                    to(v.get() + d.dx / wide());
+                }
+                on.get()
+            },
+            move |d, whole| {
+                if whole && !o.get() && d.dx.hypot(d.dy) < 6.0 {
+                    to2(d.x / wide2());
+                }
+            },
+        );
         Self { widget, scale, icon, moved }
     }
 
@@ -272,13 +314,22 @@ impl Shade {
         let none = label("No notifications", "mut strong");
         none.set_margin_top(34);
         let notes = col(8, "");
-        notes.set_margin_bottom(46);
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::External)
-            .vexpand(true)
+            .propagate_natural_height(true)
             .child(&notes)
             .build();
+        // Room under a long list, too, to push it all up by.
+        let grip = row(0, "handle");
+        grip.set_halign(gtk::Align::Center);
+        grip.set_valign(gtk::Align::End);
+        let foot = col(0, "");
+        foot.set_vexpand(true);
+        foot.set_size_request(-1, 72);
+        grip.set_vexpand(true);
+        grip.set_margin_bottom(38);
+        foot.append(&grip);
         for w in [
             top.upcast_ref::<gtk::Widget>(),
             grid.upcast_ref(),
@@ -287,39 +338,24 @@ impl Shade {
             head.upcast_ref(),
             none.upcast_ref(),
             scroll.upcast_ref(),
+            foot.upcast_ref(),
         ] {
             body.append(w);
         }
         widget.append(&body);
-        let (a, b, c) = (me.clone(), me.clone(), me.clone());
-        let on = Rc::new(Cell::new(false));
-        let (o0, o1) = (on.clone(), on.clone());
-        drag(
+        let (a, b) = (me.clone(), me.clone());
+        sheet(
             &widget,
-            gtk::PropagationPhase::Capture,
-            move |_, y| {
-                o0.set(false);
-                // A list that's longer than its room scrolls.
-                a.upgrade().is_some_and(|me| {
-                    let v = me.shade.scroll.vadjustment();
-                    let long = v.upper() > v.page_size() + 1.0;
-                    !(long && me.spot(&me.shade.scroll).is_some_and(|s| y > s.y && y < s.y + s.h))
-                })
-            },
-            move |d| {
-                if d.dy < -12.0 && d.dy.abs() > d.dx.abs() {
-                    o1.set(true);
+            &scroll,
+            -1.0,
+            move |y| {
+                if let Some(me) = a.upgrade().filter(|me| me.shade.is_on()) {
+                    me.root.set(&me.shade.widget, Pos { y, ..Pos::FULL });
                 }
-                if let Some(me) = b.upgrade().filter(|_| o1.get()) {
-                    me.root.set(&me.shade.widget, Pos { y: d.dy.min(0.0), ..Pos::FULL });
-                }
-                o1.get()
             },
-            move |d, _| {
-                if let Some(me) = c.upgrade()
-                    && on.get()
-                {
-                    me.shade.let_go(&me, d.dy > -90.0 && d.vy > -0.4);
+            move |gone| {
+                if let Some(me) = b.upgrade().filter(|me| me.shade.is_on()) {
+                    me.shade.let_go(&me, !gone);
                 }
             },
         );
