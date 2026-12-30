@@ -1,0 +1,24 @@
+#!/bin/bash
+# After a new phone's first start (Settings' setup.rs): what only root may do.
+# The phone's name, for its hostname and for wadd, and the end of the setup.
+set -euo pipefail
+dir="${WADOS_SETUP:-/var/lib/wados-phone/setup}" etc="${WADOS_ETC:-/etc}"
+[[ -e "${dir}/done" ]] || exit 0
+# What the person typed: one line, no control characters, 32 at most.
+name="$(head -c 400 "${dir}/name" 2> /dev/null | head -n1 | LC_ALL=C.UTF-8 sed 's/[[:cntrl:]"\\]//g; s/^ *//; s/ *$//' | LC_ALL=C.UTF-8 cut -c1-32 || true)"
+[[ -n "${name}" ]] || name="Moto G Play"
+host="$(iconv -f UTF-8 -t ASCII//TRANSLIT <<< "${name}" 2> /dev/null | tr 'A-Z' 'a-z' | sed "s/'//g; s/[^a-z0-9]\{1,\}/-/g; s/^-*//; s/-*\$//" || true)"
+[[ -n "${host}" ]] || host=wados-phone
+if [[ ! -e "${etc}/wados/wadd.toml" ]]; then
+    mkdir -p "${etc}/wados"
+    # Two phones may have one name; the account knows them apart by their id.
+    printf '[machine]\nid = "%s-%s"\nname = "%s"\n' "${host}" "$(head -c 6 "${etc}/machine-id")" "${name}" > "${etc}/wados/wadd.toml.new"
+    chmod 644 "${etc}/wados/wadd.toml.new"; mv "${etc}/wados/wadd.toml.new" "${etc}/wados/wadd.toml"
+fi
+if [[ -z "${WADOS_ETC:-}" ]]; then
+    restorecon -F /etc/wados/wadd.toml || true
+    hostnamectl set-hostname --pretty "${name}"; hostnamectl set-hostname --static "${host}"
+    systemctl try-restart wadd.service || true
+fi
+rm -rf "${dir:?}"
+echo "set up: ${host}"

@@ -26,7 +26,7 @@ bootc install to-filesystem --skip-fetch-check --bootloader none \
     --root-mount-spec "UUID=${UUID}" --karg rootflags=noatime --skip-finalize /run/target
 var="$(find /run/target/ostree/deploy -mindepth 2 -maxdepth 2 -name var -type d | head -n1)"
 [[ -n "${var}" ]]
-tar -xf /dev/vdc -C "${var}"
+tar -xf /dev/vdc -C "${var}"; mkdir -p "${var}/lib" "${var}/home"
 setfiles -F -r "${var%/var}" /etc/selinux/targeted/contexts/files/file_contexts "${var}/lib" "${var}/home"
 echo "entries:"; cat /run/target/boot/loader/entries/*.conf
 df -h /run/target | tail -n1

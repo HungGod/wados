@@ -1,0 +1,9 @@
+[Unit]
+Description=Wait for a new phone's setup
+ConditionPathExists=/var/lib/wados-phone/setup
+
+[Path]
+PathExists=/var/lib/wados-phone/setup/done
+
+[Install]
+WantedBy=multi-user.target

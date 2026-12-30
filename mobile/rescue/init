@@ -37,14 +37,30 @@ echo 500 > $G/configs/c.1/MaxPower
 ln -s $G/functions/ffs.adb $G/configs/c.1/
 mkdir -p /dev/usb-ffs/adb
 mount -t functionfs adb /dev/usb-ffs/adb
-( while :; do adbd >> /tmp/adbd.log 2>&1; echo "adbd exited $?" >> /tmp/adbd.log; sleep 1; done ) &
-
 i=0
-while [ $i -lt 30 ]; do
-    udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
-    [ -n "$udc" ] && [ -e /dev/usb-ffs/adb/ep1 ] && echo "$udc" > $G/UDC && break
-    i=$((i + 1)); sleep 1
-done
+while [ $i -lt 30 ]; do udc=$(ls /sys/class/udc 2>/dev/null | head -n1); [ -n "$udc" ] && break; i=$((i + 1)); sleep 1; done
+# adbd hangs when the cable goes and comes back (2026-12-30, after a wall
+# charger): once it was connected and isn't any more, it's started anew. The
+# controller goes on saying `configured` with the cable out; adbd's log tells.
+# By its full path: /sbin/adbd is a link through `..`, which leads into the
+# system that trial/start-image puts over this root.
+usb() {
+    while :; do
+        : > /tmp/adbd.log; /usr/sbin/adbd >> /tmp/adbd.log 2>&1 & pid=$!
+        i=0; while [ $i -lt 30 ] && [ ! -e /dev/usb-ffs/adb/ep1 ]; do i=$((i + 1)); sleep 1; done
+        echo "$udc" > $G/UDC
+        was=0 gone=0
+        while kill -0 $pid 2>/dev/null; do
+            if [ "$(cat /sys/class/udc/"$udc"/state)" = configured ]; then was=1 gone=0; else gone=$((gone + was)); fi
+            grep -q 'destroying transport' /tmp/adbd.log && gone=3
+            [ $gone -lt 3 ] || break
+            sleep 1
+        done
+        kill -9 $pid 2>/dev/null; wait $pid; echo "adbd: $?, cable gone: $gone" >> /tmp/usb.log
+        echo > $G/UDC; sleep 1
+    done 2>/dev/null
+}
+[ -z "$udc" ] || usb &
 say "USB ${udc:-has no controller}, storage read-only. Hold Power to leave."
 
 # Nobody came (/tmp/keep is made by the first adb command): back to Android.

@@ -21,6 +21,7 @@ mod names;
 mod notes;
 mod phone;
 mod server;
+mod setup;
 mod shade;
 mod sheets;
 mod stage;
@@ -78,6 +79,7 @@ fn start(app: &gtk::Application, windowed: bool, finger: bool) -> Result<Rc<Phon
         let scale = me.root.native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale());
         me.handle.with(|s| s.set_size(me.root.width(), me.root.height(), scale));
         me.desk.draw();
+        me.set_up();
         for s in me.spaces() {
             me.track(&s, 0.0, 0.0, false);
         }

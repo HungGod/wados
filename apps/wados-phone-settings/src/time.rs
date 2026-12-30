@@ -146,6 +146,10 @@ impl Ui {
         regions.sort_unstable();
         regions.dedup();
         let now = clock::zone();
+        if self.setup.get() {
+            let to = if now == "UTC" { "Universal time".to_owned() } else { city(&now) };
+            self.note(&format!("For the clock. It\u{2019}s set to {to} now."));
+        }
         let line = |r: &str| {
             let here = now.split_once('/').is_some_and(|(n, _)| n == r);
             let (to, under) = (r.to_owned(), if here { city(&now) } else { String::new() });
@@ -175,7 +179,7 @@ impl Ui {
         let id = id.to_owned();
         let f = self.act(move |me| {
             me.change_time("SetTimezone", (id.as_str(), false).to_variant());
-            me.go_back_to(Page::Time);
+            if me.setup.get() { me.go(Page::Name) } else { me.go_back_to(Page::Time) }
         });
         item(None, name, under, if on { End::Check } else { End::Nothing }, on, f).upcast()
     }

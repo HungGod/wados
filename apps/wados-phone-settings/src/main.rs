@@ -3,13 +3,15 @@
 //! disk, updates), the shell's (light, sound, wallpaper: `shell.rs`) and this
 //! person's own settings file (wad-desk).
 //!
-//!     wados-phone-settings [--page <name>]
+//!     wados-phone-settings [--page <name>] | --setup
 //!
-//! One window: a second start goes to the page it names.
+//! One window: a second start goes to the page it names. `--setup` is a new
+//! phone's first start (`setup.rs`).
 
 mod own;
 mod pin;
 mod radio;
+mod setup;
 mod shell;
 mod system;
 mod time;
@@ -29,8 +31,9 @@ const APP_ID: &str = "io.wados.Settings";
 fn parse(args: &[String]) -> Result<Option<Page>, String> {
     match args {
         [] => Ok(None),
+        [a] if a == "--setup" => Ok(Some(Page::Hello)),
         [a, name] if a == "--page" => Page::named(name).map(Some).ok_or_else(|| format!("there's no page {name}")),
-        [a, ..] => Err(format!("{a}? It takes --page <name>")),
+        [a, ..] => Err(format!("{a}? It takes --page <name>, or --setup")),
     }
 }
 
@@ -55,6 +58,7 @@ fn main() -> glib::ExitCode {
         let args: Vec<String> = cmd.arguments().iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
         let ui = ui.get_or_init(|| Ui::new(app));
         match parse(&args) {
+            Ok(Some(Page::Hello)) => ui.set_up(),
             Ok(Some(p)) => ui.go(p),
             Ok(None) => {}
             Err(e) => {
@@ -77,6 +81,8 @@ mod tests {
         let a = |s: &str| parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
         assert_eq!(a(""), Ok(None));
         assert_eq!(a("--page wifi"), Ok(Some(Page::Wifi)));
+        assert_eq!(a("--setup"), Ok(Some(Page::Hello)));
+        assert!(a("--page hello").is_err(), "the first start isn't a page of Settings");
         assert!(a("--page").is_err() && a("--page nowhere").is_err() && a("wifi").is_err());
     }
 }

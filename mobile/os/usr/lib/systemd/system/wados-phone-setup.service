@@ -1,0 +1,6 @@
+[Unit]
+Description=Finish a new phone's setup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/wados-phone/setup-done

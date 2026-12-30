@@ -1,0 +1,12 @@
+#!/bin/bash
+# The base every wadspace on a phone runs on, left by the install as an
+# archive: into root's Podman, once.
+set -euo pipefail
+f=/var/lib/wados-phone/base/wadspace-base.tar
+if ! podman image exists localhost/wados-base:44; then
+    podman load -q -i "${f}"
+    podman tag localhost/wados-phone-base:44 localhost/wados-base:44
+    podman untag localhost/wados-base:44 localhost/wados-phone-base:44
+fi
+sync
+rm -rf /var/lib/wados-phone/base

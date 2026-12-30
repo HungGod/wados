@@ -339,7 +339,8 @@ impl Lock {
 
     /// Locks it, at once.
     pub fn lock(&self, me: &Rc<Phone>) {
-        if self.never || self.on.replace(true) {
+        // Before its first PIN there's nothing to lock it with.
+        if self.never || me.setup.get() || self.on.replace(true) {
             return self.draw();
         }
         me.put_away();

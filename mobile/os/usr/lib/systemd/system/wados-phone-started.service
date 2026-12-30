@@ -1,0 +1,15 @@
+[Unit]
+Description=Tell the boot stage this system starts
+# From early on and through a rescue shell: that's when it's needed.
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+RequiresMountsFor=/var/lib/wados-phone
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/wados-phone/started
+
+[Install]
+WantedBy=sysinit.target

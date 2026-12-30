@@ -11,12 +11,13 @@
 #   mobile/scripts/vm.sh stop
 #
 # Env: IMAGE (localhost/wados-phone:latest), SIZE of the filesystem (8G; for the
-# phone, exactly its userdata's: nothing grows it), CPUS (6), MEM (3584 MB, about the phone's).
+# phone, exactly its userdata's: nothing grows it), CPUS (6), MEM (3584 MB, about the phone's),
+# VM_DIR (out/vm), BARE=1: nobody's account in it (scripts/install.sh).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 CACHE="${WADOS_MOBILE_CACHE:-${HOME}/.cache/wados-mobile}"
 IMAGE="${IMAGE:-localhost/wados-phone:latest}" SIZE="${SIZE:-8G}" CPUS="${CPUS:-6}" MEM="${MEM:-3584}"
-VM="${CACHE}/out/vm" BUILDER=localhost/wados-phone-vm:44
+VM="${VM_DIR:-${CACHE}/out/vm}" BUILDER=localhost/wados-phone-vm:44
 die() { echo "vm.sh: $*" >&2; exit 1; }
 machine() { # name, then qemu's arguments
     local name="$1"; shift
@@ -29,7 +30,16 @@ install_image() {
     podman image exists "${BUILDER}" || podman build -q --platform linux/amd64 -t "${BUILDER}" "${HERE}/vm" > /dev/null
     [[ "$(podman image inspect --format '{{.Architecture}}' "${IMAGE}")" == arm64 ]] || die "${IMAGE} isn't an arm64 image"
     rm -rf "${VM:?}"; mkdir -p "${VM}/files"
-    # A test person (password 1234) with a key, in this machine only.
+    [[ -n "${BARE:-}" ]] && tar -cf "${VM}/provision.tar" -T /dev/null || test_person
+    echo "${TARGET:-ghcr.io/hunggod/wados-phone:latest}" > "${VM}/files/target-imgref"
+    skopeo copy -q "containers-storage:${IMAGE}" "oci:${VM}/files/oci:phone"
+    installer_disk
+    rm -rf "${VM}/files"
+    run_install
+}
+
+# A test person (password 1234) with a key, in this machine only.
+test_person() {
     local v="${VM}/var" h="${VM}/home"; mkdir -p "${v}/lib/wados/provision" "${h}/home/tester/.ssh"
     chmod 700 "${h}/home/tester" "${h}/home/tester/.ssh" "${v}/lib/wados/provision"; chmod 711 "${v}/lib/wados"
     ssh-keygen -q -t ed25519 -N '' -C wados-vm -f "${VM}/key"
@@ -38,8 +48,9 @@ install_image() {
     echo wados-vm > "${v}/lib/wados/provision/hostname"
     tar -C "${v}" --owner=0 --group=0 -cf "${VM}/provision.tar" .
     tar -C "${h}" --owner=1000 --group=1000 -rf "${VM}/provision.tar" home/tester
-    echo "${TARGET:-ghcr.io/hunggod/wados-phone:latest}" > "${VM}/files/target-imgref"
-    skopeo copy -q "containers-storage:${IMAGE}" "oci:${VM}/files/oci:phone"
+}
+
+installer_disk() {
     # The installing machine's root is the image itself.
     podman unshare bash -euo pipefail -c '
         m="$(podman image mount "$1")"; trap "podman image unmount $1 > /dev/null" EXIT
@@ -49,8 +60,6 @@ install_image() {
             printf \"write /src/install install\nset_inode_field install mode 0100755\n\" | debugfs -w -f - /vm/installer.img > /dev/null 2>&1
             debugfs -R \"stat install\" /vm/installer.img 2> /dev/null | grep -q \"Mode:  0755\"
             mkfs.ext4 -q -F -b 4096 -m 0 -d /vm/files /vm/files.img 6G"' _ "${IMAGE}" "${VM}" "${HERE}" "${BUILDER}"
-    rm -rf "${VM}/files"
-    run_install
 }
 
 run_install() {
@@ -106,5 +115,5 @@ case "${1:-}" in
     update) update ;;
     ssh) shift; in_vm "$@" ;;
     stop) podman rm -f -t 2 wados-phone-vm ;;
-    *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

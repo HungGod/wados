@@ -2,8 +2,11 @@
 # The whole OS image on the phone, from RAM: it writes nothing to the phone's
 # storage, and a restart brings Android back. Someone has to be at the phone.
 #   ram.sh start    Android or fastboot to WadOS (person: tester, PIN 1234)
+#   ram.sh small     only the small root, with adb (scripts/install.sh works from there)
 #   ram.sh wadspace  gives the started system the base its wadspaces run on (build.sh wadspace-store)
 #   ram.sh run …    runs a command in it, as root
+#   ram.sh charge faults|watch|log  the charger, with someone at the phone (trial/charge-test)
+#   ram.sh where     notes its Wi-Fi address: `run` and `charge log` go there when the cable is out
 #   ram.sh log       its journal and what crashed, into private/logs
 #   ram.sh vm       the same start in the virtual machine, without the phone
 # The Wi-Fi in private/wifi.txt and the phone's own firmware go only to its RAM.
@@ -12,7 +15,18 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 cache="${WADOS_MOBILE_CACHE:-${HOME}/.cache/wados-mobile}"; serial="$(cat "${cache}/usb-serial")"
 private="${WADOS_MOBILE_PRIVATE:-${HOME}/.local/share/wados-mobile/private}"
 on() { timeout "${T:-20}" adb -s "${serial}" shell "$@" < /dev/null; }
-run() { on "/bin/busybox nsenter -t 1 -m -u -i -n -p -r -w /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/root TERM=dumb bash -c $(printf %q "$*")"; }
+inside() { on "/bin/busybox nsenter -t 1 -m -u -i -n -p -r -w /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/root TERM=dumb bash -c $(printf %q "$*")"; }
+# By the cable, else by Wi-Fi: it says where it is when it starts (`ram.sh where`).
+run() {
+    if [[ "$(timeout 5 adb -s "${serial}" get-state 2> /dev/null)" == device ]]; then inside "$@"; return; fi
+    [[ -s "${cache}/ram-address" ]] || { echo "no phone on the cable, and no address of it" >&2; return 1; }
+    timeout "${T:-20}" ssh -i "${private}/ssh/phone" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=8 \
+        "tester@$(cat "${cache}/ram-address")" "echo 1234 | sudo -S -p '' bash -c $(printf %q "$*")"
+}
+where() {
+    inside "ip -4 -o addr show scope global | sed -n 's/.*wlan[0-9]* *inet \\([0-9.]*\\).*/\\1/p' | head -n1" | tr -d '\r' > "${cache}/ram-address"
+    [[ -s "${cache}/ram-address" ]] || { echo "it isn't on the Wi-Fi" >&2; return 1; }
+}
 
 # What goes in /var: the first boot's files (host/usr/libexec/wados/provision).
 make_var() { # folder, with the phone's own things?
@@ -26,20 +40,29 @@ make_var() { # folder, with the phone's own things?
     if [[ "$2" == yes ]]; then
         tar -I zstd -xf "${private}/${serial}/firmware.tar.zst" -C "$1" ./usr/lib/firmware
         cp -r "$1/usr/lib/firmware/." "${v}/lib/wados-phone/firmware/"
-        if [[ -s "${private}/wifi.txt" ]]; then
-            { IFS= read -r ssid; IFS= read -r psk || true; } < "${private}/wifi.txt"
-            # As bytes: a name may hold what a keyfile gives a meaning to.
-            printf '[connection]\nid=home\ntype=wifi\n\n[wifi]\nssid=%s\n\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n' \
-                "$(printf %s "${ssid}" | od -An -v -tu1 | tr -s ' \n' ';' | sed 's/^;//; s/;*$/;/')" "${psk//\\/\\\\}" > "${p}/nm/home.nmconnection"
-        fi
+        wifi "${p}/nm/home.nmconnection"
     fi
-    tar -C "${v}" --owner=0 --group=0 -czf "$1/var.tar.gz" .
+    # This computer's key, to reach it by Wi-Fi while the cable is out.
+    local k="${private}/ssh/phone" h="$1/home/home/tester"; mkdir -p "${h}/.ssh"; chmod 700 "${h}" "${h}/.ssh"
+    [[ "$2" != yes || ! -f "${k}.pub" ]] || install -m 600 "${k}.pub" "${h}/.ssh/authorized_keys"
+    tar -C "${v}" --owner=0 --group=0 -cf "$1/var.tar" .; tar -C "$1/home" --owner=1000 --group=1000 -rf "$1/var.tar" home/tester
+    gzip "$1/var.tar"
 }
 
-start() {
-    # In this computer's RAM, never on its disk: it has the Wi-Fi password.
-    local sum; t="$(mktemp -d /dev/shm/wados-ram.XXXXXX)"; trap 'rm -rf "${t:?}"' EXIT; umask 077
-    make_var "${t}" yes
+# The network in private/wifi.txt, for NetworkManager.
+wifi() { # file
+    local ssid psk; [[ -s "${private}/wifi.txt" ]] || return 0
+    { IFS= read -r ssid; IFS= read -r psk || true; } < "${private}/wifi.txt"
+    # As bytes: a name may hold what a keyfile gives a meaning to.
+    printf '[connection]\nid=home\ntype=wifi\n\n[wifi]\nssid=%s\n\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n' \
+        "$(printf %s "${ssid}" | od -An -v -tu1 | tr -s ' \n' ';' | sed 's/^;//; s/;*$/;/')" "${psk//\\/\\\\}" > "$1"
+}
+
+# The small root, with every disk read-only.
+small() {
+    # There already, with nothing started from it.
+    [[ "$(T=5 on 'uname -r; ls /tmp/next /tmp/n 2> /dev/null; [ -e /new ] && echo started; touch /tmp/keep' 2> /dev/null || true)" != *wados-phone ]] || {
+        on 'grep -q " /ram " /proc/mounts || { mkdir -p /ram; mount -t tmpfs -o size=2g ram /ram; }; for d in /dev/sd*; do blockdev --setro $d; done'; return; }
     [[ "$(timeout 5 fastboot devices)" == *"${serial}"* ]] || timeout 20 adb -s "${serial}" reboot bootloader
     for _ in $(seq 30); do [[ "$(timeout 5 fastboot devices)" == *"${serial}"* ]] && break; sleep 1; done
     timeout 40 fastboot -s "${serial}" boot "${cache}/out/ram.img" 2>&1 | grep -v "${serial}"
@@ -50,6 +73,13 @@ start() {
     done
     [[ -n "${ok}" ]] || { echo "no answer: what's on the screen?" >&2; exit 1; }
     on 'mkdir -p /ram; mount -t tmpfs -o size=2g ram /ram; for d in /dev/sd*; do blockdev --setro $d; done'
+}
+
+start() {
+    # In this computer's RAM, never on its disk: it has the Wi-Fi password.
+    local sum; t="$(mktemp -d /dev/shm/wados-ram.XXXXXX)"; trap 'rm -rf "${t:?}"' EXIT; umask 077
+    make_var "${t}" yes
+    small
     echo "sending the image $(date +%T)"
     timeout 120 adb -s "${serial}" push "${cache}/out/phone.erofs" "${t}/var.tar.gz" "${here}/trial/start-image" /ram/ > /dev/null
     sum="$(cat "${cache}/out/phone.erofs" "${t}/var.tar.gz" | sha256sum | cut -c1-64)"
@@ -77,6 +107,23 @@ wadspace() {
         systemctl start podman.socket; systemctl try-restart wadd; podman images"
 }
 
+charge() {
+    case "$1" in
+        faults | watch)
+            [[ "$(run 'grep -c " /sysroot " /proc/mounts || true; uname -r')" == 0* ]] || { echo "only when it's started from RAM" >&2; exit 1; }
+            timeout 20 adb -s "${serial}" push "${here}/trial/charge-test" /ram/ > /dev/null
+            # In a unit of its own: it goes on, and ends by itself, without this computer.
+            on 'cp /ram/charge-test /bin/busybox /proc/1/root/run/; chmod 755 /proc/1/root/run/charge-test /proc/1/root/run/busybox'
+            run "systemctl reset-failed charge-test 2> /dev/null; systemd-run -q --unit=charge-test bash /run/charge-test $1 && sleep 3; systemctl is-active charge-test"
+            [[ "$1" == watch ]] || { sleep 175; charge log; } ;;
+        log)
+            run 'journalctl -b -u charge-test --no-pager -o cat | tail -n 40; echo; tail -n 3 /var/log/charge.csv 2> /dev/null; true'
+            mkdir -p "${private}/logs"; run 'cat /var/log/charge.csv 2> /dev/null || true' > "${private}/logs/charge-$(date +%Y%m%d-%H%M).csv" ;;
+        stop) run 'systemctl stop charge-test' ;;
+        *) echo "faults, watch, log or stop?" >&2; exit 2 ;;
+    esac
+}
+
 # The Wi-Fi's name may be in it: it stays with the private things.
 log() {
     local f; mkdir -p "${private}/logs"; f="${private}/logs/$(date +%Y%m%d-%H%M%S).txt"; umask 077
@@ -102,9 +149,13 @@ vm() {
 
 case "${1:-}" in
     start) start ;;
+    small) small ;;
+    wifi) umask 077; wifi "${2:?a file}" ;;
     run) shift; run "$@" ;;
     wadspace) wadspace ;;
     log) log ;;
+    where) where ;;
+    charge) charge "${2:-}" ;;
     vm) vm ;;
-    *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

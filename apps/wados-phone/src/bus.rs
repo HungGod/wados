@@ -21,6 +21,7 @@ const XML: &str = r#"<node><interface name="io.wados.Shell">
 <method name="About"><arg direction="in" type="s" name="wadspace"/></method>
 <method name="Edit"><arg direction="in" type="s" name="wadspace"/></method>
 <method name="Restart"/>
+<method name="SetUp"/>
 <method name="Get"><arg direction="out" type="a{sv}" name="all"/></method>
 <method name="Set"><arg direction="in" type="s" name="what"/><arg direction="in" type="v" name="to"/></method>
 <signal name="Changed"/>
@@ -104,6 +105,10 @@ fn answer(me: &Rc<Phone>, method: &str, args: &glib::Variant) -> Result<Option<g
         let what = args.child_value(0).get::<String>().ok_or_else(|| bad(method))?;
         let to = args.child_value(1).as_variant().ok_or_else(|| bad(method))?;
         return set(me, &what, &to).map(|()| None);
+    }
+    if method == "SetUp" {
+        me.is_set_up();
+        return Ok(None);
     }
     if method == "Restart" {
         me.turn_off(true);

@@ -1,0 +1,41 @@
+#!/bin/bash
+# Says that this system started, for the boot stage (mobile/boot/start): it
+# tries one that never has three times, then starts the one before it.
+# A new system that isn't up after five minutes is restarted, if there's an
+# older one to go back to.
+#   /var/lib/wados-phone/start/good   the systems that came up, one a line
+#   /var/lib/wados-phone/start/tries  the one being tried, and how often
+set -uo pipefail
+dir="${WADOS_START:-/var/lib/wados-phone/start}" sysroot="${WADOS_SYSROOT:-/sysroot}"
+wait="${WADOS_WAIT:-300}" settle="${WADOS_SETTLE:-20}"
+of="$(grep -oP '(^| )ostree=\K\S+' "${WADOS_CMDLINE:-/proc/cmdline}")" || exit 0   # from RAM
+me="$(basename "$(readlink "${sysroot}${of}")")"
+[[ -n "${me}" ]] || { echo "which system is this? ${of}" >&2; exit 1; }
+mkdir -p "${dir}"
+grep -qxF "${me}" "${dir}/good" 2> /dev/null && exit 0
+
+shell() { pgrep -x wados-phone | head -n1; }
+up() {
+    # One at a time: asked for both, it's content with either.
+    systemctl is-active -q wadd.service && systemctl is-active -q greetd.service || return 1
+    # The virtual phone (scripts/vm.sh) has no screen for the shell.
+    grep -qs linux,dummy-virt /proc/device-tree/compatible && return 0
+    # The same shell for a while, not one that ends and starts again.
+    local a; a="$(shell)"; [[ -n "${a}" ]] || return 1
+    sleep "${settle}"; [[ "$(shell)" == "${a}" ]]
+}
+while ((SECONDS < wait)); do
+    if up; then
+        { tail -n 5 "${dir}/good" 2> /dev/null; echo "${me}"; } > "${dir}/good.new"
+        sync "${dir}/good.new"; mv "${dir}/good.new" "${dir}/good"; rm -f "${dir}/tries"; sync "${dir}"
+        echo "${me} came up"; exit 0
+    fi
+    sleep 5
+done
+entries=("${sysroot}"/boot/loader/entries/*.conf)
+if ((${#entries[@]} > 1)); then
+    echo "${me} isn't up after ${wait} s: starting again" >&2
+    systemctl reboot
+else
+    echo "${me} isn't up after ${wait} s, and there's no older one" >&2; exit 1
+fi

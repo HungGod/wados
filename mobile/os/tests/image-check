@@ -20,9 +20,12 @@ m="/usr/lib/modules/$(ls /usr/lib/modules)"
 for d in chipone_icnl9916 ath10k_snoc qcom_q6v5_pas rmtfs_mem qrtr_smd snd_soc_aw88261 bq25890_charger; do
     modinfo -b / -k "${m##*/}" "${d}" > /dev/null 2>&1 || no "no module ${d}"
 done
+grep -rq '"rd.emergency=reboot"' /usr/lib/bootc/kargs.d || no "a failed start waits for ever"
 grep -rq '"androidboot.slot_suffix' /usr/lib/bootc/kargs.d && no "ostree won't start with androidboot.slot_suffix"
-# Charging stays off until it's tested.
-modprobe -S "${m##*/}" -n -v bq25890_charger 2>&1 | grep -q '^install /usr/bin/false' || no "the charger's driver can load"
+# The charger's driver loads by itself, and it's ours, that follows the battery's
+# temperature: nothing else charges an installed phone.
+modprobe -S "${m##*/}" -n -v "of:NchargerT(null)Csouthchip,sc89890h" 2>&1 | grep -q '^insmod .*bq25890_charger' || no "the charger's driver doesn't load by itself"
+modinfo -b / -k "${m##*/}" -p bq25890_charger | grep -q '^guard_test_temp:' || no "the charger's driver isn't the guarded one"
 [[ "$(systemctl cat rmtfs.service | grep '^ExecStart=.' | tail -n1)" == "ExecStart=/usr/bin/rmtfs -o /var/lib/rmtfs -s" ]] \
     || no "rmtfs doesn't serve the copies"
 for u in rmtfs-dir tqftpserv-populate-readwrite; do
@@ -30,14 +33,15 @@ for u in rmtfs-dir tqftpserv-populate-readwrite; do
 done
 units="$(systemd-analyze verify --man=no rmtfs.service tqftpserv.service greetd.service wadd.service wados-provision.service \
     wados-phone-modem-data.service wados-phone-radio.service wados-phone-touch.service wados-phone-usb.service \
-    wados-phone-bluetooth@hci0.service 2>&1)"
+    wados-phone-bluetooth@hci0.service wados-phone-started.service wados-phone-setup.path wados-phone-setup.service \
+    wados-phone-base.service 2>&1)"
 grep -E 'wados|rmtfs|tqftp|greetd' <<< "${units}" && no "units"
 udevadm verify /usr/lib/udev/rules.d/{90,99-zz}-wados-phone*.rules > /dev/null || no "udev rules"
 for f in /usr/lib/firmware/qcom/a610_zap.mbn* /usr/lib/firmware/qcom/a630_sqe.fw* /usr/lib/firmware/qcom/a610_sqe.fw*; do ls "${f}" 2> /dev/null; done
 [[ -s /usr/lib/firmware/qcom/sm6225/Moto-G-Play-2024-tplg.bin ]] || no "no sound graph"
 # The session: our shell on labwc, and nothing of Phosh's or GNOME's.
 [[ "$(readlink -f /usr/libexec/wados/session)" == /usr/libexec/wados-phone/session ]] || no "the session isn't the phone's"
-for f in session shell; do bash -n "/usr/libexec/wados-phone/${f}" && [[ -x "/usr/libexec/wados-phone/${f}" ]] || no "${f}"; done
+for f in session shell started setup-done load-base; do bash -n "/usr/libexec/wados-phone/${f}" && [[ -x "/usr/libexec/wados-phone/${f}" ]] || no "${f}"; done
 [[ -s /usr/share/wados-phone/labwc/rc.xml ]] || no "no labwc config for the phone"
 command -v jq > /dev/null || no "no jq: the shell's script can't choose the screen's mode"
 [[ -s /usr/share/zoneinfo/zone1970.tab ]] || no "no list of time zones"

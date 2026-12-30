@@ -322,7 +322,7 @@ index 8f2cd307e..bad921f04 100644
  	return 0;
  }
  
-@@ -1873,9 +2095,14 @@ static void bq25890_remove(struct i2c_client *client)
+@@ -1873,9 +2095,17 @@ static void bq25890_remove(struct i2c_client *client)
  		cancel_work_sync(&bq->usb_work);
  	}
  
@@ -332,12 +332,15 @@ index 8f2cd307e..bad921f04 100644
  	if (!bq->skip_reset) {
  		/* reset all registers to default values */
  		bq25890_chip_reset(bq);
-+		if (bq->num_zones)
++		/* ... and its watchdog, that would allow charging again in 40 s */
++		if (bq->num_zones) {
++			bq25890_field_write(bq, F_WD, 0);
 +			bq25890_guard_stop(bq);
++		}
  		/* ... which turns HVDCP back on, on the SC89890H */
  		bq25890_disable_hv_input(bq);
  	}
-@@ -1885,6 +2112,9 @@ static void bq25890_shutdown(struct i2c_client *client)
+@@ -1885,6 +2115,9 @@ static void bq25890_shutdown(struct i2c_client *client)
  {
  	struct bq25890_device *bq = i2c_get_clientdata(client);
  
@@ -347,7 +350,7 @@ index 8f2cd307e..bad921f04 100644
  	/*
  	 * TODO this if + return should probably be removed, but that would
  	 * introduce a function change for boards using the usb-phy framework.
-@@ -1908,6 +2138,10 @@ static int bq25890_suspend(struct device *dev)
+@@ -1908,6 +2141,10 @@ static int bq25890_suspend(struct device *dev)
  {
  	struct bq25890_device *bq = dev_get_drvdata(dev);
  
@@ -358,7 +361,7 @@ index 8f2cd307e..bad921f04 100644
  	/*
  	 * If charger is removed, while in suspend, make sure ADC is diabled
  	 * since it consumes slightly more power.
-@@ -1939,6 +2173,9 @@ static int bq25890_resume(struct device *dev)
+@@ -1939,6 +2176,9 @@ static int bq25890_resume(struct device *dev)
  unlock:
  	mutex_unlock(&bq->lock);
  

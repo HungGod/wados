@@ -1,0 +1,13 @@
+[Unit]
+Description=Load the wadspaces' base
+ConditionPathExists=/var/lib/wados-phone/base/wadspace-base.tar
+After=greetd.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+Nice=5
+ExecStart=/usr/libexec/wados-phone/load-base
+
+[Install]
+WantedBy=multi-user.target

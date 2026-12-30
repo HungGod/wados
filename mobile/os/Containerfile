@@ -128,11 +128,14 @@ RUN set -eu; \
 RUN set -eu; \
     systemctl enable greetd.service podman.socket wadd.socket wadd.service wados-provision.service \
       bluetooth.service tailscaled.service cloudflared.service ModemManager.service \
-      rmtfs.service tqftpserv.service wados-phone-touch.service wados-phone-usb.service sshd.service; \
+      rmtfs.service tqftpserv.service wados-phone-touch.service wados-phone-usb.service sshd.service \
+      wados-phone-started.service wados-phone-setup.path wados-phone-base.service; \
     systemctl disable bootc-fetch-apply-updates.timer; \
     systemctl mask bootc-fetch-apply-updates.timer getty@tty1.service; \
     : Fedora serves the modem its own partitions, and mounts persist: neither, ever.; \
     systemctl mask rmtfs-dir.service tqftpserv-populate-readwrite.service bootloader-update.service; \
+    : The kernel does not sleep yet, and never while it charges: mobile/docs/SAFETY.md.; \
+    systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target; \
     systemctl set-default graphical.target; \
     rm -rf /var/log/dnf5.log* /var/lib/dnf /var/cache/* /run/dnf /run/selinux-policy
 

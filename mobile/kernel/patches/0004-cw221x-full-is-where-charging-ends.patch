@@ -1,0 +1,27 @@
+cw221x: full is where charging ends
+
+The gauge's profile is stock's, up to 4.5 V. We stop at 4.4 V, and there it
+said 94% (2026-12-30, on a wall charger). That's 100% now, and everything under
+it in proportion. "Full" compared a percentage with 100000, so it never came.
+
+--- a/drivers/power/supply/cw221x_battery.c
++++ b/drivers/power/supply/cw221x_battery.c
+@@ -81,7 +81,8 @@
+ 
+ #define CW_SLEEP_20MS			20
+ #define CW_SLEEP_10MS			10
+-#define CW_UI_FULL			100
++/* The gauge counts to stock's 4.5 V; charging ends at 4.4 V, where it says 94 */
++#define CW_UI_FULL			94
+ #define COMPLEMENT_CODE_U16		0x8000
+ #define CW_SLEEP_100MS			100
+ #define CW_SLEEP_200MS			200
+@@ -788,7 +789,7 @@
+ 			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_FULL;
+ 		break;
+ 	case POWER_SUPPLY_PROP_STATUS:
+-		if (cw_bat->ui_soc == 100 * 1000)
++		if (cw_bat->ui_soc >= 100 && power_supply_is_system_supplied())
+ 			val->intval = POWER_SUPPLY_STATUS_FULL;
+ 		else {
+ 			if (power_supply_is_system_supplied())

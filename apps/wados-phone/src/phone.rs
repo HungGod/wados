@@ -125,6 +125,8 @@ pub struct Phone {
     pub keys: Keys,
     pub words: Words,
     pub lock: Lock,
+    /// The first start isn't over (setup.rs).
+    pub setup: Cell<bool>,
     pub loud: Loud,
     pub notes: Rc<Notes>,
     pub sys: Rc<System>,
@@ -224,6 +226,7 @@ impl Phone {
                 keys: Keys::new(me),
                 words: Words::new(),
                 lock: Lock::new(me),
+                setup: Cell::new(crate::setup::wanted()),
                 loud: Loud::new(me),
                 notes: Rc::default(),
                 sys,
@@ -875,6 +878,7 @@ impl Phone {
         self.say_status();
         self.desk.tick();
         self.lock.draw();
+        self.set_up();
         if self.ov.is_on() && self.store.focus().is_some() {
             self.ov_draw();
         }
@@ -1269,8 +1273,9 @@ impl Phone {
         let t = self.at();
         let covered = self.covered();
         // The lock screen has the whole of it.
-        self.nav.set_can_target(!self.lock.is_on());
-        self.status.all.set_can_target(!self.lock.is_on());
+        let free = !self.lock.is_on() && !self.setup.get();
+        self.nav.set_can_target(free);
+        self.status.all.set_can_target(free);
         let w = if covered { None } else { t.window() };
         self.handle.with(|s| s.focus(w));
         let place = self.drawer.is_on() || self.words.is_on() || self.lock.is_on();

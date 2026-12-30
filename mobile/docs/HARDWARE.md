@@ -11,7 +11,7 @@
 | GPU | Adreno 610 | Yes | Verify | No |
 | Wi-Fi, Bluetooth | `icnss2`, `btpower` | WCN3988 over ath10k | Bluetooth | 2026-12-24: Wi-Fi scans, joins at 5 GHz, HTTPS (RET radio, `epa` calibration). Bluetooth no |
 | Fuel gauge | CW2217 (1-0064) | Yes, Sunwoda pack's profile | None: ours is the Sunwoda pack (SB18D96854) | 2026-12-24: level and temperature read |
-| Charger | bq2589x driver (0-006a) | SC89890H, 4.40 V, 3 A | Full charge, fast chargers, [SAFETY](SAFETY.md) | 2026-12-24: follows the battery's temperature, one-minute test |
+| Charger | bq2589x driver (0-006a) | SC89890H, 4.40 V, 3 A | Fast charging, [SAFETY](SAFETY.md) | 2026-12-30: 17% to full on a wall charger, 34 C at most |
 | USB-C controller | **AW35616 (0-0060)** | SGM7220 (0x47), which our phone doesn't bind | Extend `wusb3801` | No |
 | USB host | Stock supports it | Device only | Needs the USB-C driver and VBUS boost | No |
 | Speakers, earpiece | 2x AW882xx (1-0034, 1-0035) | AW88261 | Verify | No |

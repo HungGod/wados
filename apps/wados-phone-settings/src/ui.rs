@@ -36,6 +36,10 @@ pub enum Page {
     Storage,
     Updates,
     About,
+    /// Only at the first start (`setup.rs`).
+    Hello,
+    Name,
+    Ready,
 }
 
 impl Page {
@@ -72,7 +76,10 @@ impl Page {
     }
 
     fn title(self) -> &'static str {
-        Self::ALL.iter().find(|p| p.0 == self).map_or("", |p| p.2)
+        match self {
+            Self::Name => "Name your phone",
+            _ => Self::ALL.iter().find(|p| p.0 == self).map_or("", |p| p.2),
+        }
     }
 }
 
@@ -132,6 +139,10 @@ pub struct Ui {
     /// How far down the pages that opened this one were.
     places: RefCell<HashMap<Page, f64>>,
     pub pin: OnceCell<Rc<Pin>>,
+    /// The first start: its pages come in a row.
+    pub setup: Cell<bool>,
+    /// What the phone is to be called.
+    pub called: RefCell<String>,
     /// Whether the internet sets the clock, once that's known.
     pub ntp: Cell<Option<bool>>,
     pub zones: OnceCell<Vec<Zone>>,
@@ -165,6 +176,8 @@ impl Ui {
             start: Cell::new(None),
             places: RefCell::default(),
             pin: OnceCell::new(),
+            setup: Cell::new(false),
+            called: RefCell::default(),
             ntp: Cell::new(None),
             zones: OnceCell::new(),
             region: RefCell::default(),
@@ -290,7 +303,7 @@ impl Ui {
 
     /// Back to the page that opens this one.
     pub fn go_up(self: &Rc<Self>) {
-        self.go_back_to(self.at().up());
+        self.go_back_to(if self.setup.get() { self.before() } else { self.at().up() });
     }
 
     fn show(self: &Rc<Self>, p: Page, at: f64) {
@@ -324,7 +337,7 @@ impl Ui {
         if self.at() == Page::Pin && self.pin.get().is_some_and(|p| p.back()) {
             return;
         }
-        if self.at() != Page::Main {
+        if !matches!(self.at(), Page::Main | Page::Hello | Page::Ready) {
             self.go_up();
         }
     }
@@ -385,15 +398,27 @@ impl Ui {
     }
 
     fn draw(self: &Rc<Self>) {
-        self.f.fresh(self.start.take());
         let p = self.at();
+        let start = self.start.take();
+        // Its field keeps the keyboard whatever else is heard of.
+        if p == Page::Name && start.is_none() {
+            return;
+        }
+        self.f.fresh(start);
         let head = row(4, if p == Page::Main { "head top" } else { "head" });
         if p != Page::Main {
             head.append(&icon_button("chevron-left", "Back", self.act(Self::back)));
         }
         let region = self.region.borrow().clone();
-        head.append(&label(if p == Page::City { &region } else { p.title() }, "title"));
-        self.f.head.append(&head);
+        let title = match p {
+            Page::City => &region,
+            Page::Pin if self.setup.get() => "Lock your phone",
+            _ => p.title(),
+        };
+        head.append(&label(title, "title"));
+        if !matches!(p, Page::Hello | Page::Ready) {
+            self.f.head.append(&head);
+        }
         let own = matches!(
             p,
             Page::Wallpaper
@@ -404,6 +429,9 @@ impl Ui {
                 | Page::Time
                 | Page::Zone
                 | Page::City
+                | Page::Hello
+                | Page::Name
+                | Page::Ready
         );
         if self.state.borrow().gone && !own {
             self.note("WadOS isn\u{2019}t answering just now. It\u{2019}s asked again by itself.");
@@ -424,6 +452,12 @@ impl Ui {
             Page::Storage => self.draw_storage(),
             Page::Updates => self.draw_updates(),
             Page::About => self.draw_about(),
+            Page::Hello => self.draw_hello(),
+            Page::Name => self.draw_name(),
+            Page::Ready => self.draw_ready(),
+        }
+        if self.setup.get() {
+            self.draw_next();
         }
     }
 

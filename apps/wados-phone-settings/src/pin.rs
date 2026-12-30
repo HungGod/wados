@@ -11,7 +11,7 @@ use wad_gtk::Icon;
 use wad_pages::parts::{button, clear, col, label, plain, row, words as say};
 
 use crate::ui::{Page, Ui};
-use crate::words;
+use crate::{setup, words};
 
 const SERVICE: &str = "wados-lock";
 /// The most dots there are.
@@ -143,7 +143,14 @@ impl Pin {
     pub fn start(&self) {
         self.now.borrow_mut().clear();
         self.new.borrow_mut().clear();
-        self.to(Step::Now, "");
+        // A new phone's lock has a key of its own until there's a PIN.
+        match self.ui.upgrade().filter(|ui| ui.setup.get()).and_then(|_| setup::key()) {
+            Some(key) => {
+                self.now.replace(key);
+                self.choose("");
+            }
+            None => self.to(Step::Now, ""),
+        }
     }
 
     /// The question before, if there is one to go back to.
@@ -163,8 +170,11 @@ impl Pin {
     fn to(&self, s: Step, under: &str) {
         self.step.set(s);
         self.typed.borrow_mut().clear();
+        let first = self.ui.upgrade().is_some_and(|ui| ui.setup.get());
         self.ask.set_label(match s {
             Step::Now => "Enter your PIN",
+            Step::New if first => "Choose a PIN",
+            Step::Again if first => "Enter it again",
             Step::New => "Choose a new PIN",
             Step::Again => "Enter the new PIN again",
         });
@@ -308,6 +318,9 @@ impl Pin {
                     let Some(ui) = me.ui.upgrade() else { return };
                     // The lock screen shows as many dots from now on.
                     ui.shell.set("pin", digits, ui.bad());
+                    if ui.setup.get() {
+                        return ui.finish();
+                    }
                     me.start();
                     if ui.at() == Page::Pin {
                         ui.go_up();

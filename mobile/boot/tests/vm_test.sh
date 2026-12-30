@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The boot stage in a virtual machine, on made-up userdata: hands over to the
 # newest system, and stays in the rescue when there's none or it's damaged.
+# One that never came up is counted, and after three times the older one starts.
 # Wants build.sh phone-kernel and boot, and localhost/wados-phone-vm:44.
 set -euo pipefail
 cache="${WADOS_MOBILE_CACHE:-${HOME}/.cache/wados-mobile}"
@@ -22,9 +23,21 @@ fs() { # disk, which entries
 disk() { mkfs.ext4 -q -d /tmp/$1 /tmp/$1.fs 200M; truncate -s 204M $1.img; sgdisk -a 2048 -n 1:2048:411647 -c 1:userdata $1.img > /dev/null
     dd if=/tmp/$1.fs of=$1.img bs=1M seek=1 conv=notrunc status=none; }
 fs two "9 10"; disk two
+# As ostree has them: the entry's ostree= is a link to the system's folder.
+systems() { # disk, good, tries
+    d=/tmp/$1; s=$d/ostree/deploy/default/var/lib/wados-phone/start; mkdir -p $s
+    for v in 9 10; do
+        mkdir -p $d/ostree/boot.1.1/default/sum$v; ln -s ../../../deploy/default/deploy/c$v.0 $d/ostree/boot.1.1/default/sum$v/0
+        sed -i "s,^options ,&ostree=/ostree/boot.1/default/sum$v/0 ," $d/boot/loader.1/entries/ostree-$v.conf
+    done
+    ln -s boot.1.1 $d/ostree/boot.1; printf "$2" > $s/good; [ -z "$3" ] || echo "$3" > $s/tries
+}
+fs fresh "9 10"; systems fresh 'c9.0\n' ""; disk fresh
+fs gaveup "9 10"; systems gaveup 'c9.0\n' "c10.0 3"; disk gaveup
+fs proven "9 10"; systems proven 'c9.0\nc10.0\n' "c10.0 3"; disk proven
 fs broken 3; rm /tmp/broken/boot/ostree/x/second.cpio; disk broken
 truncate -s 204M empty.img; sgdisk -a 2048 -n 1:2048:411647 -c 1:userdata empty.img > /dev/null
-sha256sum ./*.img > before
+sha256sum $(ls ./*.img | grep -v fresh) > before
 M
 in_vm_box() { podman run --rm --timeout 100 --network none --security-opt label=disable -v "${t}:/t" localhost/wados-phone-vm:44 "$@"; }
 in_vm_box bash /t/make
@@ -40,5 +53,11 @@ run two "SECOND KERNEL: console=ttyAMA0 loglevel=1 wados.version=10" & a=$!
 run broken "its initramfs is missing" & b=$!
 run empty "no WadOS in userdata" & c=$!
 bad=0; for p in $a $b $c; do wait "${p}" || bad=1; done
+run fresh "wados.version=10" & a=$!
+run gaveup "wados.version=9" & b=$!
+run proven "wados.version=10" & c=$!
+for p in $a $b $c; do wait "${p}" || bad=1; done
 in_vm_box sh -c 'cd /t && sha256sum -c --quiet before' && echo "ok: nothing written to the disks" || bad=1
+[[ "$(in_vm_box sh -c 'dd if=/t/fresh.img of=/tmp/f bs=1M skip=1 status=none; debugfs -R "cat /ostree/deploy/default/var/lib/wados-phone/start/tries" /tmp/f 2> /dev/null')" == "c10.0 1" ]] \
+    && echo "ok: the first try is counted" || { echo "FAIL: not counted"; bad=1; }
 exit "${bad}"

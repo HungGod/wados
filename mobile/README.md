@@ -2,9 +2,9 @@
 
 WadOS on a phone: a mainline Linux kernel, Fedora bootc, and wadspaces in Podman running natively. The first phone is the Moto G Play 2024 (`fogona`, XT2413V, Snapdragon 680 / SM6225).
 
-**Status (2026-12-24): WadOS's kernel starts on the phone from RAM and runs Podman containers natively, with the display, touch, USB and Wi-Fi working.** Nothing has been flashed, and the phone is backed up. Charging follows the battery's temperature. The OS image installs, starts, updates and rolls back in a virtual machine; its boot stage and kernel start on the phone, from RAM. Next is what the first install needs. See [docs/TASKS.md](docs/TASKS.md).
+**Status (2026-12-30): all of WadOS runs on the phone from RAM: its own shell, wadspaces, WadBrowser, Wi-Fi, Bluetooth and sound.** Nothing of it is installed yet, and the phone is backed up. It charges, tested to full. Next is the first install (`scripts/install.sh`), which is tried on a virtual phone first. See [docs/TASKS.md](docs/TASKS.md).
 
-It's part of the WadSpaces repo so the phone uses the same crates as the machine. The phone's shell will be `apps/wados-phone`, a member of the same workspace.
+It's part of the WadSpaces repo so the phone uses the same crates as the machine. The phone's shell is `apps/wados-phone`, a member of the same workspace.
 
 | Path | What it is |
 |---|---|
@@ -17,6 +17,7 @@ It's part of the WadSpaces repo so the phone uses the same crates as the machine
 | `scripts/starts.sh` | Starts an image again and again, and records how each start went |
 | `os/` | The phone's OS image, its services and their tests |
 | `boot/` | The boot stage: starts the installed system, or is the rescue |
+| `install/`, `scripts/install.sh` | Puts WadOS on the phone; `install.sh vm` does it on a virtual one |
 | `vm/`, `scripts/vm.sh` | The image in a virtual arm64 machine on this computer |
 | `scripts/handover.sh` | Tries the boot stage, its handover and the watchdog on the phone, from RAM |
 | `scripts/ram.sh` | Starts the whole WadOS image on the phone from RAM, with every disk read-only; `ram.sh log` saves its journal and crashes |

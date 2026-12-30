@@ -15,10 +15,11 @@
   - [x] Wi-Fi sees networks (11), with the modem on copies of its data
   - [x] Wi-Fi joins one (5 GHz), and Podman pulls and runs an image over it
   - [x] Read the charger setup: it has no temperature protection ([SAFETY](SAFETY.md))
-  - [ ] Charging that follows the battery's temperature, before any install: works on the phone in a one-minute test; still to try are a full charge, a gauge that stops answering, and sleep
+  - [x] Charging that follows the battery's temperature, before any install: pretended temperatures, a gauge that goes away, and a charge from 17% to full on a wall charger (2026-12-30)
+  - [ ] Charging asleep (the phone doesn't sleep yet), and with the phone off and the cable in
   - [ ] **The start sometimes froze or came up dark: probably fixed, still counting.** Before: of 4 starts 1 froze (black, no USB, no crash record), 1 was dark, 1 needed a second attempt. The bootloader hands over while still drawing its splash; `kernel/patches/0002` resets the display first. After: 10 of 10 good (`scripts/starts.sh`), with the memory faults and the pixel clock warning gone. That the freeze had this cause isn't proven. `Lucid PLL latch failed` still shows
   - [x] WadOS's own programs build for arm64 unchanged (`build.sh wados`); wadd and wadsctl start under emulation
-  - [ ] Review the regulator and storage changes
+  - [x] Review the regulator and storage changes ([SAFETY](SAFETY.md), 2026-12-30)
 - [ ] **4. The image** (`os/Containerfile`, `build.sh os`): Fedora bootc arm64 with our kernel, the modem's services, wadd, and our shell on labwc (Phosh until 2026-12-29)
   - [x] Where arm64 is built: on this computer, under emulation ([TOOLS](TOOLS.md))
   - [x] The installed system's kernel (`build.sh phone-kernel`): watchdog, uinput, Bluetooth input
@@ -55,10 +56,14 @@
     - [ ] Packages for it (its ABI is `fedora44.1-phone`, so no x86_64 one is ever put on it), and a set of phone wadspaces: Web, Notes, Chat, Media, Terminal
     - [ ] Moving to a stream (`images/stream`): not on a phone yet; the base says so by having no `io.wadspaces.display` label
     - Android in a container (redroid, Waydroid) is left out for now, as asked
-  - [ ] Not in it yet: sensors and call audio (`hexagonrpcd` and `libssc` aren't in Fedora), disk encryption, falling back by itself from an update that doesn't start
+  - [ ] Not in it yet: sensors and call audio (`hexagonrpcd` and `libssc` aren't in Fedora), disk encryption
 - [ ] **5. First write: stop and ask.** Needs the backup (it stands in for stock firmware: [SAFETY](SAFETY.md)) and a tried restore. Only `userdata` and `boot_a`
   - [x] Restoring `boot_a` from the backup: read back identical, and Android starts
   - [ ] Keep the slot marked as working, or the bootloader gives up on it after 7 starts (the plan is in [SAFETY](SAFETY.md))
+  - [x] The installer (`scripts/install.sh`), all of it tried on a virtual phone, with its first start (2026-12-30)
+  - [ ] A new phone's first start: Wi-Fi, time zone, name, PIN (`apps/wados-phone-settings/src/setup.rs`), on the computer so far
+  - [x] Going back by itself from an update that doesn't start: tried on the virtual phone with one that has no wadd, three tries and back, with its data (`vm/fallback_test.sh`, 2026-12-30)
+  - [x] Charging, before the install: `ram.sh charge` (2026-12-30), and on in the image
 - [ ] **6. WadOS on it:** wadd, arm64 wadspaces, update and rollback
 - [ ] **7. Missing hardware** ([REVERSE-ENGINEERING](REVERSE-ENGINEERING.md)): USB-C, front camera, sensors, suspend, modem and SMS, GPS, calls, SAR and FM, fingerprint
 - [ ] **8. The phone's shell:** `apps/wados-phone`

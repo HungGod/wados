@@ -1,11 +1,13 @@
 #!/bin/sh
 # The boot stage's own step: finds the WadOS installed in userdata and hands
-# over to its kernel (kexec). rescue/init runs it. It writes nothing, and if
-# it returns, the phone stays in the rescue.
+# over to its kernel (kexec). rescue/init runs it. If it returns, the phone
+# stays in the rescue. It writes one thing: how often it tried a system that
+# has never come up (which one has, it says itself: wados-phone/started). After
+# three times it starts the one before.
 #   start           as below
 #   start pick N F  prints the Nth newest of entries F…, as a file name (tests)
 # Volume down held: the system before the last update. Volume up: the rescue.
-M=/mnt
+M=/mnt S=/mnt/ostree/deploy/default/var/lib/wados-phone/start
 
 # Newest first, by the entries' own `version` (ostree numbers them so).
 pick() {
@@ -23,6 +25,22 @@ find_file() {
     for f in "$M$1" "$M/boot$1"; do [ -s "$f" ] && echo "$f" && return; done
     return 1
 }
+# Which system an entry starts: the name of its folder in ostree's deploy/.
+system_of() {
+    o=$(field options "$1" | tr ' ' '\n' | sed -n 's/^ostree=//p'); [ -n "$o" ] || return 1
+    o=$(readlink "$M$o") && [ -n "$o" ] && basename "$o"
+}
+# How often the newest was tried without coming up: 0 when it did, or it's the only one.
+tried() { # its entry
+    [ -n "$(pick 2 $M/boot/loader/entries/*.conf)" ] || { echo 0; return; }
+    s=$(system_of "$1") && ! grep -qxF "$s" $S/good 2> /dev/null || { echo 0; return; }
+    c=$(sed -n "s/^$s \([0-9][0-9]*\)$/\1/p" $S/tries 2> /dev/null); echo $((${c:-0} + 1))
+}
+open() { # ro or rw
+    # noload: the journal isn't replayed. ostree makes sure what's here is whole without it.
+    if [ "$1" = rw ]; then blockdev --setrw "$dev"; mount -t ext4 "$dev" $M
+    else blockdev --setro "$dev"; mount -t ext4 -o ro,noload "$dev" $M; fi 2> /dev/null
+}
 say() { echo "wados-boot: $*" | tee -a /tmp/rescue.log > /dev/tty0; echo "wados-boot: $*" > /dev/console; }
 stop() { say "$*"; umount $M 2> /dev/null; exit 1; }
 
@@ -39,10 +57,19 @@ start() {
     done
     [ -n "$part" ] || stop "no userdata partition"
     dev=/dev/$(basename "$(dirname "$part")")
-    blockdev --setro "$dev"; mkdir -p $M
-    # noload: the journal isn't replayed. ostree makes sure what's here is whole without it.
-    mount -t ext4 -o ro,noload "$dev" $M 2> /dev/null || stop "no WadOS in userdata"
+    mkdir -p $M; open ro || stop "no WadOS in userdata"
     entry=$(pick $n $M/boot/loader/entries/*.conf)
+    t=0; [ $n = 2 ] || [ -z "$entry" ] || t=$(tried "$entry")
+    if [ "$t" -gt 3 ]; then
+        say "$(field title "$entry") didn't come up three times: the one before it"
+        n=2; entry=$(pick 2 $M/boot/loader/entries/*.conf)
+    elif [ "$t" -gt 0 ]; then
+        s=$(system_of "$entry"); umount $M
+        # Not counted is no reason not to start.
+        if open rw; then mkdir -p $S; echo "$s $t" > $S/tries; sync; umount $M; fi
+        open ro || stop "userdata can't be read again"
+        say "New system, try $t of 3"
+    fi
     [ -n "$entry" ] || [ $n = 1 ] || { say "There's no older system: starting the only one"; entry=$(pick 1 $M/boot/loader/entries/*.conf); }
     [ -n "$entry" ] || stop "no system to start in userdata"
     linux=$(find_file "$(field linux "$entry")") || stop "its kernel is missing"

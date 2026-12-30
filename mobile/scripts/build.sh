@@ -19,7 +19,7 @@
 #
 # Everything lands in WADOS_MOBILE_CACHE (~/.cache/wados-mobile), outside the
 # repo: the images hold the phone's serial number (WADOS_PHONE_SERIAL, or the
-# one phone adb sees), so they're never for sharing. Env: JOBS (6).
+# one phone adb sees, or saw last), so they're never for sharing. Env: JOBS (6).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 CACHE="${WADOS_MOBILE_CACHE:-${HOME}/.cache/wados-mobile}"
@@ -55,6 +55,8 @@ fetch() {
 image() { # rescue, boot or trial
     fetch
     local serial="${WADOS_PHONE_SERIAL:-$(adb get-serialno 2> /dev/null || true)}"
+    # Not plugged in: the one of last time.
+    [[ -n "${serial}" ]] || serial="$(cat "${CACHE}/usb-serial" 2> /dev/null || true)"
     [[ "${serial}" =~ ^[A-Za-z0-9]+$ ]] || die "no phone: plug it in, or set WADOS_PHONE_SERIAL"
     printf '%s\n' "${serial}" > "${CACHE}/usb-serial"
     in_builder env JOBS="${JOBS}" bash /mobile/scripts/image-in-builder.sh "$1"
@@ -129,6 +131,7 @@ os() {
     local root share="${CACHE}/out/share" app; root="$(cd "${HERE}/.." && pwd)"
     python3 -I "${HERE}/os/tests/identity_test.py"
     "${HERE}/os/tests/modem_data_test.sh"
+    "${HERE}/os/tests/started_test.sh"
     [[ -d "${CACHE}/out/phone-kernel" ]] || die "no kernel: build.sh phone-kernel"
     [[ -x "${CACHE}/out/wados-bin/wadd" ]] || die "no programs: build.sh wados"
     podman image exists localhost/wados-phone-labwc:44 || die "no labwc: build.sh labwc"
@@ -207,6 +210,7 @@ tests() {
     "${HERE}/boot/tests/pick_test.sh"
     python3 -I "${HERE}/os/tests/identity_test.py"
     "${HERE}/os/tests/modem_data_test.sh"
+    "${HERE}/os/tests/started_test.sh"
     in_builder bash -euc 'cd /tmp; dts=/mobile/kernel/sm6225-motorola-fogona-trial.dts
         zones=$(tr "\n" " " < "${dts}" | sed -n "s/.*battery-temperature-zones =\([^;]*\);.*/\1/p" | tr -d "<>,")
         gcc -Wall -Wextra -Werror -I /cache/linux/drivers/power/supply -o guard /mobile/kernel/tests/guard_test.c

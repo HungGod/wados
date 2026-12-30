@@ -68,3 +68,6 @@ overscroll, overshoot, undershoot { background: none; box-shadow: none; }
 .pinkey.side { background: none; font-family: Inter, sans-serif; font-size: 15px; }
 .b:active > .pinkey { background: #fff; color: #0a0614; }
 .b:active > .pinkey.side { background: #2a2040; color: var(--fg); }
+.foot.setup { padding: 10px 18px 38px; background: none; }
+.hello { min-width: 92px; min-height: 92px; border-radius: 30px; background: var(--accent); color: #0a0614; }
+.hi { font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 28px; }

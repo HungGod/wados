@@ -6,8 +6,9 @@
 #   try.sh <shots folder> <script>
 # The script is sourced: `finger <steps>` (crates/wad-wayland/examples/pointer.rs)
 # and `pic <name>` are there. TRY_NAME: several at once. TRY_LOG=1 prints the log.
+# TRY_LOCK=1: it's locked. TRY_SETUP=1: it's new.
 set -euo pipefail
-[[ $# -eq 2 ]] || { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -eq 2 ]] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 mkdir -p "$1"; shots="$(realpath "$1")"; script="$(realpath "$2")"
 cd "${root}"
@@ -54,6 +55,8 @@ put backlight/panel/brightness 1400; put backlight/panel/max_brightness 4095
 put leds/white:flash/brightness 0; put leds/white:flash/max_brightness 100
 export WADOS_SYS="${sys}" WADOS_LOGIND_DRY_RUN=1 WADOS_TEST_PIN=2468
 [[ -n "${TRY_LOCK:-}" ]] || export WADOS_NO_LOCK=1
+# TRY_SETUP=1: a new phone's first start.
+if [[ -n "${TRY_SETUP:-}" ]]; then mkdir "${tmp}/setup"; echo key > "${tmp}/setup/key"; export WADOS_TEST_SETUP="${tmp}/setup"; fi
 PRETEND_PHONE="${tmp}/apps" "${target}/debug/examples/pretend" "${tmp}/wadd.toml" "${WADD_SOCKET}" "${tmp}/state" >> "${tmp}/log" 2>&1 &
 pids+=($!)
 for _ in $(seq 60); do [[ -S "${WADD_SOCKET}" ]] && break; sleep 0.05; done

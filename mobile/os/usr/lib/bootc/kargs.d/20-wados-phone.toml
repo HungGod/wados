@@ -1,7 +1,9 @@
+# What fails before the system is up restarts the phone: the boot stage then
+# goes back to the system before an update (boot/start).
 # The last three keep what the bootloader turned on from being turned off
 # under the display and modem. The firmware is Motorola's, put there by the
 # install from the phone's own backup. Never androidboot.slot_suffix: ostree
 # takes it for an Android start and looks for its system in /ostree/root.a.
-kargs = ["console=tty0", "fbcon=map:0,font:6x10", "panic=10", "wados.slot=_a",
+kargs = ["console=tty0", "fbcon=map:0,font:6x10", "panic=10", "rd.shell=0", "rd.emergency=reboot", "wados.slot=_a",
          "firmware_class.path=/var/lib/wados-phone/firmware",
          "clk_ignore_unused", "pd_ignore_unused", "regulator_ignore_unused"]

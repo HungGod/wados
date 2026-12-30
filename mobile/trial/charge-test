@@ -1,0 +1,81 @@
+#!/bin/bash
+# Charging, on the phone started from RAM (scripts/ram.sh charge). It loads the
+# charger's driver if it isn't there. However it ends the driver is unloaded; it
+# comes back only when it was there before and the test passed.
+#   charge-test faults   3 minutes on a cable: pretend temperatures, a gauge that goes away
+#   charge-test watch    until it's full (6 h at most), by itself: with a wall charger the
+#                        computer's cable is out. A line every 15 s in /var/log/charge.csv.
+# It stops at 45 C, over 4.43 V, with a gauge that can't be read twice in a
+# row, or with a driver that charges when it shouldn't.
+set -uo pipefail
+G=/sys/class/power_supply/cw221X-bat out=/var/log/charge.csv
+real=-2147483648
+P=""
+finish() { modprobe -r bq25890_charger; echo "charging off, driver unloaded ($(date +%T))"; }
+ended() { local r=$?; finish; [[ -z "${had}" || "${r}" != 0 ]] || { modprobe -i bq25890_charger && echo "it was loaded before: loaded again"; }; }
+had=""; [[ ! -d /sys/module/bq25890_charger ]] || had=1
+# The kernel's log outlives a restart (ramoops), if nothing else can be read.
+keep() { echo "<2>charge-test: $*" > /dev/kmsg; }
+fail() { echo "FAIL $*"; keep "FAIL $*"; exit 1; }
+g() { cat "${G}/$1" 2> /dev/null; }
+p() { cat "${P}/$1" 2> /dev/null; }
+load() {
+    local t i; t="$(g temp)"; [[ -n "${t}" ]] && ((t >= 100 && t <= 400)) || fail "battery at '${t}' tenths of a degree: test between 10 and 40 C"
+    trap ended EXIT; trap 'exit 1' TERM INT HUP
+    modprobe -i bq25890_charger || fail "the driver"
+    for i in $(seq 20); do P="$(ls -d /sys/class/power_supply/bq25890-charger-* 2> /dev/null | head -n1)"; [[ -n "${P}" ]] && return; sleep 0.5; done
+    fail "no charger"
+}
+say() { echo "$1: $(p status), $(p health), to $(p constant_charge_voltage) uV and $(p constant_charge_current) uA; battery $(g temp) dC, $(g voltage_now) uV, $(g current_now) uA"; }
+is() { # name, wanted statuses
+    sleep 7; say "$1"; [[ "$(p status)" =~ ^($2)$ ]] && echo "ok   $1" || fail "$1: wanted $2"
+}
+
+case "${1:-}" in
+    faults)
+        load; T=/sys/module/bq25890_charger/parameters/guard_test_temp
+        [[ "$(p online)" == 1 ]] || fail "no cable"
+        is "as it is" "Charging|Full"
+        echo 600 > "${T}"; is "60 C" "Not charging"
+        echo -50 > "${T}"; is "-5 C" "Not charging"
+        echo 470 > "${T}"; sleep 7; say "47 C"
+        (($(p constant_charge_voltage) <= 4200000 && $(p constant_charge_current) <= 1500000)) && echo "ok   47 C: lower limits" || fail "47 C: limits"
+        echo "${real}" > "${T}"; is "as it is again" "Charging|Full"
+        # The gauge goes away under it. The charger's driver goes with it, and has
+        # to leave the chip off, for longer than the 40 s of the chip's own watchdog.
+        d="$(basename "$(readlink -f "${G}/device")")"; drv="$(readlink -f "${G}/device/driver")"
+        chip="$(basename "$(readlink -f "${P}/device")")"
+        [[ -n "${d}" && -d "${drv}" && "${chip}" == *-* ]] || fail "which driver has the gauge?"
+        trap 'ended; [[ -e "${G}" ]] || echo "${d}" > "${drv}/bind"' EXIT
+        echo "${d}" > "${drv}/unbind"; sleep 2
+        [[ ! -e "${P}" ]] || fail "the charger's driver is still there: $(p status)"
+        off() {
+            i2c() { /run/busybox i2cget -y "${chip%-*}" "0x${chip#*-}" "$1"; } # only reads, and only with no driver there
+            c="$(i2c 0x03)" st="$(i2c 0x0b)"; [[ "${c}${st}" =~ ^0x..0x..$ ]] || fail "the chip can't be read"
+            echo "the chip: 03=${c} 0b=${st}"; ((!(c & 16) && !(st & 24))) || fail "$1: it may charge"; echo "ok   $1: the chip is off"
+        }
+        off "no gauge"; sleep 48; off "no gauge, 50 s later"
+        # With the gauge the driver comes back, and charges again.
+        echo "${d}" > "${drv}/bind"; sleep 3; P="$(ls -d /sys/class/power_supply/bq25890-charger-* 2> /dev/null | head -n1)"
+        [[ -n "${P}" ]] && echo "the driver came back by itself" || { finish; load; }
+        is "the gauge is back" "Charging|Full"
+        finish; sleep 48; off "driver unloaded, 50 s later"
+        echo "ok   faults" ;;
+    watch)
+        load; echo "time,uptime,percent,battery_mv,battery_ma,battery_dc,status,health,limit_mv,limit_ma,input_ma,cable" > "${out}"
+        missed=0 full=0 out_s=0 n=0
+        while (($(cut -d. -f1 /proc/uptime) < 21600 + ${start:=$(cut -d. -f1 /proc/uptime)})); do
+            v="$(g voltage_now)" t="$(g temp)" c="$(g current_now)" s="$(p status)" on="$(p online)"
+            echo "$(date +%T),$(cut -d. -f1 /proc/uptime),$(g capacity),$((${v:-0} / 1000)),$((${c:-0} / 1000)),${t},${s},$(p health),$(($(p constant_charge_voltage) / 1000)),$(($(p constant_charge_current) / 1000)),$(($(p input_current_limit) / 1000)),${on}" >> "${out}"
+            ((n++ % 4)) || keep "$(tail -n 1 "${out}")"
+            if [[ -z "${t}" || -z "${v}" ]]; then ((++missed < 2)) || fail "the gauge can't be read"; else missed=0; fi
+            [[ -z "${t}" ]] || ((t < 450)) || fail "battery at ${t} tenths of a degree"
+            [[ -z "${v}" ]] || ((v <= 4430000)) || fail "battery at ${v} uV"
+            [[ "${on}" == 1 ]] || { ((++out_s % 40)) || echo "no cable for 10 minutes more"; }
+            # Full for ten minutes: it has to stay that way, not start over.
+            if [[ "${s}" == Full ]]; then ((++full < 40)) || { say "ok   full"; keep "full $(tail -n 1 "${out}")"; exit 0; }; else full=0; fi
+            sleep 15
+        done
+        fail "not full after 6 hours" ;;
+    *) sed -n '2,10p' "$0"; exit 2 ;;
+esac
