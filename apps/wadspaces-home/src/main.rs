@@ -127,6 +127,8 @@ fn window(app: &gtk::Application) -> gtk::ApplicationWindow {
         .label(&title)
         .css_classes(["home-title"])
         .xalign(0.0)
+        // The phone puts its Settings there.
+        .margin_end(52)
         .ellipsize(pango::EllipsizeMode::End)
         .build();
     let grid =

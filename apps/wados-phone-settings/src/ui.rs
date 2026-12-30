@@ -1,7 +1,7 @@
 //! Settings' window: the first page, and the pages it opens.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use gtk::glib;
@@ -13,10 +13,12 @@ use wad_pages::parts::{End, col, icon, icon_button, item, label, row, split};
 use wad_proto::{Bluetooth, BtPrompt, Event, Network, Storage, Updates};
 use wad_wadd_client::{Failure, Incoming, Wadd};
 
+use crate::pin::Pin;
 use crate::shell::Shell;
+use crate::time::Zone;
 use crate::words;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
     Main,
     Wifi,
@@ -25,6 +27,11 @@ pub enum Page {
     Display,
     Sound,
     Lock,
+    Pin,
+    Time,
+    /// The parts of the world, and one's cities.
+    Zone,
+    City,
     Wadspaces,
     Storage,
     Updates,
@@ -32,7 +39,7 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [(Self, &'static str, &'static str); 11] = [
+    const ALL: [(Self, &'static str, &'static str); 15] = [
         (Self::Main, "main", "Settings"),
         (Self::Wifi, "wifi", "Wi-Fi"),
         (Self::Bluetooth, "bluetooth", "Bluetooth"),
@@ -40,6 +47,10 @@ impl Page {
         (Self::Display, "display", "Display"),
         (Self::Sound, "sound", "Sound"),
         (Self::Lock, "lock", "Lock screen"),
+        (Self::Pin, "pin", "Change your PIN"),
+        (Self::Time, "time", "Date and time"),
+        (Self::Zone, "zone", "Time zone"),
+        (Self::City, "city", "Time zone"),
         (Self::Wadspaces, "wadspaces", "Wadspaces"),
         (Self::Storage, "storage", "Storage"),
         (Self::Updates, "updates", "Updates"),
@@ -48,6 +59,16 @@ impl Page {
 
     pub fn named(s: &str) -> Option<Self> {
         Self::ALL.iter().find(|p| p.1 == s).map(|p| p.0)
+    }
+
+    /// The page that opens it.
+    fn up(self) -> Self {
+        match self {
+            Self::Pin => Self::Lock,
+            Self::Zone => Self::Time,
+            Self::City => Self::Zone,
+            _ => Self::Main,
+        }
     }
 
     fn title(self) -> &'static str {
@@ -106,8 +127,16 @@ pub struct Ui {
     pub shell: Rc<Shell>,
     pub state: RefCell<State>,
     at: Cell<Page>,
-    /// Another page: it starts at its top.
-    top: Cell<bool>,
+    /// Another page: how far down it starts.
+    start: Cell<Option<f64>>,
+    /// How far down the pages that opened this one were.
+    places: RefCell<HashMap<Page, f64>>,
+    pub pin: OnceCell<Rc<Pin>>,
+    /// Whether the internet sets the clock, once that's known.
+    pub ntp: Cell<Option<bool>>,
+    pub zones: OnceCell<Vec<Zone>>,
+    /// The part of the world whose cities are shown.
+    pub region: RefCell<String>,
     /// Asked of wadd, and not answered yet.
     pub busy: RefCell<HashSet<String>>,
     /// The pairing question that's up.
@@ -133,7 +162,12 @@ impl Ui {
             shell: Rc::default(),
             state: RefCell::default(),
             at: Cell::new(Page::Main),
-            top: Cell::new(false),
+            start: Cell::new(None),
+            places: RefCell::default(),
+            pin: OnceCell::new(),
+            ntp: Cell::new(None),
+            zones: OnceCell::new(),
+            region: RefCell::default(),
             busy: RefCell::default(),
             asked: RefCell::default(),
             look: RefCell::default(),
@@ -240,10 +274,32 @@ impl Ui {
         self.at.get()
     }
 
+    /// Opens a page, at its top.
     pub fn go(self: &Rc<Self>, p: Page) {
+        if p != self.at() {
+            self.places.borrow_mut().insert(self.at(), self.f.place());
+        }
+        self.show(p, 0.0);
+    }
+
+    /// Back to a page that was left, where it was left.
+    pub fn go_back_to(self: &Rc<Self>, p: Page) {
+        let at = self.places.borrow_mut().remove(&p).unwrap_or(0.0);
+        self.show(p, at);
+    }
+
+    /// Back to the page that opens this one.
+    pub fn go_up(self: &Rc<Self>) {
+        self.go_back_to(self.at().up());
+    }
+
+    fn show(self: &Rc<Self>, p: Page, at: f64) {
         self.f.close_sheet();
         self.at.set(p);
-        self.top.set(true);
+        self.start.set(Some(at));
+        if let Some(pin) = self.pin.get() {
+            pin.start();
+        }
         self.draw();
         self.arrived(p);
     }
@@ -251,14 +307,25 @@ impl Ui {
     /// What a page asks for as it opens.
     fn arrived(self: &Rc<Self>, p: Page) {
         self.look_again(p);
+        if p == Page::Pin
+            && let Some(pin) = self.pin.get()
+        {
+            pin.start();
+        }
+        if p == Page::Time {
+            self.read_time();
+        }
         if matches!(p, Page::Storage | Page::About) {
             self.ask("storage", |w| async move { w.storage().await }, |me, r| me.keep(r, |s, x| s.storage = Some(x)));
         }
     }
 
     fn back(self: &Rc<Self>) {
+        if self.at() == Page::Pin && self.pin.get().is_some_and(|p| p.back()) {
+            return;
+        }
         if self.at() != Page::Main {
-            self.go(Page::Main);
+            self.go_up();
         }
     }
 
@@ -318,15 +385,27 @@ impl Ui {
     }
 
     fn draw(self: &Rc<Self>) {
-        self.f.fresh(self.top.take());
+        self.f.fresh(self.start.take());
         let p = self.at();
         let head = row(4, if p == Page::Main { "head top" } else { "head" });
         if p != Page::Main {
             head.append(&icon_button("chevron-left", "Back", self.act(Self::back)));
         }
-        head.append(&label(p.title(), "title"));
+        let region = self.region.borrow().clone();
+        head.append(&label(if p == Page::City { &region } else { p.title() }, "title"));
         self.f.head.append(&head);
-        if self.state.borrow().gone && !matches!(p, Page::Wallpaper | Page::Display | Page::Sound | Page::Lock) {
+        let own = matches!(
+            p,
+            Page::Wallpaper
+                | Page::Display
+                | Page::Sound
+                | Page::Lock
+                | Page::Pin
+                | Page::Time
+                | Page::Zone
+                | Page::City
+        );
+        if self.state.borrow().gone && !own {
             self.note("WadOS isn\u{2019}t answering just now. It\u{2019}s asked again by itself.");
         }
         match p {
@@ -337,6 +416,10 @@ impl Ui {
             Page::Display => self.draw_display(),
             Page::Sound => self.draw_sound(),
             Page::Lock => self.draw_lock(),
+            Page::Pin => self.draw_pin(),
+            Page::Time => self.draw_time(),
+            Page::Zone => self.draw_zone(),
+            Page::City => self.draw_city(),
             Page::Wadspaces => self.draw_wadspaces(),
             Page::Storage => self.draw_storage(),
             Page::Updates => self.draw_updates(),
@@ -384,6 +467,7 @@ impl Ui {
             self.to(Page::Display, "sun", ""),
             self.to(Page::Sound, "volume-2", ""),
             self.to(Page::Lock, "lock", ""),
+            self.to(Page::Time, "clock", ""),
             self.turn(Some("ban"), "Do not disturb", "", quiet, move |me| me.shell.set("quiet", !quiet, me.bad())),
         ]);
         let open = self.shell.open().len();

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gtk::glib;
 use gtk::prelude::*;
-use wad_gtk::Icon;
 use wad_gtk::picture::Picture;
+use wad_gtk::{Icon, clock};
 
 use crate::drag::{Drag, drag};
 use crate::look::{self, col, cover, label, program_tile, row, space_tile};
@@ -76,13 +76,13 @@ pub struct Desk {
     held: RefCell<Option<Held>>,
 }
 
-fn time(f: &str) -> String {
-    glib::DateTime::now_local().and_then(|d| d.format(f)).map_or_else(|_| String::new(), Into::into)
+fn time(me: &Phone) -> String {
+    clock::say(clock::short(me.h24.get()))
 }
 
 /// The day, as the clock says it: "Tuesday 29 December".
 fn day() -> String {
-    time("%A %-d %B")
+    clock::say("%A %-d %B")
 }
 
 impl Desk {
@@ -166,7 +166,7 @@ impl Desk {
     /// The clock goes on.
     pub fn tick(&self) {
         let said = self.shown.borrow().get("clock").map(|s| s.how.clone());
-        if said.is_some_and(|s| s != time("%H:%M%F")) {
+        if self.phone.upgrade().is_some_and(|me| said.is_some_and(|s| s != how(&me, &Item::Clock))) {
             self.draw();
         }
     }
@@ -882,7 +882,7 @@ pub fn title(me: &Phone, i: &Item) -> String {
 /// Everything a thing's picture is made of, in words: the same words, the same picture.
 pub fn how(me: &Phone, i: &Item) -> String {
     match i {
-        Item::Clock => time("%H:%M%F"),
+        Item::Clock => format!("{} {}", time(me), day()),
         Item::App { key } => key.clone(),
         Item::Wadspace { id, big } => match me.store.wadspace(id) {
             Some(w) => {
@@ -901,7 +901,7 @@ fn draw(me: &Phone, i: &Item, dock: bool) -> gtk::Widget {
     if *i == Item::Clock {
         let b = col(2, "over");
         b.set_margin_start(10);
-        let (t, d) = (label(&time("%H:%M"), "clock"), label(&day(), "date"));
+        let (t, d) = (label(&time(me), "clock"), label(&day(), "date"));
         t.set_xalign(0.0);
         d.set_xalign(0.0);
         t.set_valign(gtk::Align::End);

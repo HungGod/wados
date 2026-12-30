@@ -83,6 +83,11 @@ impl Shell {
         self.get(what)
     }
 
+    /// How many digits the PIN has; none: it isn't known.
+    pub fn pin(&self) -> Option<usize> {
+        self.get::<u8>("pin").filter(|n| *n > 0).map(usize::from)
+    }
+
     pub fn wallpaper(&self) -> String {
         self.get("wallpaper").unwrap_or_default()
     }

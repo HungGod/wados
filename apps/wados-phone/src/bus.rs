@@ -34,7 +34,7 @@ fn bad(e: &str) -> glib::Error {
     glib::Error::new(gio::DBusError::InvalidArgs, e)
 }
 
-/// What Settings shows of the shell's: quiet, saver, wallpaper (a picture's id), light and sound (0 to 1, or not
+/// What Settings shows of the shell's: quiet, saver, pin (how many digits it has; 0: not known), wallpaper (a picture's id), light and sound (0 to 1, or not
 /// there), and the open wadspaces.
 fn all(me: &Phone) -> HashMap<String, glib::Variant> {
     let (quiet, saver) = me.store.saved(|s| (s.quiet, s.saver));
@@ -44,6 +44,7 @@ fn all(me: &Phone) -> HashMap<String, glib::Variant> {
     let mut m = HashMap::from([
         ("quiet".to_owned(), quiet.to_variant()),
         ("saver".to_owned(), saver.to_variant()),
+        ("pin".to_owned(), me.store.saved(|s| s.pin).to_variant()),
         ("wallpaper".to_owned(), wall.to_variant()),
         ("open".to_owned(), open.to_variant()),
     ]);
@@ -76,8 +77,16 @@ fn set(me: &Rc<Phone>, what: &str, to: &glib::Variant) -> Result<(), glib::Error
             me.store.save(|s| s.wallpaper = p);
             me.store.tell(&Change::Library);
         }
-        // Another PIN may have another length.
-        "pin" => me.store.save(|s| s.pin = 0),
+        // Another PIN, of so many digits: the lock screen shows as many dots.
+        "pin" => {
+            let n = to.get::<u8>().ok_or_else(|| bad("the shell doesn\u{2019}t know that one"))?;
+            me.store.save(|s| s.pin = n);
+        }
+        // The clock's hours, or its zone (which is read each time).
+        "clock" => {
+            me.h24.set(on()?);
+            me.say_time();
+        }
         _ => return Err(bad("the shell doesn\u{2019}t know that one")),
     }
     Ok(())

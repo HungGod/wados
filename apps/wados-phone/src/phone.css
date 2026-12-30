@@ -31,8 +31,6 @@ label.over { text-shadow: 0 1px 0 rgb(0 0 0 / 0.55); }
 .cover .words { padding: 34px 14px 14px; background-image: linear-gradient(to bottom, transparent, rgb(6 3 12 / 0.82) 70%); }
 .cover .name { font-weight: 700; font-size: 19px; }
 .cover .name.big { font-size: 26px; }
-.cover .open { margin: 11px; padding: 5px 9px; border-radius: 99px; background: rgb(10 6 20 / 0.78); font-size: 12px; font-weight: 600; }
-.cover .open .dot { margin: 3px 0; }
 
 /* status and the line */
 .status { padding: 4px 20px 0; min-height: 30px; font-size: 14px; font-weight: 600; text-shadow: 0 1px 0 rgb(0 0 0 / 0.45); }

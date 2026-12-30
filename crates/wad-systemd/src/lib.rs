@@ -43,6 +43,8 @@ trait Unit {
     fn active_state(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn load_state(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn need_daemon_reload(&self) -> zbus::Result<bool>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -164,6 +166,13 @@ impl Systemd {
     /// file is gone unloads.
     pub async fn reset_failed(&self, unit: &str) -> Result<(), Error> {
         Ok(self.manager().await?.reset_failed_unit(unit).await?)
+    }
+
+    /// systemd has `unit`, as its files are now: a start needs no reload.
+    pub async fn up_to_date(&self, unit: &str) -> Result<bool, Error> {
+        let path = self.manager().await?.load_unit(unit).await?;
+        let u = UnitProxy::builder(&self.conn).path(path)?.build().await?;
+        Ok(u.load_state().await? == "loaded" && !u.need_daemon_reload().await?)
     }
 
     /// "active", "inactive", "failed", "activating", ...

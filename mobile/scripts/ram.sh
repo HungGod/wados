@@ -63,23 +63,15 @@ wadspace() {
     [[ "$(T=40 on 'sha256sum /ram/wadspace-store.erofs' | cut -c1-64)" == "$(sha256sum "${f}" | cut -c1-64)" ]] || { echo "the copy differs" >&2; exit 1; }
     dev="$(on 'd=$(losetup -f); losetup -r $d /ram/wadspace-store.erofs && echo $d' | tr -d '\r')"
     [[ "${dev}" == /dev/loop* ]] || { echo "no loop device: ${dev}" >&2; exit 1; }
-    # Podman's own storage in RAM, with the store's indexes copied and its one
-    # layer linked. wadd's owners (three ranges: units.rs's machine maps) are more
-    # than Podman maps itself, and the copy it makes instead fails across erofs and
-    # tmpfs; so the layer is mounted with them, and its index says it has them.
-    T=60 run "set -e; m=/var/lib/wadspace-store; o=/var/lib/wadspace-store-owned; c=/var/lib/containers; mkdir -p \$m \$o
-        mount -t erofs -o ro ${dev} \$m; mount --bind -o 'X-mount.idmap=0:1000000:1000 1000:1000:1 1001:1001001:64535' \$m \$o
+    # The store is an extra, read-only one of Podman's (its storage.conf names
+    # the folder), and what it writes itself is in RAM. The kernel then shows the
+    # image with a wadspace's owners as it's mounted; nothing is copied. Podman
+    # looked before, with its storage on the image's own overlay, and noted that
+    # the kernel can't: that note has to go, or it copies through fuse-overlayfs.
+    T=60 run "set -e; c=/var/lib/containers; mount -t erofs -o ro ${dev} /usr/lib/containers/storage
         systemctl stop podman.socket podman.service
         mountpoint -q \$c || mount -t tmpfs -o mode=700,size=1200m store \$c
-        mkdir -p \$c/storage/overlay; cp -r \$m/overlay-images \$m/overlay-layers \$c/storage/; cp -a \$m/overlay/l \$c/storage/overlay/
-        for l in \$m/overlay/*/diff; do l=\$(basename \$(dirname \$l)); ln -sT \$o/overlay/\$l \$c/storage/overlay/\$l; done
-        python3 -I - \$c/storage/overlay-layers/layers.json <<'P'
-import json, sys
-layers = json.load(open(sys.argv[1]))
-maps = [{'container_id': a, 'host_id': b, 'size': n} for a, b, n in ((0, 1000000, 1000), (1000, 1000, 1), (1001, 1001001, 64535))]
-for l in layers: l['uidmap'] = l['gidmap'] = maps
-json.dump(layers, open(sys.argv[1], 'w'))
-P
+        find /run/containers/storage/overlay -maxdepth 1 -name '*-false' -delete || true
         systemctl start podman.socket; systemctl try-restart wadd; podman images"
 }
 

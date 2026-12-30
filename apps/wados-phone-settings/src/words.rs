@@ -117,21 +117,6 @@ pub fn os_release(text: &str, key: &str) -> Option<String> {
     text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=').map(|v| v.trim().trim_matches('"').to_owned()))
 }
 
-/// What's wrong with a PIN, before it's tried.
-pub fn pin(now: &str, new: &str, again: &str) -> Option<String> {
-    if now.is_empty() {
-        Some("Your PIN now, first".into())
-    } else if new.chars().count() < PIN_LEN {
-        Some(format!("A new PIN has {PIN_LEN} digits or more"))
-    } else if new == now {
-        Some("That\u{2019}s the PIN you have".into())
-    } else if new != again {
-        Some("The two new ones aren\u{2019}t the same".into())
-    } else {
-        None
-    }
-}
-
 pub fn refused(r: &Refused) -> String {
     match r {
         Refused::Wrong => "That isn\u{2019}t your PIN now".into(),
@@ -220,19 +205,6 @@ mod tests {
 
     fn v(s: &str) -> Version {
         Version { version: s.into(), image: "x".into(), digest: None }
-    }
-
-    #[test]
-    fn a_pin_is_looked_at_before_its_tried() {
-        assert_eq!(pin("1234", "135790", "135790"), None);
-        for (now, new, again) in [
-            ("", "135790", "135790"),
-            ("1234", "1357", "1357"),
-            ("135790", "135790", "135790"),
-            ("1234", "135790", "1"),
-        ] {
-            assert!(pin(now, new, again).is_some(), "{now} {new} {again}");
-        }
     }
 
     #[test]

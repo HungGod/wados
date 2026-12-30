@@ -224,12 +224,13 @@ pub fn face(wallpaper: &Wallpaper, over: &impl IsA<gtk::Widget>, name: &str, ope
     b.append(&n);
     o.add_overlay(&b);
     if open {
-        let l = row(6, "open");
-        l.append(&row(0, "dot"));
-        l.append(&label("Open", ""));
-        l.set_halign(gtk::Align::Start);
-        l.set_valign(gtk::Align::Start);
-        o.add_overlay(&l);
+        let dot = row(0, "run");
+        dot.set_halign(gtk::Align::End);
+        dot.set_valign(gtk::Align::Start);
+        dot.set_margin_top(14);
+        dot.set_margin_end(14);
+        dot.update_property(&[gtk::accessible::Property::Label("Open")]);
+        o.add_overlay(&dot);
     }
     o.upcast()
 }

@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use gtk::glib;
 use gtk::prelude::*;
-use wad_gtk::Icon;
 use wad_gtk::picture::Picture;
+use wad_gtk::{Icon, clock};
 use wad_model::{Op, Wallpaper};
 
 use crate::desk::Desk;
@@ -18,7 +18,7 @@ use crate::drawer::Drawer;
 use crate::keys::Keys;
 use crate::link::Link;
 use crate::lock::Lock;
-use crate::look::{self, Program, label, row};
+use crate::look::{self, Program, label, plain, row};
 use crate::notes::{Note, Notes};
 use crate::server::{Event, Field, Handle, Id};
 use crate::shade::{Loud, Shade};
@@ -33,6 +33,8 @@ use crate::words::Words;
 const SPACE_HOME: &str = "io.wados.WadspaceHome";
 /// How long the screen stays on by itself while the battery's saved (seconds).
 const SAVER_REST: i64 = 30;
+/// How long it stays on for a wadspace that's being built or opened.
+const WAITS: i64 = 15 * 60;
 /// The room between two apps as one slides past the other.
 const GAP: f64 = 16.0;
 
@@ -137,11 +139,14 @@ pub struct Phone {
     back: gtk::Widget,
     /// The mouse is a finger.
     finger: bool,
+    /// The clocks count to 24.
+    pub h24: Cell<bool>,
     moving: Cell<bool>,
     hold: RefCell<Option<glib::SourceId>>,
     field: RefCell<Option<Field>>,
     /// What isn't on the screen is made ready in a moment.
     readying: Cell<bool>,
+    ov_readying: Cell<bool>,
     /// Where the last finger went down: what a new window comes out of.
     touched: Cell<(f64, f64)>,
     me: Weak<Phone>,
@@ -229,10 +234,12 @@ impl Phone {
                 pips_off: RefCell::default(),
                 back: back.upcast(),
                 finger,
+                h24: Cell::new(wad_desk::settings::Settings::load().clock.h24),
                 moving: Cell::new(false),
                 hold: RefCell::default(),
                 field: RefCell::default(),
                 readying: Cell::new(false),
+                ov_readying: Cell::new(false),
                 touched: Cell::default(),
                 me: me.clone(),
             }
@@ -274,6 +281,7 @@ impl Phone {
             use gtk::gdk::EventType as T;
             if let Some(me) = me.upgrade() {
                 me.used.set(glib::monotonic_time());
+                me.quick();
             }
             if matches!(e.event_type(), T::TouchBegin | T::ButtonPress)
                 && let (Some(me), Some((x, y)), Some(native)) =
@@ -319,6 +327,35 @@ impl Phone {
             }
             glib::ControlFlow::Break
         });
+    }
+
+    /// The switcher is made ready too, while nothing's being done: it's there
+    /// at once when it's pulled up.
+    fn ov_soon(&self) {
+        if self.ov_readying.replace(true) {
+            return;
+        }
+        fn later(me: Weak<Phone>) {
+            glib::timeout_add_local_full(Duration::from_millis(MS as u64 + 180), glib::Priority::LOW, move || {
+                if let Some(p) = me.upgrade() {
+                    if glib::monotonic_time() - p.used.get() < 450_000 {
+                        later(me.clone());
+                    } else {
+                        p.ov_readying.set(false);
+                        p.ov_ready();
+                    }
+                }
+                glib::ControlFlow::Break
+            });
+        }
+        later(self.me.clone());
+    }
+
+    /// The processor stays awake while a finger's on the screen, and for what comes after it.
+    fn quick(&self) {
+        if !self.store.saved(|s| s.saver) {
+            self.sys.quick();
+        }
     }
 
     // ------------------------------------------------------------ the switches
@@ -615,28 +652,57 @@ impl Phone {
 
     /// Opens one of the phone's own programs, or shows it.
     pub fn open_program(self: &Rc<Self>, p: &'static Program, args: &[&str], from: Option<Spot>) {
-        if self.held(None) {
+        // Settings comes to the space you're in; the others are Home's.
+        let t = if p.key == "settings" { self.at() } else { self.home.clone() };
+        if t.id().is_none() && self.held(None) {
             return;
         }
         self.put_away();
-        let old = self.home.apps.borrow().iter().find(|a| a.key == Some(p.key)).cloned();
-        let a = old.clone().unwrap_or_else(|| {
-            let a = self.app(Some(p.key), p.name, p.app_id, &look::program_tile(p, 84));
-            self.home.stage.add(&a.card, Pos::GONE);
-            self.home.apps.borrow_mut().push(a.clone());
-            a
-        });
+        let old = self
+            .spaces()
+            .into_iter()
+            .find_map(|s| s.apps.borrow().iter().find(|a| a.key == Some(p.key)).cloned().map(|a| (s.clone(), a)));
+        let a = match &old {
+            Some((s, a)) => {
+                self.bring(s, &t, a);
+                a.clone()
+            }
+            None => {
+                let a = self.app(Some(p.key), p.name, p.app_id, &look::program_tile(p, 84));
+                t.stage.add(&a.card, Pos::GONE);
+                t.apps.borrow_mut().push(a.clone());
+                a
+            }
+        };
         if old.is_none() || !args.is_empty() {
             self.run(p, args, &a);
         }
-        if Rc::ptr_eq(&self.at(), &self.home) {
-            self.show_app(&self.home, &a, from);
+        if Rc::ptr_eq(&self.at(), &t) {
+            self.show_app(&t, &a, from);
         } else {
             self.ov_off();
             let i = self.home.apps.borrow().iter().position(|b| Rc::ptr_eq(b, &a)).unwrap_or(0);
             self.home.cur.set(i + 1);
             self.track(&self.home, 0.0, 0.0, false);
             self.go_into(&self.home, from);
+        }
+    }
+
+    /// One of the phone's own programs goes from one space to another, as it is.
+    fn bring(&self, from: &Rc<Space>, to: &Rc<Space>, a: &Rc<App>) {
+        if Rc::ptr_eq(from, to) {
+            return;
+        }
+        self.forget(from, a);
+        self.track(from, 0.0, 0.0, false);
+        to.stage.add(&a.card, Pos::GONE);
+        to.apps.borrow_mut().push(a.clone());
+    }
+
+    /// Settings, over whatever space you're in.
+    pub fn settings(self: &Rc<Self>, from: Option<Spot>) {
+        if let Some(p) = look::program("settings") {
+            self.open_program(p, &[], from);
         }
     }
 
@@ -656,8 +722,11 @@ impl Phone {
             if let Some(me) = me.upgrade()
                 && a.view.window().is_none()
             {
-                me.forget(&me.home, &a);
-                me.track(&me.home, 0.0, 0.0, true);
+                let t = me.spaces().into_iter().find(|t| t.apps.borrow().iter().any(|b| Rc::ptr_eq(&a, b)));
+                if let Some(t) = t {
+                    me.forget(&t, &a);
+                    me.track(&t, 0.0, 0.0, true);
+                }
                 me.ov_draw();
                 me.changed();
                 me.words.toast(&format!("{} didn't start", p.name), None);
@@ -809,6 +878,11 @@ impl Phone {
         }
         let s = wad_desk::settings::Settings::load();
         let shown = self.at().window();
+        // Something's being waited for: it stays on, though not for ever.
+        let t = self.at();
+        if !self.lock.is_on() && t.id().is_some() && t.wait.get_visible() && idle < WAITS {
+            return;
+        }
         let rest = i64::from(s.power.blank_min) * 60;
         let rest = if self.store.saved(|s| s.saver) && rest > 0 { rest.min(SAVER_REST) } else { rest };
         if self.lock.is_on() {
@@ -833,6 +907,7 @@ impl Phone {
     }
 
     fn wake(self: &Rc<Self>) {
+        self.quick();
         self.used.set(glib::monotonic_time());
         self.root.set(&self.dark, Pos::GONE);
         self.tick();
@@ -939,6 +1014,26 @@ impl Phone {
         let t = Rc::new(space(Key::Wad(id.to_owned()), o.clone().upcast(), Some(view.clone()), &wall));
         o.add_overlay(&t.wait);
         o.add_overlay(&view);
+        // Settings is the phone's, on every space's home screen: the shell draws
+        // it, over the wadspace's window, which has no part in it.
+        let me = self.me.clone();
+        let gear = plain(
+            &gtk::CenterBox::builder()
+                .center_widget(&Icon::new("settings", 21))
+                .css_classes(["round", "glass"])
+                .build(),
+            "Settings",
+            move |b| {
+                if let Some(me) = me.upgrade() {
+                    me.settings(me.spot(b));
+                }
+            },
+        );
+        gear.set_halign(gtk::Align::End);
+        gear.set_valign(gtk::Align::Start);
+        gear.set_margin_top(50);
+        gear.set_margin_end(14);
+        o.add_overlay(&gear);
         self.surfs.add(&t.stage, Pos::GONE);
         self.spaces.borrow_mut().push(t.clone());
         self.track(&t, 0.0, 0.0, false);
@@ -957,6 +1052,9 @@ impl Phone {
         if Rc::ptr_eq(&self.at(), &t) {
             self.leave();
         }
+        // The phone's own don't end with it.
+        let own: Vec<_> = t.apps.borrow().iter().filter(|a| a.key.is_some()).cloned().collect();
+        own.iter().for_each(|a| self.bring(&t, &self.home, a));
         self.spaces.borrow_mut().retain(|s| !Rc::ptr_eq(s, &t));
         let (me, stage) = (self.me.clone(), t.stage.clone());
         // Once it has left the screen.
@@ -1096,17 +1194,29 @@ impl Phone {
             return self.changed();
         }
         let t = match &space {
-            None => self.home.clone(),
+            // One of the phone's own is in the space it was opened in.
+            None => {
+                let waits = |a: &Rc<App>| a.key.is_some() && a.view.window().is_none() && *a.app_id.borrow() == app_id;
+                self.spaces()
+                    .into_iter()
+                    .find(|s| s.apps.borrow().iter().any(waits))
+                    .unwrap_or_else(|| self.home.clone())
+            }
             Some(id) => self.space(id).unwrap_or_else(|| self.add_space(id)),
         };
         if let Some(v) = t.home_view.as_ref().filter(|_| app_id == SPACE_HOME) {
+            if t.wait.get_visible() && Rc::ptr_eq(&t, &self.at()) {
+                // It's here: it's looked at from now.
+                self.used.set(glib::monotonic_time());
+            }
             t.wait.set_visible(false);
             v.show(id);
             return self.changed();
         }
         // One of the phone's programs, that was waited for.
-        let waited =
-            t.apps.borrow().iter().find(|a| a.view.window().is_none() && *a.app_id.borrow() == app_id).cloned();
+        // (Whatever a wadspace's window calls itself, it isn't one of them.)
+        let waits = |a: &&Rc<App>| space.is_none() && a.view.window().is_none() && *a.app_id.borrow() == app_id;
+        let waited = t.apps.borrow().iter().find(waits).cloned();
         if let Some(a) = waited {
             a.view.show(id);
             let (s, card) = (a.splash.clone(), a.card.clone());
@@ -1159,6 +1269,7 @@ impl Phone {
             self.keys_down();
         }
         self.say_status();
+        self.ov_soon();
     }
 
     fn heard(self: &Rc<Self>, c: &Change) {
@@ -1204,6 +1315,7 @@ impl Phone {
                 }
             }
             Change::Library => {
+                self.ov.stale();
                 for t in self.spaces.borrow().iter() {
                     t.back.set_wallpaper(&self.wallpaper_of(t));
                 }
@@ -1501,9 +1613,16 @@ impl Phone {
 
     // ------------------------------------------------------------ the status bar
 
+    /// Every clock there is, with the time as it's said now.
+    pub fn say_time(&self) {
+        self.say_status();
+        self.desk.draw();
+        self.lock.draw();
+        self.shade.draw();
+    }
+
     fn say_status(&self) {
-        let time =
-            glib::DateTime::now_local().and_then(|d| d.format("%H:%M")).map_or_else(|_| String::new(), Into::into);
+        let time = clock::say(clock::short(self.h24.get()));
         // The lock screen has a clock of its own.
         let time = if self.lock.is_on() { String::new() } else { time };
         let t = self.at();

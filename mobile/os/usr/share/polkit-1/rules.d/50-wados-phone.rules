@@ -1,0 +1,8 @@
+// Whoever is at the phone sets its clock and its time zone (Settings, Date and
+// time): there's no one else to ask, and nothing here that could ask.
+polkit.addRule(function (action, subject) {
+    var clock = ["org.freedesktop.timedate1.set-timezone", "org.freedesktop.timedate1.set-ntp"];
+    if (clock.indexOf(action.id) >= 0 && subject.local && subject.active && subject.isInGroup("wados")) {
+        return polkit.Result.YES;
+    }
+});

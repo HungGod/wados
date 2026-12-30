@@ -35,7 +35,11 @@ The Builder (`apps/wados-builder`) and Settings (`apps/wados-phone-settings`) ar
 ## How it behaves
 
 - **Lock:** it starts locked. After 5 wrong tries it waits 30 s, then 1, 5 and 15 min; a restart doesn't clear that. The locked screen goes off after 15 s
-- **PIN:** once one has opened it, the shell remembers how many digits it has (not which) and checks by itself after the last. Three wrong in a row, or a new PIN, and it asks for the tick again. A new PIN has six digits or more: `pwquality` takes no less (`os/etc/security/pwquality.conf.d`)
+- **PIN:** once one has opened it, the shell remembers how many digits it has (not which) and checks by itself after the last. Settings tells it the length of a new one. Until it knows, it shows six hollow dots and asks for the tick; three wrong in a row and it does so again. A new PIN has six digits or more: `pwquality` takes no less (`os/etc/security/pwquality.conf.d`)
+- **Changing the PIN** (Settings) is one question at a time on the lock screen's keypad: the PIN now, checked at once; the new one; the new one again
+- **Settings is in every wadspace.** It's one program, the phone's, not the image's: a gear on each wadspace's home, in the bar above the cards and in quick settings opens it where you are, and it moves there if it was open elsewhere. In focus it opens in that wadspace
+- **Clock:** 12-hour unless Settings says otherwise. Settings also has the time zone, by region and city, set through timedated (`os/usr/share/polkit-1/rules.d`)
+- **The screen stays on** while a wadspace you opened is being built or started, for up to 15 min
 - **Battery saver:** nothing glides, and the screen goes off after 30 s
 - **Power button:** pressed, the screen goes off and locks, or comes on; held, a menu
 - **Focus:** wadd keeps the time. Until it's over, only that wadspace opens, and the phone's own apps don't
@@ -45,6 +49,7 @@ The Builder (`apps/wados-builder`) and Settings (`apps/wados-phone-settings`) ar
 - **Access only shows** what a wadspace can use. wadd has no switches for one wadspace's internet, microphone or camera
 - Notifications from programs inside a wadspace don't reach the phone
 - "Starts with" isn't in the Builder
+- **Stream**, in the menu of a held wadspace, only says it isn't there yet
 - Phone, Messages and Camera, so no camera button or emergency call on the lock screen; media controls; turning with the phone
 - Settings has no accounts to sign in to: that needs a browser outside a wadspace
 - A Bluetooth device that asks to pair is answered only while Settings is open
@@ -63,7 +68,16 @@ With GTK's `gl` renderer, in software, the third time each opened:
 | Quick settings | 125 ms | 33 ms |
 | After unlocking (the first time) | 435 ms | 260 ms |
 
-The first time is mostly the driver making its shaders. **The phone's own numbers aren't taken yet.**
+The first time is mostly the driver making its shaders.
+
+**On the phone** (2026-12-29, pulling up the cards; frames a second):
+
+| | As it chooses | Middle processor speed at least |
+|---|---|---|
+| 60 Hz | 48 | 56 |
+| 90 Hz | 67 | 74 |
+
+The processor speeds up too late for a short movement, and the cards were made anew each time they opened. Changed since, and **not yet measured on the phone**: a touch raises the lowest processor speed for 0.9 s (`system.rs`), the panel runs at 90 Hz, and the cards are made ready before they're needed and drawn again only when they change.
 
 ## Trying it on a computer
 

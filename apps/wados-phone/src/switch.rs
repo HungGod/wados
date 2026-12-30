@@ -140,6 +140,10 @@ pub struct Switcher {
     icons: gtk::Box,
     foot: gtk::Box,
     inside: Stage,
+    /// What it's drawn from: drawn again only when that's something else.
+    drawn: RefCell<String>,
+    /// How often the library was another one.
+    rev: Cell<u32>,
     on: Cell<bool>,
     f: Cell<f64>,
     pos: Cell<f64>,
@@ -160,12 +164,29 @@ impl Switcher {
         let (bar, menu, icons, foot) = (row(2, ""), col(0, ""), row(0, ""), row(0, ""));
         let inside = Stage::new();
         let s = sideways(&bar);
-        s.set_valign(gtk::Align::Start);
-        s.set_margin_top(34);
-        s.set_size_request(-1, 78);
+        s.set_hexpand(true);
+        bar.set_halign(gtk::Align::Start);
         bar.set_margin_start(10);
-        bar.set_margin_end(10);
-        inside.add(&s, Pos::FULL);
+        // The open spaces, and at the end, always in the same place, Settings.
+        let top = row(0, "");
+        top.set_valign(gtk::Align::Start);
+        top.set_margin_top(34);
+        top.set_size_request(-1, 78);
+        top.append(&s);
+        if let Some(p) = look::program("settings") {
+            let m = me.clone();
+            let gear = item(&look::program_tile(p, 48), p.name, 68, false, move |_| {
+                if let Some(me) = m.upgrade() {
+                    me.settings(None);
+                }
+            });
+            // (Its name's label would have it take half the bar.)
+            gear.set_hexpand(false);
+            gear.set_margin_start(4);
+            gear.set_margin_end(10);
+            top.append(&gear);
+        }
+        inside.add(&top, Pos::FULL);
         menu.set_margin_top(38);
         menu.set_margin_bottom(128 + 26);
         inside.add(&menu, Pos::GONE);
@@ -217,6 +238,8 @@ impl Switcher {
             icons,
             foot,
             inside,
+            drawn: RefCell::default(),
+            rev: Cell::new(0),
             on: Cell::new(false),
             f: Cell::new(0.0),
             pos: Cell::new(0.0),
@@ -232,6 +255,11 @@ impl Switcher {
 
     pub fn f(&self) -> f64 {
         self.f.get()
+    }
+
+    /// What it's drawn from is another library now.
+    pub fn stale(&self) {
+        self.rev.set(self.rev.get().wrapping_add(1));
     }
 
     pub fn set_f(&self, f: f64) {
@@ -549,11 +577,57 @@ impl Phone {
 
     /// Draws what the switcher says again.
     pub fn ov_draw(&self) {
-        let (ov, t) = (&self.ov, self.at());
-        if !ov.is_on() {
+        if self.ov.is_on() {
+            let t = self.at();
+            self.ov_fill(&t);
+            self.track(&t, 0.0, 0.0, false);
+        }
+    }
+
+    /// Makes it ready before it's asked for.
+    pub fn ov_ready(&self) {
+        let ov = &self.ov;
+        if ov.is_on() || self.root.width() == 0 || !self.ov_fill(&self.at()) {
             return;
         }
+        self.root.warm(&ov.stage);
+        ov.inside.warm(&ov.menu);
+        if let Some(s) = ov.icons.ancestor(gtk::ScrolledWindow::static_type()) {
+            ov.stage.warm(&s);
+        }
+    }
+
+    /// Whether there was anything to draw.
+    fn ov_fill(&self, t: &Rc<Space>) -> bool {
+        let ov = &self.ov;
         let apps = t.apps.borrow().clone();
+        let left = self.focus_left();
+        let own = |s: &Rc<Space>| s.id().unwrap_or_default().to_owned();
+        let spaces: Vec<String> = self.spaces().iter().map(own).collect();
+        let names: Vec<_> =
+            apps.iter().map(|a| (Rc::as_ptr(a), a.app_id.borrow().clone(), a.name.borrow().clone())).collect();
+        let now = format!("{} {} {left:?} {spaces:?} {names:?}", ov.rev.get(), own(t));
+        let same = *ov.drawn.borrow() == now;
+        if !same {
+            ov.drawn.replace(now);
+            self.ov_make(t, &apps, left);
+        }
+        let here = ov.pos.get().round() as usize;
+        let mut i = ov.icons.first_child();
+        let mut n = 0;
+        while let Some(w) = i {
+            if n == here {
+                w.add_css_class("on")
+            } else {
+                w.remove_css_class("on")
+            }
+            (i, n) = (w.next_sibling(), n + 1);
+        }
+        !same
+    }
+
+    fn ov_make(&self, t: &Rc<Space>, apps: &[Rc<App>], left: Option<String>) {
+        let ov = &self.ov;
         let weak = self.weak();
         let on = |f: fn(&Rc<Phone>, &Rc<Space>)| {
             let (me, t) = (weak.clone(), t.clone());
@@ -577,8 +651,8 @@ impl Phone {
             ov.labs.add(&b, Pos::FULL);
             ov.lab.borrow_mut().push(b.upcast());
         };
-        lab(Icon::new("house", 19).upcast_ref(), &self.name_of(&t));
-        for a in &apps {
+        lab(Icon::new("house", 19).upcast_ref(), &self.name_of(t));
+        for a in apps {
             lab(&self.picture_of(&a.app_id.borrow(), 24), &a.name.borrow());
         }
 
@@ -593,17 +667,15 @@ impl Phone {
 
         // The bar: only what's open.
         look::clear(&ov.bar);
-        let left = self.focus_left();
         if let Some(l) = &left {
             let b = row(10, "left");
-            b.set_hexpand(true);
-            b.set_halign(gtk::Align::Center);
+            b.set_margin_start(8);
             b.append(&Icon::new("timer", 22));
             b.append(&label(&format!("In focus for another {l}"), "strong"));
             ov.bar.append(&b);
         }
         for s in if left.is_some() { vec![] } else { self.spaces() } {
-            let here = Rc::ptr_eq(&s, &t);
+            let here = Rc::ptr_eq(&s, t);
             let pic = match s.id().and_then(|id| self.store.wadspace(id)) {
                 Some(w) => space_tile(&w, 48),
                 None => home_tile(&self.store.home_wallpaper(), 48),
@@ -618,22 +690,20 @@ impl Phone {
 
         // The whole menu.
         look::clear(&ov.menu);
-        self.draw_menu(&t, &apps, &weak);
+        self.draw_menu(t, apps, &weak);
 
         look::clear(&ov.icons);
-        let house = home_tile(&self.wallpaper_of(&t), 52);
-        let here = ov.pos.get().round() as usize;
-        ov.icons.append(&item(&house, &self.name_of(&t), 78, here == 0, on(|me, t| me.go_inner(t, 0))));
+        let house = home_tile(&self.wallpaper_of(t), 52);
+        ov.icons.append(&item(&house, &self.name_of(t), 78, false, on(|me, t| me.go_inner(t, 0))));
         for (i, a) in apps.iter().enumerate() {
             let (me, t) = (weak.clone(), t.clone());
             let pic = self.picture_of(&a.app_id.borrow(), 52);
-            ov.icons.append(&item(&pic, &a.name.borrow(), 78, here == i + 1, move |_| {
+            ov.icons.append(&item(&pic, &a.name.borrow(), 78, false, move |_| {
                 if let Some(me) = me.upgrade() {
                     me.go_inner(&t, i + 1);
                 }
             }));
         }
-        self.track(&t, 0.0, 0.0, false);
     }
 
     /// How far the bar can be pulled down: in a focus there's nowhere to go from it.
@@ -732,16 +802,12 @@ impl Phone {
 
     /// What can be done with a space, from its menu.
     fn acts(&self, t: &Rc<Space>) -> Vec<(&'static str, &'static str, Act)> {
-        let settings = |me: &Rc<Phone>, _: &Rc<Space>| {
-            if let Some(p) = look::program("settings") {
-                me.open_program(p, &[], None);
-            }
-        };
+        let stream = |me: &Rc<Phone>, _: &Rc<Space>| me.words.toast("Streaming isn\u{2019}t on the phone yet", None);
         if t.id().is_none() {
             return vec![
-                ("image", "Wallpaper", |me, _| me.wallpaper_sheet()),
+                ("monitor-up", "Stream", stream),
                 ("plus", "New", |me, _| me.new_space()),
-                ("settings", "Settings", settings),
+                ("settings", "Settings", |me, _| me.settings(None)),
                 ("lock", "Lock", |me, _| me.lock.lock(me)),
             ];
         }
@@ -749,6 +815,7 @@ impl Phone {
             ("timer", "Focus", |me, t| t.id().into_iter().for_each(|id| me.focus_sheet(id))),
             ("pencil", "Edit", |me, t| t.id().into_iter().for_each(|id| me.edit_space(id))),
             ("shield-check", "Access", |me, t| t.id().into_iter().for_each(|id| me.access_sheet(id))),
+            ("monitor-up", "Stream", stream),
             ("square", "Stop", |me, t| {
                 if let Some(id) = t.id() {
                     me.stop_space(id);

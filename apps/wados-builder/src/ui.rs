@@ -275,7 +275,7 @@ impl Ui {
     // ------------------------------------------------------------ the pages
 
     fn draw(self: &Rc<Self>) {
-        self.f.fresh(self.top.take());
+        self.f.fresh(self.top.take().then_some(0.0));
         self.bar.take();
         self.name.take();
         match self.here() {

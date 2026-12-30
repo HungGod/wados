@@ -2,7 +2,12 @@
 # What labwc runs on the phone: the shell, on a panel of 360x800 points. It's
 # started again if it ends (it locks as it starts), later each time if it
 # keeps ending at once.
-for o in $(wlr-randr | sed -n 's/^\([^ ]\+\).*/\1/p'); do wlr-randr --output "${o}" --scale 2; done
+# The quickest mode of the panel's size: a finger is followed 90 times a second.
+wlr-randr --json | jq -r '.[] | (.modes | (map(select(.preferred)) + .)[0]) as $p
+    | .name + " " + (.modes | map(select(.width == $p.width and .height == $p.height)) | max_by(.refresh)
+    | "\(.width)x\(.height)@\(.refresh)")' | while read -r o mode; do
+    wlr-randr --output "${o}" --mode "${mode}Hz" --scale 2 || wlr-randr --output "${o}" --scale 2
+done
 wtype -M logo -k F35 -m logo
 # How smooth it is, in the journal, on a trial's system (mobile/scripts/ram.sh).
 [[ ! -e /var/lib/wados-phone/frames ]] || export WADOS_FRAMES=1

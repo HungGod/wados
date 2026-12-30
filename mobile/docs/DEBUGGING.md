@@ -24,6 +24,8 @@ It can't show the phone's GPU speed, touch panel, radios, sleep or memory limits
 
 Android's own commands (`logcat`, `dumpsys`, `am`, `pm`, `screencap`, `adb install`) talk to parts of Android that WadOS doesn't have. The table has what replaces them.
 
+**Never attach `strace` or a debugger to process 1 on the phone.** systemd feeds the hardware watchdog, and 30 s after it stops the phone restarts (it did, 2026-12-29, ending a start from RAM). In a virtual machine it only hangs.
+
 ## Still to do
 
 - [ ] `adbd` in the image, **off until a switch in Settings turns it on**, and off again after a restart. First check that this build of it asks before it lets a new computer in. If it doesn't, it stays out, and `ssh` is the way in

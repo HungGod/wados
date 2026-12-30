@@ -181,6 +181,8 @@ pub struct Real {
     pub podman: Podman,
     systemd: tokio::sync::OnceCell<Systemd>,
     user: bool,
+    /// A phone, where a reload takes seconds ([`crate::quick_units`]).
+    phone: bool,
     pub units_dir: PathBuf,
     pub start_timeout: Duration,
     http: reqwest::Client,
@@ -193,6 +195,7 @@ impl Real {
             podman: Podman::new(&d.podman_socket),
             systemd: tokio::sync::OnceCell::new(),
             user: profile == wad_config::Profile::User,
+            phone: std::env::var("WADOS_PHONE").is_ok_and(|v| v == "1"),
             units_dir: d.units_dir.clone(),
             start_timeout: Duration::from_secs(d.ready_timeout_s.max(30)),
             http: reqwest::Client::new(),
@@ -377,6 +380,12 @@ impl Backend for Real {
     async fn write_units(&self, files: &[(String, String)], remove: &[String]) -> Res<bool> {
         let changed = write_unit_files(&self.units_dir, files, remove)?;
         if changed {
+            if self.phone && !self.user {
+                match crate::quick_units::apply(self.systemd().await?, files, remove).await {
+                    Ok(()) => return Ok(true),
+                    Err(e) => tracing::info!("reloading systemd: {e}"),
+                }
+            }
             self.systemd().await?.reload().await.map_err(s)?;
         }
         Ok(changed)

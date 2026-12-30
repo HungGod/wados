@@ -1,22 +1,19 @@
 //! What's this person's own: the wallpaper, the screen, the sound, the lock
-//! screen and its PIN.
+//! screen. (Its PIN: `pin.rs`.)
 
 use std::rc::Rc;
 
-use gtk::glib;
 use gtk::prelude::*;
 use wad_desk::settings::{Settings, minute_options, minutes_label};
 use wad_gtk::picture::Picture;
 use wad_model::wallpapers::PICTURES;
-use wad_pages::parts::{End, button, col, icon, item, label, plain, slider};
+use wad_pages::parts::{End, icon, item, plain, slider};
 
-use crate::radio::show_it;
-use crate::ui::Ui;
-use crate::words;
+use crate::ui::{Page, Ui};
 
 impl Ui {
     /// Changes this person's settings file; the shell reads it as it needs it.
-    fn save(self: &Rc<Self>, f: impl FnOnce(&mut Settings)) {
+    pub fn save(self: &Rc<Self>, f: impl FnOnce(&mut Settings)) {
         if let Err(e) = Settings::update(f) {
             self.f.say(&e, None);
         }
@@ -103,9 +100,7 @@ impl Ui {
     pub fn draw_lock(self: &Rc<Self>) {
         let s = Settings::load();
         let (auto, notes) = (s.lock.auto_lock_min > 0, s.lock.notifications);
-        self.lines(vec![
-            item(Some(icon("key-round")), "Change your PIN", "", End::More, false, self.act(Self::pin)).upcast(),
-        ]);
+        self.lines(vec![self.to(Page::Pin, "key-round", "")]);
         self.lines(vec![
             self.turn(Some("lock"), "Lock with the screen", "When it turns off by itself", auto, move |me| {
                 me.save(|s| s.lock.auto_lock_min = if auto { 0 } else { 5 })
@@ -114,70 +109,5 @@ impl Ui {
                 me.save(|s| s.lock.notifications = !notes);
             }),
         ]);
-    }
-
-    fn pin(self: &Rc<Self>) {
-        let b = col(10, "");
-        let field = |name: &str| {
-            let e = gtk::Entry::builder().css_classes(["field"]).visibility(false).placeholder_text(name).build();
-            e.set_input_purpose(gtk::InputPurpose::Pin);
-            e.update_property(&[gtk::accessible::Property::Label(name)]);
-            b.append(&e);
-            e
-        };
-        let (now, new, again) = (field("Your PIN now"), field("The new one"), field("The new one again"));
-        let wrong = label("", "wrong");
-        wrong.set_wrap(true);
-        wrong.set_lines(3);
-        wrong.set_visible(false);
-        b.append(&wrong);
-        b.append(&show_it(&[&now, &new, &again]));
-        let (a, c, d) = (now.clone(), new.clone(), again.clone());
-        let me = Rc::downgrade(self);
-        let go = button("Change", "go", || {});
-        go.connect_clicked(move |go| {
-            let (now, new, again) = (a.text().to_string(), c.text().to_string(), d.text().to_string());
-            let say = {
-                let wrong = wrong.clone();
-                move |t: &str| {
-                    wrong.set_label(t);
-                    wrong.set_visible(true);
-                }
-            };
-            if let Some(p) = words::pin(&now, &new, &again) {
-                return say(&p);
-            }
-            say("Changing it");
-            go.set_sensitive(false);
-            let (me, go) = (me.clone(), go.clone());
-            glib::spawn_future_local(async move {
-                let login = glib::user_name().to_string_lossy().into_owned();
-                let done = gio::spawn_blocking(move || wad_desk::pam::change("wados-lock", &login, &now, &new)).await;
-                go.set_sensitive(true);
-                match done {
-                    Ok(Ok(())) => {
-                        if let Some(me) = me.upgrade() {
-                            // The lock screen learns the new one's length as it's used.
-                            me.shell.set("pin", true, me.bad());
-                            me.f.close_sheet();
-                            me.f.say("Your PIN is changed", None);
-                        }
-                    }
-                    Ok(Err(e)) => say(&words::refused(&e)),
-                    Err(_) => say("It wasn\u{2019}t changed"),
-                }
-            });
-        });
-        for (e, next) in [(&now, &new), (&new, &again)] {
-            let next = next.clone();
-            e.connect_activate(move |_| {
-                next.grab_focus();
-            });
-        }
-        let g = go.clone();
-        again.connect_activate(move |_| g.emit_clicked());
-        b.append(&go);
-        self.f.show_sheet("Change your PIN", &b);
-        now.grab_focus();
     }
 }

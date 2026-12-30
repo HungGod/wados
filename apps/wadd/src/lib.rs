@@ -57,6 +57,7 @@ pub mod packages;
 pub mod peers;
 pub mod projects;
 pub mod proxy;
+pub mod quick_units;
 pub mod remote;
 pub mod runs;
 pub mod screen;

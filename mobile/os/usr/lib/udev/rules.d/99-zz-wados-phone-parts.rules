@@ -1,0 +1,5 @@
+# Android's own partitions, some eighty of them with ten names each, are none of
+# systemd's: it would go through them all each time it reads its units again
+# (which it does for each wadspace that opens). They keep their names in /dev.
+# (After 99-systemd.rules, which hands them to it.)
+SUBSYSTEM=="block", KERNEL=="sd*[0-9]", ENV{PARTNAME}!="userdata|boot_a|boot_b", TAG-="systemd", ENV{SYSTEMD_READY}="0"

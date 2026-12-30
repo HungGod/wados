@@ -46,7 +46,11 @@
     - [x] It runs as wadd runs one, on a hidden phone-sized screen (`wadspace/check.sh`, the x86_64 build): wadd's own test finds it up, WadBrowser opens, closing its home screen ends it. 500 to 650 MB with WadBrowser open and software graphics
     - [x] The arm64 build on the phone, from RAM (`ram.sh wadspace`): wadd opens it (ready in about 6 s), WadBrowser draws through the phone's GPU, a page fits the screen. 623 MB with a page open; the whole phone had 660 MB left and 1.5 GB in zram, with the OS and base images in RAM too
     - [ ] There, by hand: the phone's keyboard, touch and scrolling in a wadspace
-    - [ ] On the installed ext4: wadd's owners are three ranges, which Podman doesn't map but copies the base for, once each (`creating an ID-mapped copy of layer`). It fails between erofs and tmpfs (`link … operation not permitted`), so the RAM start gives it the owners ready. Prove the copy works there, and time it
+    - [x] Why the first opening took about 29 s on the phone (2026-12-29), measured there and in a virtual phone:
+      - 19 s was Podman, copying the image to give it a wadspace's owners. That's only so in a start from RAM: its storage is first on the image's own overlay, so Podman notes in `/run/containers/storage/overlay` that the kernel can't stack another, and goes on through `fuse-overlayfs`, which doesn't take wadd's three ranges. `ram.sh wadspace` now clears that note and gives the image as a read-only store at `/usr/lib/containers/storage`; the kernel then shows it with those owners, and nothing is copied
+      - 8 s was systemd reading every unit again. On a phone wadd now gives it the wadspace's service alone (`apps/wadd/src/quick_units.rs`): 0.3 s in the virtual phone. It still reloads if systemd says it has an older one
+      - With both, wadd's own opening in the virtual phone (slower than the real one) has the container up in 5 s, and 3 s the second time; before, over 150 s
+    - [ ] The same on the phone, and on the installed ext4
     - [ ] Packages for it (its ABI is `fedora44.1-phone`, so no x86_64 one is ever put on it), and a set of phone wadspaces: Web, Notes, Chat, Media, Terminal
     - [ ] Moving to a stream (`images/stream`): not on a phone yet; the base says so by having no `io.wadspaces.display` label
     - Android in a container (redroid, Waydroid) is left out for now, as asked
@@ -72,6 +76,7 @@
     - [x] Lock screen, focus mode, the Builder, New wadspace, wallpaper, what a wadspace may use (shown only), notifications, brightness, battery, the Power button
     - [ ] Sound: the slider and the volume keys are written, not tried (no sound service where it's tested)
     - [x] In place of Phosh in the image, on the phone from RAM (2026-12-29). The person's verdict: no crashes, the cards are right; a little slow; its words and buttons not yet the spike's; all wadspaces should be a grid, not large covers; the computer's Settings kept failing
-    - [ ] What that asked for, done and tried on the computer, **not yet on the phone**: the spike's words, buttons and sheets everywhere; the grid; smoother ([SHELL](SHELL.md#how-smooth-it-is)); Settings made for a phone (`apps/wados-phone-settings`)
+    - [x] What that asked for, on the phone from RAM (2026-12-29): smoother, the grid and Settings are right, no crashes. Still asked for: fades between lock and Home; Settings keeping its place; PIN dots and changing the PIN; a wadspace opens slowly and the screen went dark first; the cards more and more clunky; "Open" as a green dot; Stream in place of Wallpaper; a 12-hour clock with time zones; Settings within reach in every wadspace
+    - [ ] All of those, done and tried on the computer, **not yet on the phone** ([SHELL](SHELL.md)). Stream only says it isn't there yet
     - Why the computer's Settings failed isn't known: it didn't here, and that start's log is gone (now `ram.sh log`). It never took the phone's back
   - [ ] [Debugging](DEBUGGING.md) on the phone

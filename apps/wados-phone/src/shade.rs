@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use gtk::glib;
 use gtk::prelude::*;
-use wad_gtk::Icon;
+use wad_gtk::{Icon, clock};
 
 use crate::drag::drag;
-use crate::look::{self, col, label, plain, row};
+use crate::look::{col, label, plain, row};
 use crate::phone::Phone;
 use crate::stage::Pos;
 
@@ -220,11 +220,7 @@ impl Shade {
             b.set_valign(gtk::Align::Center);
             top.append(&b);
         };
-        round("settings", "Settings", |me| {
-            if let Some(p) = look::program("settings") {
-                me.open_program(p, &[], None);
-            }
-        });
+        round("settings", "Settings", |me| me.settings(None));
         round("power", "Power", |me| {
             me.shade.close();
             me.power_menu();
@@ -406,13 +402,11 @@ impl Shade {
     }
 
     fn fill(&self, me: &Rc<Phone>) {
-        let now =
-            |f: &str| glib::DateTime::now_local().and_then(|d| d.format(f)).map_or_else(|_| String::new(), Into::into);
-        let mut under = now("%A %-d %B");
+        let mut under = clock::say("%A %-d %B");
         if let Some(b) = me.sys.battery() {
             under.push_str(&format!(", {}%{}", b.percent, if b.charging { " charging" } else { "" }));
         }
-        self.time.set_label(&now("%H:%M"));
+        self.time.set_label(&clock::say(clock::long(me.h24.get())));
         self.under.set_label(&under);
         let r = me.store.radios();
         let word = |on: bool| if on { "On" } else { "Off" };

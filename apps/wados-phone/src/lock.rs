@@ -13,8 +13,8 @@ use std::time::Duration;
 use gtk::glib;
 use gtk::prelude::*;
 use wad_desk::settings::Settings;
-use wad_gtk::Icon;
 use wad_gtk::picture::Picture;
+use wad_gtk::{Icon, clock};
 
 use crate::drag::drag;
 use crate::look::{clear, col, label, plain, row};
@@ -58,8 +58,10 @@ fn check(typed: &str) -> bool {
 /// What a key of the PIN's does.
 type Act = Box<dyn Fn(&Lock, &Rc<Phone>)>;
 
-/// The most dots there are.
+/// The most dots there are, and how many there are while the PIN's length isn't
+/// known: a new PIN's fewest digits.
 const DOTS: usize = 12;
+const FEWEST: usize = 6;
 
 pub struct Lock {
     phone: Weak<Phone>,
@@ -301,7 +303,7 @@ impl Lock {
                 }
                 if o1.get() && !l.asks.get() {
                     let f = (way / 260.0).clamp(0.0, 1.0);
-                    l.stage.set(&l.front, Pos { y: d.dy.min(0.0) * 0.35, o: 1.0 - f * 0.6, ..Pos::FULL });
+                    l.stage.set(&l.front, Pos { y: d.dy.min(0.0) * 0.1, o: 1.0 - f * 0.7, ..Pos::FULL });
                 }
                 o1.get()
             },
@@ -338,7 +340,7 @@ impl Lock {
         self.pin.borrow_mut().clear();
         self.entry.set_text("");
         me.keys_down();
-        me.root.glide(&self.widget, Pos { y: -me.size().1, ..Pos::GONE }, 280.0);
+        me.root.glide(&self.widget, Pos::GONE.fade(0.0), 260.0);
         me.changed();
     }
 
@@ -350,9 +352,11 @@ impl Lock {
         self.entry.set_text("");
         if asks {
             self.words.set(false);
-            self.stage.set(&self.pad, Pos::FULL.fade(0.0));
-            self.stage.glide(&self.pad, Pos::FULL, 200.0);
-            self.stage.set(&self.front, Pos::GONE);
+            if self.stage.pos(&self.pad).is_none_or(|p| !p.on) {
+                self.stage.set(&self.pad, Pos::FULL.fade(0.0));
+            }
+            self.stage.glide(&self.pad, Pos::FULL, 220.0);
+            self.stage.glide(&self.front, Pos::GONE.fade(0.0), 160.0);
             self.show_way(me);
             self.count();
         } else {
@@ -397,7 +401,7 @@ impl Lock {
 
     fn draw_dots(&self) {
         let (typed, all) = (self.pin.borrow().len(), self.length());
-        let shown = if all > 0 { all } else { typed + 1 }.min(DOTS);
+        let shown = if all > 0 { all } else { typed.max(FEWEST) }.min(DOTS);
         let mut d = self.dots.first_child();
         let mut i = 0;
         while let Some(w) = d {
@@ -491,10 +495,8 @@ impl Lock {
     /// What it says, as it is now.
     pub fn draw(&self) {
         let Some(me) = self.phone.upgrade().filter(|_| self.on.get()) else { return };
-        let said =
-            |f: &str| glib::DateTime::now_local().and_then(|d| d.format(f)).map_or_else(|_| String::new(), Into::into);
-        self.time.set_label(&said("%H\n%M"));
-        self.date.set_label(&said("%A %-d %B"));
+        self.time.set_label(&clock::say(clock::short(me.h24.get())).replace(':', "\n"));
+        self.date.set_label(&clock::say("%A %-d %B"));
         self.wall.set_wallpaper(&me.store.home_wallpaper());
         let lamp = me.sys.torch();
         self.lamp.set_visible(lamp.is_some());

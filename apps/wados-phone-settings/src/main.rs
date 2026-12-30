@@ -8,9 +8,11 @@
 //! One window: a second start goes to the page it names.
 
 mod own;
+mod pin;
 mod radio;
 mod shell;
 mod system;
+mod time;
 mod ui;
 mod words;
 

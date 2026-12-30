@@ -34,6 +34,8 @@ pub struct Frame {
     touched: Cell<bool>,
     /// Waiting to be drawn again.
     due: Cell<bool>,
+    /// When the page last scrolled (µs).
+    scrolled: Cell<i64>,
     draw: RefCell<Option<Rc<dyn Fn()>>>,
     back: RefCell<Option<Rc<dyn Fn()>>>,
     me: Weak<Frame>,
@@ -91,6 +93,7 @@ impl Frame {
             going: RefCell::default(),
             touched: Cell::new(false),
             due: Cell::new(false),
+            scrolled: Cell::new(0),
             draw: RefCell::default(),
             back: RefCell::default(),
             me: me.clone(),
@@ -105,6 +108,7 @@ impl Frame {
         f.scrim.add_controller(g);
         f.keys();
         f.fingers();
+        f.scrolling();
         f
     }
 
@@ -148,6 +152,39 @@ impl Frame {
         self.window.add_controller(e);
     }
 
+    /// The page moves for a finger, and for a field that's typed in: not for
+    /// whatever else gets the focus (a line that's tapped, or the first one
+    /// once the page is drawn again).
+    fn scrolling(&self) {
+        let adj = self.scroll.vadjustment();
+        let me = self.me.clone();
+        adj.connect_value_changed(move |_| {
+            if let Some(me) = me.upgrade() {
+                me.scrolled.set(glib::monotonic_time());
+            }
+        });
+        let Some(v) = self.scroll.child().and_downcast::<gtk::Viewport>() else { return };
+        v.set_scroll_to_focus(false);
+        let me = self.me.clone();
+        let to_field = move || {
+            let Some(me) = me.upgrade() else { return };
+            let Some(t) = GtkWindowExt::focus(&me.window).filter(|w| w.is::<gtk::Text>() || w.is::<gtk::TextView>())
+            else {
+                return;
+            };
+            if let Some(v) = me.scroll.child().and_downcast::<gtk::Viewport>().filter(|v| t.is_ancestor(v)) {
+                v.scroll_to(&t, None);
+            }
+        };
+        let f = to_field.clone();
+        self.window.connect_focus_widget_notify(move |_| f());
+        // The keyboard came: there's less room.
+        adj.connect_page_size_notify(move |_| {
+            let f = to_field.clone();
+            glib::idle_add_local_once(f);
+        });
+    }
+
     /// What draws the page, and what the phone's back does when no sheet is up.
     pub fn run(&self, draw: impl Fn() + 'static, back: impl Fn() + 'static) {
         self.draw.replace(Some(Rc::new(draw)));
@@ -162,7 +199,16 @@ impl Frame {
         let me = self.me.clone();
         // After what a tap that just ended does, before the next frame.
         glib::idle_add_local_full(glib::Priority::DEFAULT, move || {
-            if let Some(me) = me.upgrade().filter(|me| !me.touched.get() && me.due.take()) {
+            let Some(me) = me.upgrade().filter(|me| !me.touched.get()) else { return glib::ControlFlow::Break };
+            if glib::monotonic_time() - me.scrolled.get() < 200_000 {
+                // It's still rolling: what's under it stays till it rests.
+                let again = me.me.clone();
+                glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                    if let Some(me) = again.upgrade().filter(|me| me.due.take()) {
+                        me.redraw();
+                    }
+                });
+            } else if me.due.take() {
                 let draw = me.draw.borrow().clone();
                 draw.inspect(|d| d());
             }
@@ -170,17 +216,25 @@ impl Frame {
         });
     }
 
-    /// An empty page, where it was scrolled to (or `at` its top).
-    pub fn fresh(&self, at_top: bool) {
+    /// How far down the page is.
+    pub fn place(&self) -> f64 {
+        self.scroll.vadjustment().value()
+    }
+
+    /// An empty page, where it was scrolled to, or `at` another place of it.
+    pub fn fresh(&self, at: Option<f64>) {
+        let to = at.unwrap_or_else(|| self.place());
         // What had the keys goes with the page, and nothing's outlined in its place.
         gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
         self.window.set_focus_visible(false);
         clear(&self.head);
         clear(&self.body);
         clear(&self.foot);
-        if at_top {
-            self.scroll.vadjustment().set_value(0.0);
-        }
+        // As long as it has to be for that: how long it really is comes with its layout.
+        let adj = self.scroll.vadjustment();
+        adj.set_upper(adj.upper().max(to + adj.page_size()));
+        adj.set_value(to);
+        self.scrolled.set(0);
     }
 
     pub fn go_back(&self) {

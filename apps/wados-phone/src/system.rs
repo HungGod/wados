@@ -111,6 +111,39 @@ pub struct System {
     volume: Cell<Option<(f64, bool)>>,
     /// The battery, and when it was asked (µs).
     asked: Cell<Option<(i64, Option<Battery>)>>,
+    floors: Vec<Floor>,
+    /// Until when the processor doesn't go under its quick speed (µs); 0: it may.
+    until: Cell<i64>,
+}
+
+/// How slow a cluster of the processor may go (cpufreq's scaling_min_freq,
+/// which the phone's image lets this person write): as slow as it can, and as
+/// it's wanted while the screen moves. Left to itself it speeds up some frames
+/// after a finger began, and each time again.
+struct Floor {
+    file: PathBuf,
+    slow: u32,
+    quick: u32,
+}
+
+/// How long it stays quick after the last thing a finger did (µs).
+const QUICK: i64 = 900_000;
+
+fn floors_in(sys: &Path) -> Vec<Floor> {
+    let floor = |p: &PathBuf| {
+        let most = number(p, "cpuinfo_max_freq")?;
+        let mut all: Vec<u32> =
+            read(p, "scaling_available_frequencies")?.split_whitespace().filter_map(|f| f.parse().ok()).collect();
+        all.sort_unstable();
+        let quick = all.into_iter().find(|f| u64::from(*f) * 10 >= u64::from(most) * 7)?;
+        Some(Floor { file: p.join("scaling_min_freq"), slow: number(p, "cpuinfo_min_freq")?, quick })
+    };
+    let cpu = sys.join("../devices/system/cpu/cpufreq");
+    all(&cpu)
+        .iter()
+        .filter_map(floor)
+        .filter(|f| std::fs::OpenOptions::new().write(true).open(&f.file).is_ok())
+        .collect()
 }
 
 impl System {
@@ -147,8 +180,11 @@ impl System {
             }
         });
         let outputs = wad_desk::outputs::start(|_| {}).map_err(|e| tracing::warn!("the screen's power: {e}")).ok();
+        let sys = std::env::var_os("WADOS_SYS").map_or_else(|| "/sys/class".into(), PathBuf::from);
         let me = Rc::new(Self {
-            sys: std::env::var_os("WADOS_SYS").map_or_else(|| "/sys/class".into(), PathBuf::from),
+            floors: floors_in(&sys),
+            until: Cell::new(0),
+            sys,
             bus: RefCell::default(),
             dry: std::env::var("WADOS_LOGIND_DRY_RUN").is_ok_and(|v| v == "1"),
             outputs,
@@ -165,7 +201,35 @@ impl System {
             }
         });
         me.look_sound();
+        // One that ended while it was quick left it so.
+        me.floor(false);
         me
+    }
+
+    fn floor(&self, quick: bool) {
+        for f in &self.floors {
+            if let Err(e) = std::fs::write(&f.file, if quick { f.quick } else { f.slow }.to_string()) {
+                tracing::warn!("{}: {e}", f.file.display());
+            }
+        }
+    }
+
+    /// The processor is quick from now, and for a moment after the last time this was said.
+    pub fn quick(self: &Rc<Self>) {
+        if self.floors.is_empty() || self.until.replace(glib::monotonic_time() + QUICK) != 0 {
+            return;
+        }
+        self.floor(true);
+        let me = Rc::downgrade(self);
+        glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+            let Some(me) = me.upgrade() else { return glib::ControlFlow::Break };
+            if glib::monotonic_time() < me.until.get() {
+                return glib::ControlFlow::Continue;
+            }
+            me.until.set(0);
+            me.floor(false);
+            glib::ControlFlow::Break
+        });
     }
 
     /// As it was a few seconds ago at most: asking the battery itself takes a moment.
@@ -293,6 +357,23 @@ mod tests {
         assert_eq!((b, b.icon()), (Battery { percent: 64, charging: false }, "battery"));
         assert_eq!(screen_in(sys).unwrap().name, "panel0");
         assert_eq!(torch_in(sys).unwrap().name, "white:flash");
+    }
+
+    #[test]
+    fn the_processors_quick_speed_is_one_it_has() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sys = tmp.path().join("class");
+        std::fs::create_dir_all(&sys).unwrap();
+        assert!(floors_in(&sys).is_empty());
+        let files = [
+            ("cpuinfo_max_freq", "2400000"),
+            ("cpuinfo_min_freq", "806400"),
+            ("scaling_available_frequencies", "806400 1305600 1766400 2400000 "),
+            ("scaling_min_freq", "806400"),
+        ];
+        put(&sys, "../devices/system/cpu/cpufreq/policy4", &files);
+        let f = &floors_in(&sys)[0];
+        assert_eq!((f.slow, f.quick), (806_400, 1_766_400));
     }
 
     #[test]
