@@ -17,7 +17,7 @@ exit 3
 S
 printf '#!/bin/bash\n[[ -e %q ]] && echo $RANDOM$RANDOM || echo 77\n' "${t}/loops" > "${t}/bin/pgrep"
 printf '#!/bin/bash\nexit 0\n' > "${t}/bin/sleep"; chmod 755 "${t}"/bin/*
-go() { PATH="${t}/bin:${PATH}" WADOS_START="${t}/start" WADOS_SYSROOT="${t}/sys" WADOS_CMDLINE="${t}/cmdline" WADOS_WAIT=1 "${b}/started" > "${t}/said" 2>&1; }
+go() { PATH="${t}/bin:${PATH}" WADOS_START="${t}/start" WADOS_SYSROOT="${t}/sys" WADOS_CMDLINE="${t}/cmdline" WADOS_WAIT="${WAIT:-1}" "${b}/started" > "${t}/said" 2>&1; }
 touch "${t}/loops" "${t}/well"
 go && bad "a shell that ends and starts isn't up"
 [[ ! -e "${t}/rebooted" ]] || bad "restarted with no older system"
@@ -28,6 +28,19 @@ rm "${t}/loops" "${t}/rebooted"; touch "${t}/half"; go || true
 rm "${t}/half"; echo "abc.0 2" > "${t}/start/tries"; go || bad "it's up"
 [[ "$(cat "${t}/start/good")" == abc.0 && ! -e "${t}/start/tries" ]] || bad "not said to be good"
 rm "${t}/well"; go || bad "a good one isn't asked again"
+# By how long it's on, never by the clock: that jumps by months when the network sets it.
+\grep -v '^#' "${b}/started" | \grep -qE 'SECONDS|EPOCH|date ' && bad "it goes by the clock"
+rm -rf "${t}/start"/* "${t}/rebooted"; echo "12.00 1.00" > "${t}/uptime"
+cat > "${t}/bin/sleep" <<S
+#!/bin/bash
+read -r s _ < "${t}/uptime"; s="\${s%%.*}"; echo "\$((s + \${1%%.*})).00 1.00" > "${t}/uptime"
+((s < 200)) || touch "${t}/well"
+S
+WAIT=300 WADOS_UPTIME="${t}/uptime" go || bad "it came up after 200 s of 300"
+[[ -s "${t}/start/good" && ! -e "${t}/rebooted" ]] || bad "restarted before its time"
+rm "${t}/well" "${t}/start/good"; echo "12.00 1.00" > "${t}/uptime"
+WAIT=100 WADOS_UPTIME="${t}/uptime" go || true
+[[ -s "${t}/rebooted" ]] || bad "not restarted after its time"
 echo "console=tty0" > "${t}/cmdline"; go || bad "from RAM there's nothing to say"
 echo "ok: a system says it started"
 

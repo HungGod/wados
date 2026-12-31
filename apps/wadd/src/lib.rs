@@ -617,7 +617,8 @@ fn host_system(
 }
 
 /// The base, the images built, and the containers, against what wadd
-/// thinks, every `every`: the present first (each wadspace's image and run).
+/// thinks, whenever something happened to them (where nothing says so, every
+/// `every`): the present first (each wadspace's image and run).
 /// And, once a minute, the keys' folders nothing names any more (the browser
 /// asks for them too when it starts, but a machine whose browser never runs
 /// has to be cleared by someone).
@@ -633,6 +634,9 @@ async fn watch_machine(app: Arc<AppState>, every: Duration) {
     app.builds.publish_all();
     app.runs.publish_all();
     let mut keys_at = std::time::Instant::now();
+    let mut changed = true;
+    // One for as long as it takes: begun again it would miss what it was told.
+    let mut news = Box::pin(app.runs.changed(every));
     let mut steam_at = std::time::Instant::now() - STEAM_EVERY;
     loop {
         if steam_at.elapsed() >= STEAM_EVERY {
@@ -640,7 +644,6 @@ async fn watch_machine(app: Arc<AppState>, every: Duration) {
             let steam = app.steam.clone();
             let _ = tokio::task::spawn_blocking(move || steam.accounts()).await;
         }
-        app.runs.reconcile().await;
         if keys_at.elapsed() >= KEYS_EVERY {
             keys_at = std::time::Instant::now();
             let lib = app.docs.snapshot();
@@ -648,12 +651,26 @@ async fn watch_machine(app: Arc<AppState>, every: Duration) {
             let keys = app.keys.clone();
             let _ = tokio::task::spawn_blocking(move || keys.prune(&in_use)).await;
         }
-        if app.builds.refresh_base().await {
-            tracing::info!("the base changed: {:?}", app.builds.base().map(|b| b.id));
+        if changed {
+            app.runs.reconcile().await;
+            if app.builds.refresh_base().await {
+                tracing::info!("the base changed: {:?}", app.builds.base().map(|b| b.id));
+            }
+            app.builds.check_records().await;
+            app.builds.publish_all();
         }
-        app.builds.check_records().await;
-        app.builds.publish_all();
-        tokio::time::sleep(every).await;
+        // Podman isn't asked again until something happened: its service
+        // ends by itself meanwhile. Until there's a base, and while one is
+        // coming up, that's waited for.
+        let waiting = app.builds.base().is_none() || app.runs.coming_up();
+        changed = tokio::select! {
+            _ = &mut news => {
+                news = Box::pin(app.runs.changed(every));
+                true
+            }
+            _ = tokio::time::sleep(every), if waiting => true,
+            _ = tokio::time::sleep(STEAM_EVERY.saturating_sub(steam_at.elapsed())) => false,
+        };
     }
 }
 

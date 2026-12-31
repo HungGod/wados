@@ -43,6 +43,14 @@ pub const PROGRAMS: &[Program] = &[
         app_id: "io.wados.Settings",
         run: &["wados-phone-settings"],
     },
+    Program {
+        key: "terminal",
+        name: "Terminal",
+        icon: "square-terminal",
+        colour: "terminal",
+        app_id: "io.wados.Terminal",
+        run: &["foot", "--app-id=io.wados.Terminal", "--font=monospace:size=12", "--title=Terminal"],
+    },
 ];
 
 pub fn program(key: &str) -> Option<&'static Program> {

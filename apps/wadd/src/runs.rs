@@ -1655,12 +1655,24 @@ impl Runs {
 
     // ------------------------------------------------------------ reconcile
 
+    /// Until something may have happened to a wadspace or the images ([`Backend::changed`]).
+    pub async fn changed(&self, every: Duration) {
+        self.backend.changed(every).await;
+    }
+
+    /// Is one's desktop waited for? Nothing says when that's there.
+    pub fn coming_up(&self) -> bool {
+        self.states.lock().unwrap().values().any(|s| s.state.phase == Phase::Waiting)
+    }
+
     /// What podman says now, against what wadd thinks: containers that
     /// stopped by themselves, and ones running that wadd didn't start.
+    ///
+    /// It's asked every few seconds for as long as the machine is on, so it's
+    /// one question for all of them; only one that isn't as wadd thinks is
+    /// looked at by itself.
     pub async fn reconcile(self: &Arc<Self>) {
-        if !self.backend.available().await {
-            return;
-        }
+        let Ok(all) = self.backend.container_statuses().await else { return };
         let mut ids: Vec<String> = self.docs.live().into_iter().map(|w| w.id).collect();
         ids.extend(self.states.lock().unwrap().keys().filter(|k| !ids.contains(k)).cloned().collect::<Vec<_>>());
         for id in ids {
@@ -1670,8 +1682,14 @@ impl Runs {
                 continue;
             }
             let name = container_name(&id);
-            let Ok(status) = self.backend.container_status(&name).await else { continue };
             let phase = self.state(&id).state.phase;
+            let seems = all.get(&name).is_some_and(|s| s == RUNNING);
+            let as_it_is = if seems { phase != Phase::Idle } else { phase != Phase::Ready };
+            if as_it_is && phase != Phase::Waiting {
+                continue;
+            }
+            // `all` may be from before it was started or stopped.
+            let Ok(status) = self.backend.container_status(&name).await else { continue };
             if status == RUNNING {
                 if matches!(phase, Phase::Idle | Phase::Waiting) {
                     // Running, and wadd didn't start it (or it restarted): as it was shown.

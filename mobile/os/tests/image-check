@@ -36,6 +36,7 @@ units="$(systemd-analyze verify --man=no rmtfs.service tqftpserv.service greetd.
     wados-phone-bluetooth@hci0.service wados-phone-started.service wados-phone-setup.path wados-phone-setup.service \
     wados-phone-base.service 2>&1)"
 grep -E 'wados|rmtfs|tqftp|greetd' <<< "${units}" && no "units"
+[[ "$(semodule -l | grep -cxE 'wados|wados-phone')" == 2 ]] || no "WadOS's SELinux rules aren't loaded"
 udevadm verify /usr/lib/udev/rules.d/{90,99-zz}-wados-phone*.rules > /dev/null || no "udev rules"
 for f in /usr/lib/firmware/qcom/a610_zap.mbn* /usr/lib/firmware/qcom/a630_sqe.fw* /usr/lib/firmware/qcom/a610_sqe.fw*; do ls "${f}" 2> /dev/null; done
 [[ -s /usr/lib/firmware/qcom/sm6225/Moto-G-Play-2024-tplg.bin ]] || no "no sound graph"

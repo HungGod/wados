@@ -236,6 +236,11 @@ impl Words {
 
     /// One of several, each a row: `lines`' names, with a picture of its own or an icon, and a few words under it.
     pub fn choose(&self, title: &str, lines: Vec<(Line, Option<gtk::Widget>, &str)>) {
+        self.sheet(title, &self.rows(lines));
+    }
+
+    /// Its rows, for a sheet that has more than them.
+    pub fn rows(&self, lines: Vec<(Line, Option<gtk::Widget>, &str)>) -> gtk::Box {
         let b = col(0, "rows");
         b.set_margin_top(8);
         for (l, pic, under) in lines {
@@ -257,7 +262,7 @@ impl Words {
                 act();
             }));
         }
-        self.sheet(title, &b);
+        b
     }
 
     /// A few words, with an Undo when there's one.

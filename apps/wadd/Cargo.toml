@@ -58,5 +58,6 @@ wad-net = { workspace = true, features = ["fake"] }
 # A fake tailscaled and tailscale CLI for the tailnet's tests.
 wad-tailscale = { workspace = true, features = ["fake"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 wad-wadd-client.workspace = true
 wiremock.workspace = true

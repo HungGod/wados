@@ -106,7 +106,8 @@ RUN set -eu; \
     ln -s ../../fonts/wados /usr/share/wados/assets/fonts; \
     chmod -R a+rX /usr/share/wados /usr/share/fonts/wados /usr/share/icons/WadOS; \
     fc-cache -f /usr/share/fonts/wados; \
-    semodule -i /usr/share/selinux/packages/wados/wados.cil; semodule -l | grep -qx wados; \
+    semodule -i /usr/share/selinux/packages/wados/wados.cil /usr/share/selinux/packages/wados/wados-phone.cil; \
+    [ "$(semodule -l | grep -cxE 'wados|wados-phone')" = 2 ]; \
     systemd-sysusers /usr/lib/sysusers.d/wados.conf; \
     for f in /etc/subuid /etc/subgid; do echo "wadspaces:1000000:65536" >> "${f}"; done
 
@@ -122,6 +123,7 @@ RUN set -eu; \
     chmod 644 "${m}/initramfs.img"; \
     lsinitrd "${m}/initramfs.img" > /tmp/initrd.txt; \
     grep -q ostree-prepare-root /tmp/initrd.txt || { echo "the initramfs can't start ostree" >&2; exit 1; }; \
+    ! grep -q chipone_icnl9916 /tmp/initrd.txt || { echo "the touch driver would start before its firmware is there" >&2; exit 1; }; \
     echo "kernel ${kver}, initramfs $(du -h "${m}/initramfs.img" | cut -f1)"; \
     rm -rf /tmp/initrd.txt /tmp/dracut.log /var/roothome
 

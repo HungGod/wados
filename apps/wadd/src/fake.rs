@@ -68,6 +68,8 @@ pub struct State {
     pub offline: bool,
     /// Podman doesn't answer.
     pub down: bool,
+    /// How often a container was asked after by itself.
+    pub asked: usize,
     /// Polls before a started wadspace's desktop is up.
     pub desktop_after: u32,
     /// Running sidecars don't answer on their ports.
@@ -485,6 +487,7 @@ impl Backend for Fake {
         if st.down {
             return Err("podman isn't answering".into());
         }
+        st.asked += 1;
         // A stopping one goes after a few looks.
         if let Some(c) = st.containers.get_mut(name)
             && c.status == STOPPING
@@ -495,6 +498,14 @@ impl Backend for Fake {
             }
         }
         Ok(st.containers.get(name).map_or(MISSING.to_string(), |c| c.status.clone()))
+    }
+
+    async fn container_statuses(&self) -> Res<std::collections::HashMap<String, String>> {
+        let st = self.state.lock().unwrap();
+        if st.down {
+            return Err("podman isn't answering".into());
+        }
+        Ok(st.containers.iter().map(|(n, c)| (n.clone(), c.status.clone())).collect())
     }
 
     async fn container_pid(&self, name: &str) -> Res<Option<u32>> {
@@ -696,6 +707,8 @@ pub struct FakeHands {
     pub bridges: Mutex<Vec<String>>,
     /// The compositor refuses sockets.
     pub refuse: std::sync::atomic::AtomicBool,
+    /// Its desktop has no socket for a clipboard bridge (a phone's).
+    pub no_bridge: std::sync::atomic::AtomicBool,
 }
 
 struct FakeBridge;
@@ -737,6 +750,9 @@ impl crate::screen::Hands for FakeHands {
 
     fn bridge(&self, _comp: &crate::screen::Compositor, id: &str, _pid: u32) -> Res<Box<dyn crate::screen::Running>> {
         self.bridges.lock().unwrap().push(id.to_string());
+        if self.no_bridge.load(Ordering::SeqCst) {
+            return Err("its labwc has no socket yet".into());
+        }
         Ok(Box::new(FakeBridge))
     }
 }

@@ -46,6 +46,7 @@ fn main() -> Result<()> {
         tracing::debug!(flag, "ignored");
     }
     gpu(req.gpu.as_deref());
+    player_errors();
 
     let status = wadbrowser_ui::run(&req)?;
     std::process::exit(status);
@@ -89,6 +90,18 @@ fn gpu(wanted: Option<&str>) {
             tracing::info!("GPU: {key}={value} (render node: {})", node.as_deref().unwrap_or("none"));
             // SAFETY: first thing in main, before any other thread exists.
             unsafe { std::env::set_var(key, value) };
+        }
+    }
+}
+
+/// What goes wrong in a page's video or sound is said in the log: errors
+/// only. A player that stands still says nothing otherwise.
+fn player_errors() {
+    if std::env::var_os("GST_DEBUG").is_none() {
+        // SAFETY: as in `gpu`: no other thread exists yet.
+        unsafe {
+            std::env::set_var("GST_DEBUG", "1");
+            std::env::set_var("GST_DEBUG_NO_COLOR", "1");
         }
     }
 }

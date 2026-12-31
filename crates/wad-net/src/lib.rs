@@ -256,6 +256,17 @@ impl NetworkManager {
         Self { conn, lock: tokio::sync::Mutex::new(()) }
     }
 
+    /// NetworkManager's word that something connected or went: its own state's,
+    /// a device's and a connection's signals are all called this.
+    pub async fn changes(&self) -> Result<zbus::MessageStream, Error> {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender("org.freedesktop.NetworkManager")?
+            .member("StateChanged")?
+            .build();
+        Ok(zbus::MessageStream::for_match_rule(rule, &self.conn, Some(16)).await?)
+    }
+
     async fn nm(&self) -> Result<NmProxy<'_>, Error> {
         Ok(NmProxy::builder(&self.conn).cache_properties(NO_CACHE).build().await?)
     }

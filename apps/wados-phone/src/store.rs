@@ -96,6 +96,8 @@ impl Default for Saved {
 }
 
 pub const COLUMNS: usize = 4;
+/// How many the row at the bottom has room for.
+pub const IN_DOCK: usize = 5;
 
 /// Where each thing on a page is (column, row), placed as they come, in the first room there is.
 pub fn place(items: &[Item]) -> Vec<(usize, usize)> {
@@ -174,16 +176,38 @@ impl Saved {
         }
     }
 
-    /// Puts the wadspaces it hasn't met on Home, the first two as covers.
+    /// A program that came with an update goes on Home once: in the row at the
+    /// bottom while there's room. One taken off stays off.
+    pub fn greet(&mut self) {
+        for key in ["terminal"] {
+            let item = Item::App { key: key.into() };
+            let k = item.key();
+            if self.met.contains(&k) {
+                continue;
+            }
+            self.met.push(k.clone());
+            let on = |i: &Item| match i {
+                Item::Group { items, .. } => items.iter().any(|i| i.key() == k),
+                i => i.key() == k,
+            };
+            if self.pages.iter().chain([&self.dock]).flatten().any(on) {
+                continue;
+            }
+            if self.dock.len() < IN_DOCK {
+                self.dock.push(item);
+            } else if let Some(p) = self.pages.last_mut() {
+                p.push(item);
+            }
+        }
+    }
+
+    /// Puts the wadspaces it hasn't met on Home, as covers.
     pub fn meet(&mut self, live: &[String]) -> bool {
         let new: Vec<_> = live.iter().filter(|id| !self.met.contains(id)).cloned().collect();
         for id in &new {
             let there = self.pages.iter().chain([&self.dock]).flatten().any(|i| i.key() == format!("ws:{id}"));
-            if !there {
-                let big = self.met.len() < 2;
-                if let Some(p) = self.pages.last_mut() {
-                    p.push(Item::Wadspace { id: id.clone(), big });
-                }
+            if !there && let Some(p) = self.pages.last_mut() {
+                p.push(Item::Wadspace { id: id.clone(), big: true });
             }
             self.met.push(id.clone());
         }
@@ -292,6 +316,8 @@ impl Store {
             }),
             Err(_) => Saved::default(),
         };
+        let mut saved = saved;
+        saved.greet();
         Rc::new(Self {
             library: RefCell::default(),
             runs: RefCell::default(),
@@ -497,6 +523,21 @@ mod tests {
         // A wadspace that's gone goes, and an empty page with it.
         s.tidy(&live[..2], 3);
         assert_eq!(s.pages.len(), 1);
+    }
+
+    #[test]
+    fn the_terminal_comes_to_home_once() {
+        let k = || Item::App { key: "terminal".into() };
+        let mut s = Saved::default();
+        s.greet();
+        assert_eq!(s.dock.last(), Some(&k()));
+        s.dock.pop();
+        s.greet();
+        assert!(!s.dock.contains(&k()), "taken off, it stays off");
+        // No room at the bottom: on the page.
+        let mut s = Saved { dock: (0..IN_DOCK).map(|i| ws(&i.to_string(), false)).collect(), ..Saved::default() };
+        s.greet();
+        assert_eq!(s.pages[0].last(), Some(&k()));
     }
 
     #[test]

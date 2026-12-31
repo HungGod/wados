@@ -22,6 +22,8 @@ booted() { timeout 60 "${vm}" ssh 'bootc status --format json | python3 -c "impo
 off() { say "shutting down"; timeout 60 "${vm}" ssh "$* systemctl poweroff" > /dev/null 2>&1; down; }
 running && { say "FAIL: it's running already"; exit 1; }
 up; new="$(booted)"; say "running ${new:0:19}"
+want="$(cat "${log%/*}/update.digest" 2> /dev/null)"
+[[ -z "${want}" || "${new}" == "${want}" ]] || { say "FAIL: that isn't the update (${want:0:19}): was it switched to?"; exit 1; }
 timeout 60 "${vm}" ssh 'echo "failed: $(systemctl --failed --no-legend --plain | cut -d" " -f1 | xargs)"; id -un 1000; podman images -q | wc -l; touch /var/lib/kept' 2> /dev/null
 off 'bootc rollback;'
 up; old="$(booted)"; say "running ${old:0:19}"

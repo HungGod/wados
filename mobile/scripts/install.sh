@@ -89,6 +89,9 @@ check() {
     [[ "$(on 'uname -r; touch /tmp/keep')" == *wados-phone* ]] || die "the phone isn't in the RAM image's small root"
     [[ "$(on 'cat /etc/usb-serial')" == "${serial}" ]] || die "another phone"
     send /tmp/on-phone < "${here}/install/on-phone"; on 'chmod 755 /tmp/on-phone; grep -q " /ram " /proc/mounts || { mkdir -p /ram; mount -t tmpfs -o size=2g ram /ram; }' > /dev/null
+    # For its first minute or so rescue/init locks every disk again each second:
+    # a write in that time is refused halfway (the first install, 2026-12-30).
+    [[ -n "${virtual}" ]] || while (($(on 'cut -d. -f1 /proc/uptime') < 120)); do sleep 3; done
     local p d; d="$(part disks)"; [[ "${d}" == checked ]] || die "these can be written: ${d}"
     for p in userdata boot_a; do [[ "$(part part "${p}" | cut -d' ' -f2)" == "$(bytes "${p}")" ]] || die "${p} isn't as large as in the backup"; done
     [[ -n "${virtual}" ]] || for p in vendor_boot_a init_boot_a dtbo_a vbmeta_a; do

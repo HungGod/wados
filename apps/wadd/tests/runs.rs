@@ -170,6 +170,11 @@ async fn reconcile_follows_containers_that_stop_by_themselves_or_ran_before() {
     let a = rig.wadspace("A", &[AppId::Terminal], &[]);
     rig.runs.open(&a, SessionDisplay::Screen).unwrap();
     rig.runs.settled(&a).await;
+    // As wadd thinks it is: nobody's asked after by itself.
+    let asked = || rig.fake.state.lock().unwrap().asked;
+    let before = asked();
+    rig.runs.reconcile().await;
+    assert_eq!(asked(), before);
     // Its window was closed: its desktop halts the container.
     rig.fake.exit(&format!("wad-{a}"));
     rig.runs.reconcile().await;
@@ -190,6 +195,36 @@ async fn reconcile_follows_containers_that_stop_by_themselves_or_ran_before() {
     rig.fake.state.lock().unwrap().down = true;
     rig.runs.reconcile().await;
     assert_eq!(rig.runs.state(&b).state.phase, Phase::Ready);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_desktop_with_no_socket_isnt_asked_for_its_clipboard_forever() {
+    let rig = rig();
+    rig.builds.refresh_base().await;
+    rig.hands.no_bridge.store(true, std::sync::atomic::Ordering::SeqCst);
+    let id = rig.wadspace("Plain", &[AppId::Terminal], &[]);
+    rig.runs.open(&id, SessionDisplay::Screen).unwrap();
+    rig.runs.settled(&id).await;
+    let tries = || rig.hands.bridges.lock().unwrap().len();
+    let ticks = async |n: u32| {
+        let before = tries();
+        for _ in 0..n {
+            tokio::time::advance(std::time::Duration::from_secs(3)).await;
+            rig.screen.tick(rig.runs.on_screen()).await;
+        }
+        tries() - before
+    };
+    assert_eq!(ticks(5).await, 5, "one that's coming up is asked each time");
+    ticks(400).await;
+    assert!(ticks(200).await <= 2, "ten minutes");
+    // Stopped and opened again, it's asked at once, and has it now.
+    rig.runs.stop(&id).await.unwrap();
+    rig.screen.tick(rig.runs.on_screen()).await;
+    rig.hands.no_bridge.store(false, std::sync::atomic::Ordering::SeqCst);
+    rig.runs.open(&id, SessionDisplay::Screen).unwrap();
+    rig.runs.settled(&id).await;
+    rig.screen.tick(rig.runs.on_screen()).await;
+    assert!(rig.screen.bridged(&id));
 }
 
 #[tokio::test]

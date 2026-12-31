@@ -324,8 +324,9 @@ impl Bluez {
     }
 
     /// Pairs, trusts and connects a device (the agent asks what it must),
-    /// once it's done.
-    pub async fn pair(&self, address: &str) -> Result<(), Error> {
+    /// once it's done. A device that's paired and then won't connect (another
+    /// phone, that has nothing to play on) is paired: why it didn't is what's returned.
+    pub async fn pair(&self, address: &str) -> Result<Option<Error>, Error> {
         let (_, _, d) = self.device(address).await?;
         self.busy(address, true);
         let r = async {
@@ -334,8 +335,7 @@ impl Bluez {
                 r => r?,
             }
             d.set_trusted(true).await?;
-            d.connect().await?;
-            Ok::<_, Error>(())
+            Ok::<_, Error>(d.connect().await.err().map(|e| friendly(e.into())))
         }
         .await;
         self.busy(address, false);

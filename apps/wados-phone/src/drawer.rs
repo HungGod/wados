@@ -306,7 +306,7 @@ fn one(me: &Rc<Phone>, i: &Item) -> gtk::Widget {
         let Some(at) = b.first_child().and_then(|c| c.first_child()).and_then(|p| me.spot(&p)) else { return };
         let on_home = me.store.saved(|s| desk::Desk::find(s, &to.key())).is_some();
         let lines = match &to {
-            Item::Wadspace { id, .. } => me.space_menu(id, on_home, None),
+            Item::Wadspace { id, .. } => return me.space_sheet(id, on_home, None),
             i => {
                 let (weak, i2) = (me.weak(), i.clone());
                 let open = Line::new("external-link", "Open", move || {

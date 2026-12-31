@@ -24,7 +24,11 @@ up() {
     local a; a="$(shell)"; [[ -n "${a}" ]] || return 1
     sleep "${settle}"; [[ "$(shell)" == "${a}" ]]
 }
-while ((SECONDS < wait)); do
+# By how long the phone has been on. Not by the clock (bash's SECONDS goes by
+# it): that's months behind until the network has set it.
+on() { local s; read -r s _ < "${WADOS_UPTIME:-/proc/uptime}"; echo "${s%%.*}"; }
+from="$(on)"
+while (($(on) - from < wait)); do
     if up; then
         { tail -n 5 "${dir}/good" 2> /dev/null; echo "${me}"; } > "${dir}/good.new"
         sync "${dir}/good.new"; mv "${dir}/good.new" "${dir}/good"; rm -f "${dir}/tries"; sync "${dir}"

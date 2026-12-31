@@ -25,7 +25,9 @@ use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use tokio::time::Instant;
 use wad_gen::units::{PULSE, SANDBOX_ENGINE, SOCKET, container_name, sandbox_app_id};
 use wad_proto::{ApiError, Event, ScreenFrom, ScreenInfo};
 
@@ -87,6 +89,13 @@ struct Served {
     _guard: Guard,
 }
 
+/// How long after so many failures a clipboard bridge is tried again. A
+/// desktop that's coming up has its socket within the first few; one that
+/// has none (on a phone the apps are the shell's own) is hardly asked.
+fn again_in(failed: u32) -> Duration {
+    Duration::from_secs(if failed < 10 { 2 } else { (5 << (failed - 10).min(6)).min(300) })
+}
+
 #[derive(Default)]
 struct State {
     served: HashMap<String, Served>,
@@ -95,6 +104,8 @@ struct State {
     /// What gets no clipboard bridge.
     sealed: HashSet<String>,
     bridges: HashMap<String, Box<dyn Running>>,
+    /// Those that couldn't be made: how often, and when they're tried again.
+    waiting: HashMap<String, (u32, Instant)>,
     /// The last error each had, said once.
     said: HashMap<String, String>,
     made: u64,
@@ -386,7 +397,11 @@ impl Screen {
             let up: HashSet<&String> =
                 want.iter().filter(|(id, up)| *up && !sealed.contains(id)).map(|(id, _)| id).collect();
             s.bridges.retain(|id, b| served.contains(id) && up.contains(id) && b.alive());
-            up.into_iter().filter(|id| served.contains(*id) && !s.bridges.contains_key(*id)).cloned().collect()
+            let start: Vec<String> =
+                up.into_iter().filter(|id| served.contains(*id) && !s.bridges.contains_key(*id)).cloned().collect();
+            // One that stopped starts from the beginning.
+            s.waiting.retain(|id, _| start.contains(id));
+            start.into_iter().filter(|id| s.waiting.get(id).is_none_or(|(_, at)| *at <= Instant::now())).collect()
         };
         if start.is_empty() {
             return;
@@ -399,10 +414,17 @@ impl Screen {
                 Ok(Ok(b)) => {
                     tracing::info!("{id}: its clipboard is the machine's");
                     let mut s = self.state.lock().unwrap();
+                    s.waiting.remove(&id);
                     s.bridges.insert(id.clone(), b);
                     s.said.remove(&format!("{id}/clipboard"));
                 }
                 Ok(Err(e)) => {
+                    {
+                        let mut s = self.state.lock().unwrap();
+                        let w = s.waiting.entry(id.clone()).or_insert((0, Instant::now()));
+                        w.0 += 1;
+                        w.1 = Instant::now() + again_in(w.0);
+                    }
                     self.say(&format!("{id}/clipboard"), format!("{id}: its clipboard isn't the machine's: {e}"))
                 }
                 Err(_) => {}

@@ -293,13 +293,24 @@ impl api_phase8::Bluetooth for Arc<MachineBluetooth> {
             let name = me.name_of(&address);
             let r = bz.pair(&address).await;
             me.set_prompt(None);
-            if let Err(e) = r {
-                tracing::info!("bluetooth: pairing {name}: {e}");
+            let said = match r {
+                Ok(None) => None,
+                Ok(Some(e)) => {
+                    tracing::info!("bluetooth: {name} is paired, but connecting: {e}");
+                    let why = "It isn't connected: it may have nothing to use with this machine";
+                    Some((Level::Info, format!("{name} is paired"), why.to_owned()))
+                }
+                Err(e) => {
+                    tracing::info!("bluetooth: pairing {name}: {e}");
+                    Some((Level::Error, format!("Couldn't pair {name}"), e.to_string()))
+                }
+            };
+            if let Some((level, title, body)) = said {
                 me.bus.publish(Event::Notice {
-                    level: Level::Error,
-                    title: format!("Couldn't pair {name}"),
+                    level,
+                    title,
                     undo: None,
-                    body: Some(e.to_string()),
+                    body: Some(body),
                     icon: Some("bluetooth".into()),
                     action: None,
                     toast: true,

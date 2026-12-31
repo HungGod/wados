@@ -57,14 +57,25 @@
     - [ ] Moving to a stream (`images/stream`): not on a phone yet; the base says so by having no `io.wadspaces.display` label
     - Android in a container (redroid, Waydroid) is left out for now, as asked
   - [ ] Not in it yet: sensors and call audio (`hexagonrpcd` and `libssc` aren't in Fedora), disk encryption
-- [ ] **5. First write: stop and ask.** Needs the backup (it stands in for stock firmware: [SAFETY](SAFETY.md)) and a tried restore. Only `userdata` and `boot_a`
+- [x] **5. First write: stop and ask.** Needs the backup (it stands in for stock firmware: [SAFETY](SAFETY.md)) and a tried restore. Only `userdata` and `boot_a`
   - [x] Restoring `boot_a` from the backup: read back identical, and Android starts
-  - [ ] Keep the slot marked as working, or the bootloader gives up on it after 7 starts (the plan is in [SAFETY](SAFETY.md))
+  - [x] Keep the slot marked as working, or the bootloader gives up on it after 7 starts (how is in [SAFETY](SAFETY.md))
   - [x] The installer (`scripts/install.sh`), all of it tried on a virtual phone, with its first start (2026-12-30)
-  - [ ] A new phone's first start: Wi-Fi, time zone, name, PIN (`apps/wados-phone-settings/src/setup.rs`), on the computer so far
+  - [x] A new phone's first start: Wi-Fi, time zone, name, PIN (`apps/wados-phone-settings/src/setup.rs`), by its owner on the installed phone (2026-12-30)
   - [x] Going back by itself from an update that doesn't start: tried on the virtual phone with one that has no wadd, three tries and back, with its data (`vm/fallback_test.sh`, 2026-12-30)
   - [x] Charging, before the install: `ram.sh charge` (2026-12-30), and on in the image
+  - [x] **The install, on the phone (2026-12-30):** `boot_a`, three starts of it, then `userdata`
 - [ ] **6. WadOS on it:** wadd, arm64 wadspaces, update and rollback
+  - [x] A wadspace made on the phone, with a video playing in its browser, picture and sound (2026-12-30)
+  - [x] Touch after a start: its driver was in the initramfs, before its firmware could be read, and gave up (`os/usr/libexec/wados-phone/touch-start`)
+  - [x] Two updates on the phone over Wi-Fi (2026-12-31): touch and wadspaces' screens; then the new Home, the terminal, RFCOMM and a quieter wadd. PIN, files and wadspaces kept. Each from a folder of its own name: from the same path `bootc switch` sees no change
+  - [x] The first restarted once more by itself: `started` went by the clock, which jumps by months when the network sets it. By uptime now; the second started once
+  - [ ] Going back on the phone itself (only tried in the virtual machine)
+  - [ ] An update doesn't bring the wadspaces' base: `load-base` only loads it when there's none. Loaded by hand for now
+  - [ ] YouTube stood still once after another wadspace was used, until the page was loaded again. Not reproduced, nothing in the logs; the browser now logs its player's errors
+  - [ ] **The start takes about 100 s**, of which 47 s are WadOS's: udev in the initramfs waits 7 s, leaving it 6 s, and the rest is before its kernel
+  - [ ] Pictures in GTK's theme in a wadspace: their loader (`glycin`) can't make its sandbox (`bwrap`) in a container
+  - [ ] Its Wi-Fi address is another after each install (a MAC of its own for each network and machine): show it in Settings, for `ssh`
 - [ ] **7. Missing hardware** ([REVERSE-ENGINEERING](REVERSE-ENGINEERING.md)): USB-C, front camera, sensors, suspend, modem and SMS, GPS, calls, SAR and FM, fingerprint
 - [ ] **8. The phone's shell:** `apps/wados-phone`
   - [x] **First its look, as a clickable page** (`WadOS mobile spike.html` on the desktop, 2026-12-24; its sources stay out of the repository). No more starts from the phone's memory until the person is happy with it

@@ -259,11 +259,12 @@ impl Phone {
         self.root.add(&self.surfs, Pos::FULL);
         self.root.add(&self.ov.stage, Pos::GONE);
         self.root.add(&self.drawer.widget, Pos::GONE);
+        self.root.add(&self.lock.widget, Pos::GONE);
+        // Over the lock screen too, with less in it.
         self.root.add(&self.shade.widget, Pos::GONE);
         for side in [1.0, -1.0] {
             self.root.add(&self.edge(side), Pos::FULL);
         }
-        self.root.add(&self.lock.widget, Pos::GONE);
         self.root.add(&self.status.all, Pos::FULL);
         let me = self.me.clone();
         self.words.add(&self.root, move || {
@@ -1274,8 +1275,9 @@ impl Phone {
         let covered = self.covered();
         // The lock screen has the whole of it.
         let free = !self.lock.is_on() && !self.setup.get();
-        self.nav.set_can_target(free);
-        self.status.all.set_can_target(free);
+        // But quick settings come down over it, and go again.
+        self.nav.set_can_target(free || self.shade.is_on());
+        self.status.all.set_can_target(!self.setup.get());
         let w = if covered { None } else { t.window() };
         self.handle.with(|s| s.focus(w));
         let place = self.drawer.is_on() || self.words.is_on() || self.lock.is_on();
@@ -1352,7 +1354,7 @@ impl Phone {
 
     /// What lies over the spaces goes: a menu, the shade, the drawer. Whether there was anything.
     pub fn put_away(&self) -> bool {
-        self.words.close() || self.shade.close() || self.drawer.close()
+        self.words.close() || self.shade.close() || self.drawer.close() || self.desk.arrange(false)
     }
 
     fn cancel_hold(&self) {
@@ -1564,8 +1566,12 @@ impl Phone {
     }
 
     fn can_go_back(&self) -> bool {
+        if self.lock.is_on() {
+            return self.shade.is_on();
+        }
         let t = self.at();
-        t.id().is_some() || t.cur.get() > 0 || self.ov.is_on() || self.drawer.is_on() || self.shade.is_on()
+        let over = self.ov.is_on() || self.drawer.is_on() || self.shade.is_on() || self.desk.arranging();
+        over || t.id().is_some() || t.cur.get() > 0
     }
 
     /// Back: what's on top goes; then the app itself is asked; it never leaves the wadspace.
@@ -1576,7 +1582,7 @@ impl Phone {
         if self.keys.is_on() {
             return self.keys_down();
         }
-        if self.shade.close() || self.drawer.close() {
+        if self.shade.close() || self.drawer.close() || self.desk.arrange(false) {
             return self.changed();
         }
         if self.ov.is_on() {

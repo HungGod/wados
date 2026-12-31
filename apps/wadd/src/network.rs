@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use wad_net::NetworkManager;
@@ -217,7 +218,13 @@ impl MachineNetwork {
     /// scan now and then while Wi-Fi's on).
     pub async fn run(self: Arc<Self>) {
         let mut scanned = tokio::time::Instant::now() - RESCAN_EVERY;
+        let mut changes: Option<zbus::MessageStream> = None;
         loop {
+            if changes.is_none()
+                && let Ok(nm) = self.nm().await
+            {
+                changes = nm.changes().await.ok();
+            }
             match self.refresh().await {
                 Ok(n) if n.wifi_on && scanned.elapsed() >= RESCAN_EVERY => {
                     scanned = tokio::time::Instant::now();
@@ -228,9 +235,27 @@ impl MachineNetwork {
                 Ok(_) => {}
                 Err(e) => tracing::debug!("network: {}", e.message),
             }
+            // It says so when something connects or goes; how strong the
+            // Wi-Fi is, is looked at now and then.
+            let wait = if changes.is_some() { self.every * 4 } else { self.every };
+            let said = async {
+                match changes.as_mut() {
+                    Some(c) => c.next().await.is_some(),
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
-                _ = tokio::time::sleep(self.every) => {}
+                _ = tokio::time::sleep(wait) => {}
                 _ = self.poke.notified() => {}
+                more = said => {
+                    if !more {
+                        // The bus went: a new one next time.
+                        changes = None;
+                        *self.nm.lock().await = None;
+                    }
+                    // Several come together.
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
             }
         }
     }

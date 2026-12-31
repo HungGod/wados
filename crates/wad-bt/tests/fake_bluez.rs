@@ -121,6 +121,25 @@ async fn pairing_asks_through_the_agent() {
     a.reply.unwrap().send(Answer { accept: true, pin: Some("0000".into()) }).unwrap();
     pairing.await.unwrap().unwrap();
 
+    // Paired, and then it won't connect: paired all the same, with why it isn't connected.
+    {
+        let mut w = b.world.lock().unwrap();
+        let d = w.devices.iter_mut().find(|d| d.address == SPEAKER).unwrap();
+        (d.paired, d.connected, d.unreachable) = (false, false, true);
+    }
+    let pairing = tokio::spawn({
+        let bt = bt.clone();
+        async move { bt.pair(SPEAKER).await }
+    });
+    asked(&mut b.events).await.reply.unwrap().send(Answer { accept: true, pin: None }).unwrap();
+    assert!(pairing.await.unwrap().unwrap().is_some());
+    {
+        let mut w = b.world.lock().unwrap();
+        let d = w.devices.iter_mut().find(|d| d.address == SPEAKER).unwrap();
+        assert!(d.paired && d.trusted && !d.connected);
+        d.unreachable = false;
+    }
+
     // Turned down: it isn't paired, and it says why.
     b.world.lock().unwrap().devices.iter_mut().find(|d| d.address == SPEAKER).unwrap().paired = false;
     let pairing = tokio::spawn({

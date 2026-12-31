@@ -28,8 +28,13 @@ An image built this way starts on our phone (2026-12-24). What happens without e
 
 
 - **`userdata`:** one ext4 filesystem with everything, `/boot` as a folder in it. This erases Android's data.
-- **`boot_a`:** the boot stage, as large as the partition and with a footer like stock's. Stock's `vbmeta` has the hash of stock's `boot`: an unlocked bootloader should go on with a warning. W-Floyd's notes say `vbmeta` has to be written too. **Not tried; if so, stop and ask.** Until then it can be started with `fastboot boot`, which writes nothing.
-- **Open, before the install: the bootloader's count of tries.** Writing `boot_a` took its mark from `slot-successful: yes` to `no`, with 7 tries. Android marks itself working; our boot stage doesn't yet. After 7 starts the bootloader would leave slot A, and slot B is marked unbootable. The mark is in the partition table's entry for `boot_a`, which is on the list above. **Plan, which leaves the table alone:** let Android start and mark the slot, then write `boot_a` from our own RAM image, not with `fastboot flash`: only the bootloader's flashing resets the mark. Read it with `fastboot getvar slot-successful:_a` before and after. If the mark doesn't survive, stop and ask.
+- **`boot_a`:** the boot stage, as large as the partition and with a footer like stock's. Stock's `vbmeta` has the hash of stock's `boot`: an unlocked bootloader should go on with a warning. W-Floyd's notes say `vbmeta` has to be written too. **Not so here:** ours started from `boot_a` with stock's `vbmeta` untouched (2026-12-30).
+- **The bootloader's count of tries.** Writing `boot_a` took its mark from `slot-successful: yes` to `no`, with 7 tries. Android marks itself working; our boot stage doesn't yet. After 7 starts the bootloader would leave slot A, and slot B is marked unbootable. The mark is in the partition table's entry for `boot_a`, which is on the list above. **What works, and leaves the table alone:** let Android start and mark the slot, then write `boot_a` from our own RAM image, not with `fastboot flash`: only the bootloader's flashing resets the mark. Read it with `fastboot getvar slot-successful:_a` before and after. The mark survived the write and every start since, with the count of tries still at 6 (2026-12-30). If it's ever lost, stop and ask.
+
+**Installed (2026-12-30).** Two things the virtual phone couldn't show:
+
+- For its first minute `rescue/init` locks every disk again each second, so a write in that time is refused halfway. The installer waits for two minutes of uptime now.
+- **The system runs with SELinux enforcing; from RAM it only warned** (nothing has labels there). So "it worked from RAM" says nothing about permissions: look for `avc:  denied` in a RAM start's journal too. It cost the first wadspace its screen (`wados-phone.cil`).
 
 ## An update that doesn't start
 
@@ -41,7 +46,7 @@ The running system says that it came up (`wados-phone/started`: wadd, and the sh
 
 ## Storage and power, compared with the official kernel (2026-12-30)
 
-- Storage: three small additions for this chip (its PHY's table and two clock speeds). Every partition was read three times through it with no error. **Writing isn't tried.**
+- Storage: three small additions for this chip (its PHY's table and two clock speeds). Every partition was read three times through it with no error, and the install wrote 4 GB that read back the same (2026-12-30).
 - Every rail's limits are within stock's, but L17 (Wi-Fi), whose range is wider: 1.152 to 1.384 V against stock's 1.220 to 1.304.
 - The kernel asks for no voltage of its own on rails with a range, so storage keeps what the bootloader set.
 
@@ -52,7 +57,7 @@ The owner has no Windows computer for Motorola's Software Fix, so it's the phone
 1. `fastboot flash boot_a` with the backup's `boot_a.img`.
 2. Erase `userdata`, and `metadata`, which holds its keys. Android sets itself up as new; the owner has nothing on it to keep.
 
-**Rehearsed (2026-12-24), with the owner's go-ahead:** the backup's `boot_a` written to `boot_a`, read back identical, and Android started from it in 38 s. It's the only write to the phone so far. The backup can't help if the bootloader itself breaks, and the install never writes that.
+**Rehearsed (2026-12-24), with the owner's go-ahead:** the backup's `boot_a` written to `boot_a`, read back identical, and Android started from it in 38 s. The backup can't help if the bootloader itself breaks, and the install never writes that.
 
 ## Charging
 

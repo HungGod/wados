@@ -561,6 +561,20 @@ impl Podman {
             .collect())
     }
 
+    /// Every container there is and its status, as [`Self::container_status`]
+    /// has it, in one question.
+    pub async fn container_statuses(&self) -> Result<std::collections::HashMap<String, String>, Error> {
+        let list = self.get_json("list containers", "/containers/json?all=true").await?.unwrap_or(Value::Null);
+        let mut all = std::collections::HashMap::new();
+        for c in list.as_array().into_iter().flatten() {
+            let status = c.get("State").and_then(Value::as_str).unwrap_or("unknown").to_lowercase();
+            for n in c.get("Names").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                all.insert(n.trim_start_matches('/').to_string(), status.clone());
+            }
+        }
+        Ok(all)
+    }
+
     /// Stops a container (`timeout` seconds before it's killed). False if
     /// there was none.
     pub async fn stop_container(&self, name: &str, timeout: u32) -> Result<bool, Error> {

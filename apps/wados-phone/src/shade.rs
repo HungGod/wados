@@ -17,6 +17,12 @@ use crate::stage::Pos;
 /// What a tap on a tile does; whether it's on.
 type Turn = fn(&Rc<Phone>, bool);
 
+/// Whether only what's safe in anybody's hands is there: the light, the sound,
+/// the flashlight. Not what cuts the phone off, nor what has come in.
+pub fn shut(me: &Phone) -> bool {
+    me.lock.is_on() || me.setup.get()
+}
+
 /// A switch: its icon, its name, and how it is now.
 struct Tile {
     button: gtk::Button,
@@ -26,7 +32,7 @@ struct Tile {
 }
 
 impl Tile {
-    fn new(me: &Weak<Phone>, icon: &'static str, name: &str, f: Turn) -> Self {
+    fn new(me: &Weak<Phone>, icon: &'static str, name: &str, safe: bool, f: Turn) -> Self {
         let face = row(12, "qs");
         face.append(&Icon::new(icon, 22));
         let w = col(0, "");
@@ -41,7 +47,7 @@ impl Tile {
         let on = Rc::new(Cell::new(false));
         let (weak, now) = (me.clone(), on.clone());
         let button = plain(&face, name, move |_| {
-            if let Some(me) = weak.upgrade() {
+            if let Some(me) = weak.upgrade().filter(|me| safe || !shut(me)) {
                 f(&me, !now.get());
             }
         });
@@ -217,6 +223,7 @@ pub struct Shade {
     pub widget: gtk::Box,
     time: gtk::Label,
     under: gtk::Label,
+    gear: gtk::Button,
     tiles: Vec<Tile>,
     light: Slider,
     loud: Slider,
@@ -261,8 +268,13 @@ impl Shade {
             );
             b.set_valign(gtk::Align::Center);
             top.append(&b);
+            b
         };
-        round("settings", "Settings", |me| me.settings(None));
+        let gear = round("settings", "Settings", |me| {
+            if !shut(me) {
+                me.settings(None);
+            }
+        });
         round("power", "Power", |me| {
             me.shade.close();
             me.power_menu();
@@ -270,15 +282,15 @@ impl Shade {
         let grid = gtk::Grid::builder().column_homogeneous(true).row_spacing(8).column_spacing(8).build();
         // In the order they're WIFI, BLUETOOTH and so on.
         let tiles = vec![
-            Tile::new(me, "wifi", "Wi-Fi", |me, on| me.link.set_wifi(on)),
-            Tile::new(me, "bluetooth", "Bluetooth", |me, on| me.link.set_bluetooth(on)),
-            Tile::new(me, "timer", "Focus", |me, _| {
+            Tile::new(me, "wifi", "Wi-Fi", false, |me, on| me.link.set_wifi(on)),
+            Tile::new(me, "bluetooth", "Bluetooth", false, |me, on| me.link.set_bluetooth(on)),
+            Tile::new(me, "timer", "Focus", false, |me, _| {
                 me.shade.close();
                 me.focus_somewhere();
             }),
-            Tile::new(me, "ban", "Quiet", |me, on| me.set_quiet(on)),
-            Tile::new(me, "flashlight", "Flashlight", |me, _| me.turn_torch()),
-            Tile::new(me, "leaf", "Battery saver", |me, on| me.set_saver(on)),
+            Tile::new(me, "ban", "Quiet", true, |me, on| me.set_quiet(on)),
+            Tile::new(me, "flashlight", "Flashlight", true, |me, _| me.turn_torch()),
+            Tile::new(me, "leaf", "Battery saver", true, |me, on| me.set_saver(on)),
         ];
         for (i, t) in (0..).zip(&tiles) {
             grid.attach(&t.button, i % 2, i / 2, 1, 1);
@@ -303,7 +315,7 @@ impl Shade {
         head.append(&l);
         let weak = me.clone();
         let clear_all = plain(&label("Clear all", ""), "Clear all", move |_| {
-            if let Some(me) = weak.upgrade() {
+            if let Some(me) = weak.upgrade().filter(|me| !shut(me)) {
                 me.notes.clear();
             }
         });
@@ -364,6 +376,7 @@ impl Shade {
             widget,
             time,
             under,
+            gear,
             tiles,
             light,
             loud,
@@ -444,15 +457,17 @@ impl Shade {
         }
         self.time.set_label(&clock::say(clock::long(me.h24.get())));
         self.under.set_label(&under);
+        let shut = shut(me);
+        self.gear.set_visible(!shut);
         let r = me.store.radios();
         let word = |on: bool| if on { "On" } else { "Off" };
         let (quiet, saver) = me.store.saved(|s| (s.quiet, s.saver));
         let t = &self.tiles;
-        t[WIFI].say(r.wifi.is_some(), r.wifi == Some(true), &r.wifi_name());
-        t[BLUETOOTH].say(r.bt.is_some(), r.bt == Some(true), &r.bt_name());
+        t[WIFI].say(!shut && r.wifi.is_some(), r.wifi == Some(true), &r.wifi_name());
+        t[BLUETOOTH].say(!shut && r.bt.is_some(), r.bt == Some(true), &r.bt_name());
         let left = me.focus_left();
         let words = left.as_ref().map_or_else(|| "Off".to_owned(), |l| format!("{l} left"));
-        t[FOCUS].say(true, left.is_some(), &words);
+        t[FOCUS].say(!shut, left.is_some(), &words);
         t[QUIET].say(true, quiet, word(quiet));
         let lamp = me.sys.torch().map(|l| l.now > 0);
         t[TORCH].say(lamp.is_some(), lamp == Some(true), lamp.map_or("Not there", word));
@@ -464,16 +479,18 @@ impl Shade {
 
     fn fill_notes(&self, me: &Rc<Phone>) {
         let list = me.notes.list();
-        let now = format!("{} {}", list.len(), crate::notes::how(&list));
+        let shut = shut(me);
+        let now = format!("{shut} {} {}", list.len(), crate::notes::how(&list));
         if *self.shown.borrow() == now {
             return;
         }
         self.shown.replace(now);
-        self.head.set_visible(!list.is_empty());
-        self.none.set_visible(list.is_empty());
+        self.head.set_visible(!shut && !list.is_empty());
+        self.none.set_visible(!shut && list.is_empty());
+        self.scroll.set_visible(!shut);
         let weak = me.weak();
         crate::notes::fill(&self.notes, &me.notes, 50, false, move |n| {
-            if let Some(me) = weak.upgrade() {
+            if let Some(me) = weak.upgrade().filter(|me| !crate::shade::shut(me)) {
                 me.note_tapped(n);
             }
         });

@@ -2,7 +2,7 @@
 
 WadOS on a phone: a mainline Linux kernel, Fedora bootc, and wadspaces in Podman running natively. The first phone is the Moto G Play 2024 (`fogona`, XT2413V, Snapdragon 680 / SM6225).
 
-**Status (2026-12-30): all of WadOS runs on the phone from RAM: its own shell, wadspaces, WadBrowser, Wi-Fi, Bluetooth and sound.** Nothing of it is installed yet, and the phone is backed up. It charges, tested to full. Next is the first install (`scripts/install.sh`), which is tried on a virtual phone first. See [docs/TASKS.md](docs/TASKS.md).
+**Status (2026-12-30): WadOS is installed on the phone and starts from its storage: its own shell, wadspaces, WadBrowser, Wi-Fi, Bluetooth, sound and charging.** Next are updates, a quicker start and the missing hardware. See [docs/TASKS.md](docs/TASKS.md).
 
 It's part of the WadSpaces repo so the phone uses the same crates as the machine. The phone's shell is `apps/wados-phone`, a member of the same workspace.
 

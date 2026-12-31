@@ -174,7 +174,7 @@ impl Switcher {
                 .child(b)
                 .build()
         };
-        let (bar, menu, icons, foot) = (row(2, ""), col(0, ""), row(0, ""), row(0, ""));
+        let (bar, menu, icons, foot) = (row(2, ""), col(0, ""), row(0, ""), row(0, "foot"));
         let inside = Stage::new();
         let s = sideways(&bar);
         s.set_hexpand(true);
@@ -707,9 +707,22 @@ impl Phone {
         }
 
         look::clear(&ov.foot);
-        if apps.is_empty() {
+        // A wadspace's own buttons are under its cards; in a focus there's no leaving it.
+        let own = t.id().filter(|_| left.is_none());
+        if let (Some(id), Some(me)) = (own, weak.upgrade()) {
+            if !apps.is_empty() {
+                let b = look::act("x", "Clear all", 22);
+                ov.foot.append(&plain(&b, "Clear all", on(|me, t| me.clear_all(t))));
+            }
+            me.space_acts(id).iter().for_each(|b| ov.foot.append(b));
+            ov.foot.set_margin_bottom(23);
+            ov.foot.set_spacing(0);
+            ov.foot.set_homogeneous(true);
+        } else if apps.is_empty() {
+            ov.foot.set_margin_bottom(42);
             ov.foot.append(&label("No apps open", "mut strong"));
         } else {
+            ov.foot.set_margin_bottom(42);
             let b = gtk::Button::builder().label("Clear all").css_classes(["pill"]).build();
             b.connect_clicked(on(|me, t| me.clear_all(t)));
             ov.foot.append(&b);
@@ -852,7 +865,7 @@ impl Phone {
 
     /// What can be done with a space, from its menu.
     fn acts(&self, t: &Rc<Space>) -> Vec<(&'static str, &'static str, Act)> {
-        let stream = |me: &Rc<Phone>, _: &Rc<Space>| me.words.toast("Streaming isn\u{2019}t on the phone yet", None);
+        let stream = |me: &Rc<Phone>, _: &Rc<Space>| me.stream_space();
         if t.id().is_none() {
             return vec![
                 ("monitor-up", "Stream", stream),

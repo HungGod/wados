@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -26,12 +26,27 @@ enum Do {
     Return,
     Signs,
     Hide,
+    /// A key that types nothing, by its XKB code.
+    Tap(u32),
+    /// Held for the next key.
+    Ctrl,
 }
 
 const LETTERS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 const SIGNS: [&str; 3] = ["1234567890", "@#€_&-+()", "*\"':;!?"];
 /// A terminal has other ones to hand.
 const SHELL: [&str; 3] = ["1234567890", "@#$_&-+()", "*\"'~/|\\"];
+/// With Shift.
+const SHELL_MORE: [&str; 3] = ["!?:;%^=`<>", "[]{}$&|~-", "*\"'#/_\\"];
+/// Over its letters: what a shell can't do without.
+const SHELL_TOP: [(&str, &str, u32); 6] = [
+    ("Esc", "Escape", 9),
+    ("Tab", "Tab", 23),
+    ("\u{2190}", "Left", 113),
+    ("\u{2193}", "Down", 116),
+    ("\u{2191}", "Up", 111),
+    ("\u{2192}", "Right", 114),
+];
 
 /// The key of a US keyboard that types a character, by its XKB code, and whether it's with Shift.
 fn code(c: char) -> Option<(u32, bool)> {
@@ -53,11 +68,53 @@ fn code(c: char) -> Option<(u32, bool)> {
 const SHIFT: u32 = 50;
 const BACKSPACE: u32 = 22;
 const RETURN: u32 = 36;
+const CONTROL: u32 = 37;
 
 /// Whether the next letter is a capital one, from what's before it.
 fn starts(before: &str) -> bool {
     let t = before.trim_end_matches(' ');
     t.is_empty() || t.ends_with('\n') || (t.len() < before.len() && t.ends_with(['.', '!', '?']))
+}
+
+/// How long a program may lag behind what was typed into it.
+const LAG: Duration = Duration::from_secs(1);
+
+/// What's before the cursor, for capitals. A program tells, but late, or never:
+/// "nothing yet" often comes once more after the first letter, and a capital
+/// one would follow it. So what's typed counts at once, and a program that says
+/// less than that is only behind.
+#[derive(Default)]
+struct Before {
+    /// What the program said last.
+    said: Option<String>,
+    now: String,
+    typed: Option<Instant>,
+}
+
+impl Before {
+    fn typed(&mut self, c: char, at: Instant) {
+        self.now.push(c);
+        self.typed = Some(at);
+    }
+
+    /// Something else happened to the text: the program knows best.
+    fn unsure(&mut self) {
+        self.now.pop();
+        self.typed = None;
+    }
+
+    fn hear(&mut self, said: &str, at: Instant) {
+        if self.said.as_deref() == Some(said) {
+            return;
+        }
+        self.said = Some(said.to_owned());
+        let behind = self.typed.is_some_and(|t| at.duration_since(t) < LAG)
+            && self.now.len() > said.len()
+            && self.now.starts_with(said);
+        if !behind {
+            self.now = said.to_owned();
+        }
+    }
 }
 
 pub struct Keys {
@@ -66,7 +123,9 @@ pub struct Keys {
     on: Cell<bool>,
     shift: Cell<bool>,
     signs: Cell<bool>,
+    ctrl: Cell<bool>,
     field: RefCell<Field>,
+    before: RefCell<Before>,
     /// The shell's own field that's written in, when it isn't an app's.
     own: RefCell<Option<gtk::Entry>>,
     repeat: RefCell<Option<glib::SourceId>>,
@@ -88,7 +147,9 @@ impl Keys {
             leaves: Cell::new(false),
             shift: Cell::new(false),
             signs: Cell::new(false),
+            ctrl: Cell::new(false),
             field: RefCell::default(),
+            before: RefCell::default(),
             own: RefCell::default(),
             repeat: RefCell::default(),
         }
@@ -108,7 +169,14 @@ impl Keys {
         }
         let was = self.field.replace(f.clone());
         let new = !self.on.replace(true);
-        let shift = f.words && starts(&f.before);
+        if new {
+            self.before.take();
+            self.ctrl.set(false);
+        }
+        self.before.borrow_mut().hear(&f.before, Instant::now());
+        // Shift that was pressed stays, for as long as the words are the same.
+        let same = !new && was.words == f.words && was.before == f.before;
+        let shift = if same { self.shift.get() } else { self.capital() };
         if new || was.kind != f.kind || was.lines != f.lines || shift != self.shift.get() {
             if new || was.kind != f.kind {
                 self.signs.set(matches!(f.kind, Kind::Number | Kind::Pin));
@@ -122,6 +190,10 @@ impl Keys {
             }
             root.glide(&self.panel, Pos::FULL, 220.0);
         }
+    }
+
+    fn capital(&self) -> bool {
+        self.field.borrow().words && starts(&self.before.borrow().now)
     }
 
     /// For a field of the shell's own.
@@ -139,6 +211,7 @@ impl Keys {
     }
 
     fn delete(&self, me: &Rc<Phone>) {
+        self.before.borrow_mut().unsure();
         let own = self.edit(|e| {
             if e.selection_bounds().is_some() {
                 e.delete_selection();
@@ -176,13 +249,24 @@ impl Keys {
         crate::look::clear(&self.panel);
         let (signs, shift, kind) = (self.signs.get(), self.shift.get(), self.field.borrow().kind);
         let rows = match (signs, kind) {
+            (true, Kind::Terminal) if shift => SHELL_MORE,
             (true, Kind::Terminal) => SHELL,
             (true, _) => SIGNS,
             _ => LETTERS,
         };
         let top = row(0, "");
         top.set_size_request(-1, 40);
-        top.append(&gtk::Box::builder().hexpand(true).build());
+        if kind == Kind::Terminal {
+            for (i, (face, name, code)) in SHELL_TOP.into_iter().enumerate() {
+                top.append(&self.key(gtk::Label::new(Some(face)).upcast_ref(), Do::Tap(code), name, "key w top"));
+                if i == 1 {
+                    let class = if self.ctrl.get() { "key w top on" } else { "key w top" };
+                    top.append(&self.key(gtk::Label::new(Some("Ctrl")).upcast_ref(), Do::Ctrl, "Control", class));
+                }
+            }
+        } else {
+            top.append(&gtk::Box::builder().hexpand(true).build());
+        }
         let hide = self.key(Icon::new("chevron-down", 22).upcast_ref(), Do::Hide, "Hide the keyboard", "");
         hide.set_size_request(48, 36);
         hide.set_hexpand(false);
@@ -208,7 +292,7 @@ impl Keys {
         line(&rows[1].chars().map(|c| (letter(c), 2)).collect::<Vec<_>>(), 17);
         let icon = |n: &'static str| Icon::new(n, 20).upcast::<gtk::Widget>();
         let mut third = vec![];
-        if signs {
+        if signs && kind != Kind::Terminal {
             third.push((gtk::Box::builder().build().upcast(), 3));
         } else {
             let class = if shift { "key w on" } else { "key w" };
@@ -279,7 +363,9 @@ impl Keys {
         match what {
             Do::Char(c) => {
                 self.type_char(me, c);
-                if self.shift.replace(false) {
+                self.before.borrow_mut().typed(c, Instant::now());
+                let shift = self.capital();
+                if self.shift.replace(shift) != shift {
                     self.redraw();
                 }
             }
@@ -289,6 +375,11 @@ impl Keys {
             }
             Do::Signs => {
                 self.signs.set(!self.signs.get());
+                self.redraw();
+            }
+            Do::Tap(code) => self.with_ctrl(me, |s| s.tap_key(code)),
+            Do::Ctrl => {
+                self.ctrl.set(!self.ctrl.get());
                 self.redraw();
             }
             Do::Hide => {
@@ -305,6 +396,14 @@ impl Keys {
                         return;
                     }
                     None => me.handle.with(|s| s.tap_key(RETURN)),
+                }
+                {
+                    let mut b = self.before.borrow_mut();
+                    if lines {
+                        b.typed('\n', Instant::now())
+                    } else {
+                        *b = Before { said: b.said.take(), ..Before::default() }
+                    }
                 }
                 // In one line of text it does the thing, and the keyboard goes.
                 if !lines && self.field.borrow().kind != Kind::Terminal {
@@ -330,6 +429,23 @@ impl Keys {
         self.repeat.replace(Some(id));
     }
 
+    /// A key, with Control if that was pressed before it.
+    fn with_ctrl(&self, me: &Rc<Phone>, f: impl FnOnce(&mut crate::server::Server)) {
+        let ctrl = self.ctrl.replace(false);
+        me.handle.with(|s| {
+            if ctrl {
+                s.key(CONTROL, true);
+            }
+            f(s);
+            if ctrl {
+                s.key(CONTROL, false);
+            }
+        });
+        if ctrl {
+            self.redraw();
+        }
+    }
+
     fn type_char(&self, me: &Rc<Phone>, c: char) {
         let own = self.edit(|e| {
             e.delete_selection();
@@ -341,7 +457,7 @@ impl Keys {
             return;
         }
         let terminal = self.field.borrow().kind == Kind::Terminal;
-        me.handle.with(|s| {
+        self.with_ctrl(me, |s| {
             if !terminal && s.write(&c.to_string(), 0) {
                 return;
             }
@@ -376,13 +492,44 @@ mod tests {
 
     #[test]
     fn every_key_types() {
-        for r in LETTERS.iter().chain(&SHELL) {
+        for r in LETTERS.iter().chain(&SHELL).chain(&SHELL_MORE) {
             assert!(r.chars().all(|c| code(c).is_some()), "{r}");
         }
         assert_eq!(code('q'), Some((24, false)));
         assert_eq!(code('Q'), Some((24, true)));
         assert_eq!(code('/'), Some((61, false)));
         assert_eq!(code('€'), None, "only as text");
+    }
+
+    #[test]
+    fn only_the_first_letter_is_a_capital() {
+        let t = Instant::now();
+        let mut b = Before::default();
+        b.hear("", t);
+        assert!(starts(&b.now));
+        b.typed('H', t);
+        // The program says its old words again, and then other old ones.
+        b.hear("", t);
+        assert!(!starts(&b.now));
+        "i. ".chars().for_each(|c| b.typed(c, t));
+        assert!(starts(&b.now), "before the program knows");
+        b.typed('N', t);
+        for old in ["H", "Hi. "] {
+            b.hear(old, t);
+            assert!(!starts(&b.now), "{old}");
+        }
+        b.hear("Hi. N", t);
+        assert!(!starts(&b.now));
+        // Sent, and the field is empty again.
+        b.hear("", t + LAG);
+        assert!(starts(&b.now));
+        // One that never says what's in it, and one that did at once after Delete.
+        b.typed('A', t + LAG);
+        b.hear("", t + LAG * 9);
+        assert!(!starts(&b.now));
+        b.unsure();
+        b.hear("Well", t + LAG);
+        assert!(!starts(&b.now));
     }
 
     #[test]

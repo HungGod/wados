@@ -16,7 +16,7 @@ use crate::drag::{Drag, drag};
 use crate::look::{self, col, cover, label, program_tile, row, space_tile};
 use crate::phone::{Phone, Spot};
 use crate::stage::{Pos, Stage};
-use crate::store::{COLUMNS, Item, Saved, place};
+use crate::store::{COLUMNS, IN_DOCK, Item, Saved, place};
 use crate::words::Line;
 
 const SIDE: f64 = 14.0;
@@ -24,7 +24,6 @@ const TOP: f64 = 40.0;
 const DOCK: f64 = 76.0;
 /// What the dock, the dots and the line take at the bottom.
 const FOOT: f64 = 128.0;
-const IN_DOCK: usize = 5;
 
 /// A thing on the screen: how it was drawn (again only when that changes), and where it is.
 struct Shown {
@@ -54,8 +53,6 @@ enum Pull {
     Pages,
     Drawer,
     Shade,
-    /// The menu is there, and the finger still down.
-    Menu,
     Held,
     Done,
 }
@@ -74,6 +71,9 @@ pub struct Desk {
     pressed: RefCell<Option<String>>,
     hold: RefCell<Option<glib::SourceId>>,
     held: RefCell<Option<Held>>,
+    /// What's there is being moved about, and the way out of that.
+    arranging: Cell<bool>,
+    done: gtk::Box,
 }
 
 fn time(me: &Phone) -> String {
@@ -83,6 +83,10 @@ fn time(me: &Phone) -> String {
 /// The day, as the clock says it: "Tuesday 29 December".
 fn day() -> String {
     clock::say("%A %-d %B")
+}
+
+fn point(x: f64, y: f64) -> gtk::graphene::Point {
+    gtk::graphene::Point::new(x as f32, y as f32)
 }
 
 impl Desk {
@@ -112,6 +116,25 @@ impl Desk {
         ] {
             all.add_overlay(w);
         }
+        let done = row(10, "arranging");
+        done.set_valign(gtk::Align::Start);
+        done.set_margin_top(38);
+        done.set_margin_start(14);
+        done.set_margin_end(14);
+        done.set_visible(false);
+        let hint = label("Drag things to move them", "");
+        hint.set_hexpand(true);
+        hint.set_xalign(0.0);
+        done.append(&hint);
+        let b = gtk::Button::builder().label("Done").css_classes(["pill", "go"]).valign(gtk::Align::Center).build();
+        let m = me.clone();
+        b.connect_clicked(move |_| {
+            if let Some(me) = m.upgrade() {
+                me.desk.arrange(false);
+            }
+        });
+        done.append(&b);
+        all.add_overlay(&done);
         let d = Self {
             phone: me.clone(),
             all,
@@ -126,6 +149,8 @@ impl Desk {
             pressed: RefCell::default(),
             hold: RefCell::default(),
             held: RefCell::default(),
+            arranging: Cell::new(false),
+            done,
         };
         d.gestures();
         d
@@ -309,13 +334,20 @@ impl Desk {
         self.unhold();
         let key = self.under(x, y);
         self.pressed.replace(key.clone());
+        // Done is a button of its own. And what begins at the top is quick settings'.
+        if self.arranging.get() {
+            return !self.done.compute_bounds(&self.all).is_some_and(|b| b.contains_point(&point(x, y)));
+        }
+        if y < TOP {
+            return true;
+        }
         let weak = me.weak();
         let id = glib::timeout_add_local_once(Duration::from_millis(400), move || {
             let Some(me) = weak.upgrade() else { return };
             me.desk.hold.borrow_mut().take();
             match key {
                 Some(k) => {
-                    me.desk.pull.set(Some(Pull::Menu));
+                    me.desk.pull.set(Some(Pull::Done));
                     me.desk.menu(&me, &k);
                 }
                 None => {
@@ -332,10 +364,23 @@ impl Desk {
         let (w, _) = me.size();
         match self.pull.get() {
             None => {
-                if d.dx.hypot(d.dy) < 9.0 {
+                let far = d.dx.hypot(d.dy);
+                // A finger that's on its way isn't holding, however slow it is.
+                if far > 5.0 {
+                    self.unhold();
+                }
+                if far < 9.0 {
                     return false;
                 }
-                self.unhold();
+                if self.arranging.get() {
+                    if self.pressed.borrow().is_none() {
+                        self.pull.set(Some(Pull::Pages));
+                    } else {
+                        self.pull.set(Some(Pull::Held));
+                        self.lift(me, d);
+                    }
+                    return self.moved(me, d);
+                }
                 self.pull.set(Some(if d.dx.abs() > d.dy.abs() {
                     Pull::Pages
                 } else if d.dy < 0.0 {
@@ -352,14 +397,6 @@ impl Desk {
             }
             Some(Pull::Drawer) => me.drawer.pull(me, d.dy),
             Some(Pull::Shade) => me.shade.pull(me, d.dy),
-            Some(Pull::Menu) => {
-                if d.dx.hypot(d.dy) > 10.0 {
-                    me.words.close();
-                    self.pull.set(Some(Pull::Held));
-                    self.lift(me, d);
-                    self.carry(me, d.x, d.y);
-                }
-            }
             Some(Pull::Held) => self.carry(me, d.x, d.y),
             Some(Pull::Done) => {}
         }
@@ -372,8 +409,9 @@ impl Desk {
         match self.pull.take() {
             None => {
                 let k = self.pressed.take();
-                if let Some(k) = k.filter(|_| whole) {
-                    self.tap(me, &k);
+                match k.filter(|_| whole) {
+                    Some(k) if !self.arranging.get() => self.tap(me, &k),
+                    _ => {}
                 }
             }
             Some(Pull::Pages) => {
@@ -389,8 +427,24 @@ impl Desk {
             Some(Pull::Drawer) => me.drawer.let_go(me, d.dy < -80.0 || d.vy < -0.3),
             Some(Pull::Shade) => me.shade.let_go(me, d.dy > 70.0 || d.vy > 0.3),
             Some(Pull::Held) => self.drop(me),
-            Some(Pull::Menu | Pull::Done) => {}
+            Some(Pull::Done) => {}
         }
+    }
+
+    pub fn arranging(&self) -> bool {
+        self.arranging.get()
+    }
+
+    /// Whether a finger moves what's on Home, instead of opening it: from a
+    /// menu, until Done. Holding never picks anything up, so pulling down for
+    /// quick settings can't be taken for it. Whether it was so.
+    pub fn arrange(&self, on: bool) -> bool {
+        let was = self.arranging.replace(on);
+        if was != on {
+            self.done.set_visible(on);
+            if on { self.all.add_css_class("arrange") } else { self.all.remove_css_class("arrange") }
+        }
+        was
     }
 
     fn tap(&self, me: &Rc<Phone>, k: &str) {
@@ -465,15 +519,19 @@ impl Desk {
             }
         };
         let gone = || me.home_line(&item, true);
+        let shift = || me.arrange_line();
         let lines = match &item {
-            Item::Clock => vec![gone()],
-            Item::App { .. } => vec![Line::new("external-link", "Open", act(|me, k| me.desk.tap(me, k))), gone()],
+            Item::Clock => vec![shift(), gone()],
+            Item::App { .. } => {
+                vec![Line::new("external-link", "Open", act(|me, k| me.desk.tap(me, k))), shift(), gone()]
+            }
             Item::Group { .. } => vec![
                 Line::new("layers", "Open", act(|me, k| me.desk.open_group(me, k))),
                 Line::new("pencil", "Rename", act(Self::rename)),
+                shift(),
                 Line::new("layout-grid", "Ungroup", act(Self::ungroup)),
             ],
-            Item::Wadspace { id, big } => me.space_menu(id, true, Some(*big)),
+            Item::Wadspace { id, big } => return me.space_sheet(id, true, Some(*big)),
         };
         me.words.menu(lines, at);
     }
@@ -560,7 +618,7 @@ impl Desk {
         };
         let new = Line::new("plus", "New wadspace", act(|me| me.new_space()));
         let wall = Line::new("image", "Wallpaper", act(|me| me.wallpaper_sheet()));
-        me.words.menu(vec![wall, new, all], Spot { x: x - 10.0, y: y - 10.0, w: 20.0, h: 20.0 });
+        me.words.menu(vec![me.arrange_line(), wall, new, all], Spot { x: x - 10.0, y: y - 10.0, w: 20.0, h: 20.0 });
     }
 
     /// What's in a group, in a sheet.
@@ -645,6 +703,8 @@ impl Desk {
             b.append(&inner);
             zones.append(&b);
         }
+        // Where the way out of moving is, until it's let go.
+        self.done.set_visible(false);
         me.root.add(&zones, Pos { y: -20.0, o: 0.0, ..Pos::FULL });
         me.root.glide(&zones, Pos::FULL, 200.0);
         me.root.add(&ghost, Pos { x, y: at.y, ..Pos::FULL });
@@ -803,6 +863,7 @@ impl Desk {
             id.remove();
         }
         me.root.remove(&g.zones);
+        self.done.set_visible(self.arranging.get());
         let k = g.item.key();
         let back = || me.store.save(|s| (s.pages, s.dock) = (g.before.pages.clone(), g.before.dock.clone()));
         let away = |to: Option<Spot>| {

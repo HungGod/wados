@@ -131,7 +131,7 @@ os() {
     local root share="${CACHE}/out/share" app; root="$(cd "${HERE}/.." && pwd)"
     python3 -I "${HERE}/os/tests/identity_test.py"
     "${HERE}/os/tests/modem_data_test.sh"
-    "${HERE}/os/tests/started_test.sh"
+    "${HERE}/os/tests/started_test.sh"; "${HERE}/os/tests/touch_test.sh"
     [[ -d "${CACHE}/out/phone-kernel" ]] || die "no kernel: build.sh phone-kernel"
     [[ -x "${CACHE}/out/wados-bin/wadd" ]] || die "no programs: build.sh wados"
     podman image exists localhost/wados-phone-labwc:44 || die "no labwc: build.sh labwc"
@@ -210,7 +210,7 @@ tests() {
     "${HERE}/boot/tests/pick_test.sh"
     python3 -I "${HERE}/os/tests/identity_test.py"
     "${HERE}/os/tests/modem_data_test.sh"
-    "${HERE}/os/tests/started_test.sh"
+    "${HERE}/os/tests/started_test.sh"; "${HERE}/os/tests/touch_test.sh"
     in_builder bash -euc 'cd /tmp; dts=/mobile/kernel/sm6225-motorola-fogona-trial.dts
         zones=$(tr "\n" " " < "${dts}" | sed -n "s/.*battery-temperature-zones =\([^;]*\);.*/\1/p" | tr -d "<>,")
         gcc -Wall -Wextra -Werror -I /cache/linux/drivers/power/supply -o guard /mobile/kernel/tests/guard_test.c

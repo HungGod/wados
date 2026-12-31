@@ -7,6 +7,7 @@
 #   mobile/scripts/vm.sh start     starts it through the boot stage; its console is out/vm/console.log
 #   mobile/scripts/vm.sh update    puts IMAGE on a disk for the next start: in it,
 #                                  mount it and `bootc switch --transport oci /run/up/oci:phone`
+#                                  (elsewhere than the last one: from the same path bootc sees no change)
 #   mobile/scripts/vm.sh ssh …     runs a command in it, as root
 #   mobile/scripts/vm.sh stop
 #
@@ -96,6 +97,8 @@ start() {
 update() {
     rm -rf "${VM:?}/up" "${VM}/update.img"; mkdir "${VM}/up"
     skopeo copy -q "containers-storage:${IMAGE}" "oci:${VM}/up/oci:phone"
+    # What vm/update_test.sh expects to run.
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifests"][0]["digest"])' "${VM}/up/oci/index.json" > "${VM}/update.digest"
     podman run --rm --network none --security-opt label=disable -v "${VM}:/vm" "${BUILDER}" \
         mkfs.ext4 -q -F -b 4096 -m 0 -L update -d /vm/up /vm/update.img 6G
     rm -rf "${VM:?}/up"
@@ -115,5 +118,5 @@ case "${1:-}" in
     update) update ;;
     ssh) shift; in_vm "$@" ;;
     stop) podman rm -f -t 2 wados-phone-vm ;;
-    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n "2,16p" "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -1,0 +1,10 @@
+; The phone's part of WadOS's SELinux module (host's wados.cil is the rest).
+;
+; A wadspace draws on the shell's own display (smithay), not on labwc's. That
+; hands over its DMA-BUF format table and keymaps as memfds opened for reading
+; and writing, and a program that may not write to one doesn't get the fd at
+; all: "Failed to open display", and the wadspace closed (the first install,
+; 2026-12-30). They're sealed (F_SEAL_WRITE), so nobody can write to them, and
+; a wadspace reaches no other user_tmp_t file: see wados.cil.
+(allow container_t user_tmp_t (file (write)))
+(allow container_engine_t user_tmp_t (file (write)))

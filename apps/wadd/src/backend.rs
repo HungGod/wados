@@ -5,10 +5,12 @@
 //!
 //! Every failure is the words to show (a `String`): what failed and why.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::{FutureExt, StreamExt};
 use serde_json::{Map, Value};
 use wad_podman::Podman;
 pub use wad_podman::{ExecOut, ImageInfo};
@@ -28,6 +30,12 @@ pub const RUNNING: &str = "running";
 pub trait Backend: Send + Sync + 'static {
     /// Podman answers.
     async fn available(&self) -> bool;
+
+    /// Until a wadspace's unit or the images may have changed; where nothing
+    /// says so, after `every`.
+    async fn changed(&self, every: Duration) {
+        tokio::time::sleep(every).await;
+    }
 
     // ------------------------------------------------------------ images
     /// An image's id, size, labels and names; None if it isn't here.
@@ -69,6 +77,8 @@ pub trait Backend: Send + Sync + 'static {
     // ------------------------------------------------------------ containers
     /// A container's status: running, exited, ... ([`MISSING`]: there's none).
     async fn container_status(&self, name: &str) -> Res<String>;
+    /// Every container's status, in one question. An error: podman isn't answering.
+    async fn container_statuses(&self) -> Res<HashMap<String, String>>;
     /// A running container's first process, on the machine.
     async fn container_pid(&self, name: &str) -> Res<Option<u32>>;
     /// A container's last lines of output.
@@ -186,6 +196,10 @@ pub struct Real {
     pub units_dir: PathBuf,
     pub start_timeout: Duration,
     http: reqwest::Client,
+    /// systemd's word on its units, listened to by [`Backend::changed`].
+    units: tokio::sync::Mutex<Option<zbus::MessageStream>>,
+    /// Podman's list of images, and when it was last written.
+    images: tokio::sync::Mutex<(Option<PathBuf>, Option<std::time::SystemTime>)>,
 }
 
 impl Real {
@@ -199,7 +213,27 @@ impl Real {
             units_dir: d.units_dir.clone(),
             start_timeout: Duration::from_secs(d.ready_timeout_s.max(30)),
             http: reqwest::Client::new(),
+            units: Default::default(),
+            images: Default::default(),
         }
+    }
+
+    /// Whether podman's list of images was written since this was last asked.
+    /// A look at one file's time: podman itself isn't started for it.
+    async fn images_written(&self) -> bool {
+        let mut i = self.images.lock().await;
+        if i.0.is_none() {
+            i.0 = self
+                .podman
+                .graph_root()
+                .await
+                .ok()
+                .flatten()
+                .map(|r| PathBuf::from(r).join("overlay-images/images.json"));
+        }
+        let Some(file) = &i.0 else { return false };
+        let at = tokio::fs::metadata(file).await.and_then(|m| m.modified()).ok();
+        std::mem::replace(&mut i.1, at) != at
     }
 
     async fn systemd(&self) -> Res<&Systemd> {
@@ -244,6 +278,37 @@ const GIVE_SECRET: &str = r#"umask 022; mkdir -p /run/secrets && printf %s "$WAD
 
 #[async_trait]
 impl Backend for Real {
+    async fn changed(&self, every: Duration) {
+        /// How often the time of podman's list of images is looked at.
+        const IMAGES: Duration = Duration::from_secs(30);
+        let mut units = self.units.lock().await;
+        if units.is_none()
+            // A connection of its own: what isn't read yet holds nothing else up.
+            && let Ok(s) = if self.user { Systemd::user().await } else { Systemd::system().await }
+        {
+            *units = s.unit_changes().await.inspect_err(|e| tracing::warn!("units: {e}")).ok();
+        }
+        let Some(said) = units.as_mut() else { return tokio::time::sleep(every).await };
+        loop {
+            tokio::select! {
+                m = said.next() => match m {
+                    Some(Ok(m)) if wad_systemd::is_unit(&m, "wad-") => {
+                        // Several come together, and its container goes with it.
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        while let Some(Some(_)) = said.next().now_or_never() {}
+                        return;
+                    }
+                    Some(_) => {}
+                    None => {
+                        *units = None;
+                        return tokio::time::sleep(every).await;
+                    }
+                },
+                _ = tokio::time::sleep(IMAGES) => if self.images_written().await { return },
+            }
+        }
+    }
+
     async fn available(&self) -> bool {
         // Socket-activated podman stops its API service after a few idle
         // seconds and starts it again on the next call; a call that lands
@@ -331,6 +396,15 @@ impl Backend for Real {
 
     async fn container_status(&self, name: &str) -> Res<String> {
         self.podman.container_status(name).await.map_err(s)
+    }
+
+    async fn container_statuses(&self) -> Res<HashMap<String, String>> {
+        // Asked again before giving up, as in `available`.
+        if let Ok(all) = self.podman.container_statuses().await {
+            return Ok(all);
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        self.podman.container_statuses().await.map_err(s)
     }
 
     async fn container_pid(&self, name: &str) -> Res<Option<u32>> {

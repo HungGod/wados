@@ -2,10 +2,18 @@
 # The touch controller takes its firmware as the panel starts, and the panel
 # started before its driver was here: turn the screen off and on once.
 set -euo pipefail
-for _ in $(seq 1 50); do
-    grep -qil 'icnl9916.*touch' /sys/class/input/input*/name 2> /dev/null && break
-    sleep 0.1
+sys="${WADOS_SYS:-/sys}"
+found() { grep -qil 'icnl9916.*touch' "${sys}"/class/input/input*/name 2> /dev/null; }
+for _ in $(seq 1 50); do found && break; sleep 0.1; done
+# A driver that came before the phone's firmware could be read gave up (the
+# first install, 2026-12-30: it was in the initramfs). It's asked again.
+drv="${sys}/bus/spi/drivers/chipone_icnl9916_spi"
+found || for d in "${sys}"/bus/spi/devices/*; do
+    [[ "$(cat "${d}/modalias" 2> /dev/null)" == *icnl9916* && ! -e "${d}/driver" ]] || continue
+    echo "touch-start: ${d##*/} has no driver yet: asking it again"
+    echo "${d##*/}" > "${drv}/bind" || true
 done
-fb=/sys/class/graphics/fb0/blank
+fb="${sys}/class/graphics/fb0/blank"
 [[ -e "${fb}" ]] || { echo "touch-start: no fb0" >&2; exit 1; }
 echo 4 > "${fb}"; sleep 0.5; echo 0 > "${fb}"
+found || { echo "touch-start: no touchscreen" >&2; exit 1; }

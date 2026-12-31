@@ -123,6 +123,15 @@ impl Op<'_> {
     }
 }
 
+/// Whether a message of [`Systemd::unit_changes`] is about a unit whose name
+/// begins with `prefix` (letters, digits and `-`: as D-Bus paths spell them).
+pub fn is_unit(m: &zbus::Message, prefix: &str) -> bool {
+    let head = m.header();
+    let Some(path) = head.path() else { return false };
+    let unit = path.as_str().strip_prefix("/org/freedesktop/systemd1/unit/");
+    unit.is_some_and(|u| u.starts_with(&prefix.replace('-', "_2d")))
+}
+
 impl Systemd {
     /// The system manager (a machine; wadd runs as root).
     pub async fn system() -> Result<Self, Error> {
@@ -180,6 +189,20 @@ impl Systemd {
         let path = self.manager().await?.load_unit(unit).await?;
         let u = UnitProxy::builder(&self.conn).path(path)?.build().await?;
         Ok(u.active_state().await?)
+    }
+
+    /// systemd's word that a unit became something else (started, stopped,
+    /// died), for any unit: [`is_unit`] says whose a message is.
+    pub async fn unit_changes(&self) -> Result<zbus::MessageStream, Error> {
+        self.manager().await?.subscribe().await.ok(); // already subscribed is fine
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender("org.freedesktop.systemd1")?
+            .interface("org.freedesktop.DBus.Properties")?
+            .member("PropertiesChanged")?
+            .arg(0, "org.freedesktop.systemd1.Unit")?
+            .build();
+        Ok(zbus::MessageStream::for_match_rule(rule, &self.conn, Some(256)).await?)
     }
 
     async fn job(&self, op: Op<'_>, unit: &str, timeout: Duration) -> Result<(), Error> {
