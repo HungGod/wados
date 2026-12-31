@@ -204,31 +204,26 @@ pub fn home_tile(wallpaper: &Wallpaper, side: i32) -> gtk::Widget {
 }
 
 /// A wadspace's cover: its picture, its apps and its name.
-pub fn cover(w: &Wadspace, open: bool, big: bool) -> gtk::Widget {
-    let apps = row(if big { 9 } else { 6 }, "");
-    let size = if big { 30 } else { 22 };
+pub fn cover(w: &Wadspace, open: bool) -> gtk::Widget {
+    let apps = row(6, "");
     let mut any = false;
     for a in w.chosen_apps().take(4) {
-        apps.append(&wad_gtk::app_icon::app(a, size));
+        apps.append(&wad_gtk::app_icon::app(a, 22));
         any = true;
     }
     if !any {
-        apps.append(&wad_gtk::app_icon::app(wad_model::AppId::Terminal, size));
+        apps.append(&wad_gtk::app_icon::app(wad_model::AppId::Terminal, 22));
     }
-    face(&w.look.wallpaper, &apps, &w.name, open, big)
-}
-
-pub fn face(wallpaper: &Wallpaper, over: &impl IsA<gtk::Widget>, name: &str, open: bool, big: bool) -> gtk::Widget {
     let o = gtk::Overlay::builder()
-        .child(&Picture::new(wallpaper, if big { 30.0 } else { 26.0 }))
-        .css_classes(if big { vec!["cover", "big"] } else { vec!["cover"] })
+        .child(&Picture::new(&w.look.wallpaper, 26.0))
+        .css_classes(["cover"])
         .overflow(gtk::Overflow::Hidden)
         .build();
-    let b = col(if big { 12 } else { 8 }, "words");
+    let b = col(8, "words");
     b.set_valign(gtk::Align::End);
-    let n = label(name, if big { "display name big" } else { "display name" });
+    let n = label(&w.name, "display name");
     n.set_xalign(0.0);
-    b.append(over);
+    b.append(&apps);
     b.append(&n);
     o.add_overlay(&b);
     if open {

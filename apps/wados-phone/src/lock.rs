@@ -19,6 +19,7 @@ use wad_gtk::{Icon, clock};
 use crate::drag::drag;
 use crate::look::{clear, col, label, plain, row};
 use crate::phone::Phone;
+use crate::playing::Playing;
 use crate::stage::{Pos, Stage};
 
 /// The longest PIN or password it takes.
@@ -80,6 +81,11 @@ fn first(said: &str) -> u8 {
     said.trim().parse().ok().filter(|n| (4..=LONGEST as u8).contains(n)).unwrap_or(0)
 }
 
+/// Whether the lock screen says what has come in, and what plays.
+pub fn tells() -> bool {
+    Settings::load().lock.notifications
+}
+
 pub struct Lock {
     phone: Weak<Phone>,
     pub widget: gtk::Overlay,
@@ -88,6 +94,7 @@ pub struct Lock {
     front: gtk::Overlay,
     time: gtk::Label,
     date: gtk::Label,
+    playing: Playing,
     notes: gtk::Box,
     lamp: gtk::Button,
     pad: gtk::Box,
@@ -120,18 +127,21 @@ impl Lock {
         widget.add_overlay(&row(0, "lock-dim"));
         widget.add_overlay(&stage);
 
+        // What has come in is right under the time: the thumb that unlocks is at the bottom.
         let clock = col(6, "");
         clock.set_valign(gtk::Align::Start);
-        clock.set_margin_top(84);
+        clock.set_margin_top(72);
         let (time, date) = (label("", "clock big"), label("", "date big"));
         time.set_justify(gtk::Justification::Center);
         clock.append(&time);
         clock.append(&date);
-        let notes = col(8, "");
-        notes.set_valign(gtk::Align::End);
-        notes.set_margin_start(14);
-        notes.set_margin_end(14);
-        notes.set_margin_bottom(104);
+        let (playing, notes, low) = (Playing::new(), col(8, ""), col(8, ""));
+        low.append(&playing.widget);
+        low.append(&notes);
+        low.set_margin_start(14);
+        low.set_margin_end(14);
+        low.set_margin_top(22);
+        clock.append(&low);
         let foot = gtk::CenterBox::new();
         foot.set_valign(gtk::Align::End);
         foot.set_margin_start(24);
@@ -154,7 +164,7 @@ impl Lock {
         other_side.set_size_request(48, 48);
         foot.set_end_widget(Some(&other_side));
         let front = gtk::Overlay::new();
-        for w in [clock.upcast_ref::<gtk::Widget>(), notes.upcast_ref(), foot.upcast_ref()] {
+        for w in [clock.upcast_ref::<gtk::Widget>(), foot.upcast_ref()] {
             front.add_overlay(w);
         }
         stage.add(&front, Pos::FULL);
@@ -280,6 +290,7 @@ impl Lock {
             front,
             time,
             date,
+            playing,
             notes,
             lamp,
             pad,
@@ -524,15 +535,18 @@ impl Lock {
             if lamp.is_some_and(|l| l.now > 0) { c.add_css_class("on") } else { c.remove_css_class("on") }
         }
         let list = me.notes.list();
-        let told = Settings::load().lock.notifications;
-        let now = format!("{told} {}", crate::notes::how(&list));
+        let told = tells();
+        self.playing.draw(&me, told);
+        // As many as there's room for, over the line that says how to unlock.
+        let most = if me.store.players().is_empty() { 3 } else { 2 };
+        let now = format!("{told} {most} {}", crate::notes::how(&list));
         if *self.shown.borrow() == now {
             return;
         }
         self.shown.replace(now);
         let weak = me.weak();
         if told {
-            crate::notes::fill(&self.notes, &me.notes, 3, true, move |_| {
+            crate::notes::fill(&self.notes, &me.notes, most, true, move |_| {
                 if let Some(me) = weak.upgrade() {
                     me.lock.ask(&me, true);
                 }

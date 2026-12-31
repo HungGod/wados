@@ -106,6 +106,7 @@ music
 network
 package
 palette
+pause
 pencil
 plane
 play
@@ -129,6 +130,8 @@ shield-ban
 shield-check
 shield-off
 signal
+skip-back
+skip-forward
 smartphone
 sparkles
 speaker

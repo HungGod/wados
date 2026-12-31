@@ -20,6 +20,7 @@ mod look;
 mod names;
 mod notes;
 mod phone;
+mod playing;
 mod server;
 mod setup;
 mod shade;
@@ -37,6 +38,7 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use tracing_subscriber::EnvFilter;
+use wad_proto::PlayerAct;
 
 use phone::Phone;
 use server::Handle;
@@ -94,6 +96,11 @@ fn start(app: &gtk::Application, windowed: bool, finger: bool) -> Result<Rc<Phon
             gdk::Key::PowerOff => p.power_key(true),
             gdk::Key::AudioRaiseVolume => p.volume_key(true),
             gdk::Key::AudioLowerVolume => p.volume_key(false),
+            gdk::Key::AudioPlay => p.player_key(None),
+            gdk::Key::AudioPause => p.player_key(Some(PlayerAct::Pause)),
+            gdk::Key::AudioStop => p.player_key(Some(PlayerAct::Stop)),
+            gdk::Key::AudioNext => p.player_key(Some(PlayerAct::Next)),
+            gdk::Key::AudioPrev => p.player_key(Some(PlayerAct::Previous)),
             _ if p.types() => p.handle.with(|s| s.key(code, true)),
             _ => return glib::Propagation::Proceed,
         }

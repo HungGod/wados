@@ -9,11 +9,22 @@ use gtk::prelude::*;
 use gtk::{glib, pango};
 use wad_gtk::Icon;
 
+use crate::drag::Drag;
 use crate::look::{clear, col, label, plain, row};
 use crate::phone::Spot;
 use crate::stage::{Pos, Stage};
 
 type Act = Rc<dyn Fn()>;
+/// Told of a finger on a question: says whether it has it, for what it takes out of there.
+type Taker = Rc<dyn Fn(&Drag, Step) -> bool>;
+
+/// What the finger does. Up: whether it was whole, or taken away.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Step {
+    Down,
+    Along,
+    Up(bool),
+}
 
 /// A line of a menu.
 pub struct Line {
@@ -43,6 +54,9 @@ struct Parts {
     scroll: RefCell<Option<gtk::ScrolledWindow>>,
     on: Cell<bool>,
     going: RefCell<Option<glib::SourceId>>,
+    taker: RefCell<Option<Taker>>,
+    /// The sheet's own gesture.
+    finger: RefCell<Option<gtk::GestureDrag>>,
     /// Called when a menu or a question has come or gone.
     told: RefCell<Option<Act>>,
 }
@@ -69,27 +83,40 @@ impl Words {
             scroll: RefCell::default(),
             on: Cell::new(false),
             going: RefCell::default(),
+            taker: RefCell::default(),
+            finger: RefCell::default(),
             told: RefCell::default(),
         }));
-        let g = gtk::GestureClick::new();
+        // Any finger beside it, still or not, has it gone.
         let me = w.clone();
-        g.connect_released(move |_, _, _, _| {
-            me.close();
-        });
-        w.0.scrim.add_controller(g);
-        // Pulled down, a question goes.
-        let on = Rc::new(Cell::new(false));
-        let (a, b, c) = (w.clone(), w.clone(), w.clone());
-        let (o0, o1) = (on.clone(), on.clone());
+        let phase = gtk::PropagationPhase::Bubble;
         crate::drag::drag(
+            &w.0.scrim,
+            phase,
+            |_, _| true,
+            |_| true,
+            move |_, _| {
+                me.close();
+            },
+        );
+        // Pulled down, a question goes.
+        let (on, top) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        let (a, b, c) = (w.clone(), w.clone(), w.clone());
+        let (o0, o1, t0) = (on.clone(), on.clone(), top.clone());
+        let finger = crate::drag::drag(
             &w.0.sheet,
             gtk::PropagationPhase::Capture,
-            move |_, _| {
+            move |x, y| {
                 o0.set(false);
-                a.0.scroll.borrow().as_ref().is_none_or(|s| s.vadjustment().value() <= 0.0)
+                a.takes(&Drag { x, y, ..Drag::default() }, Step::Down);
+                t0.set(a.0.scroll.borrow().as_ref().is_none_or(|s| s.vadjustment().value() <= 0.0));
+                true
             },
             move |d| {
-                if d.dy > 12.0 && d.dy > d.dx.abs() * 1.5 {
+                if b.takes(d, Step::Along) {
+                    return true;
+                }
+                if top.get() && d.dy > 12.0 && d.dy > d.dx.abs() * 1.5 {
                     o1.set(true);
                 }
                 if let Some(r) = b.root().filter(|_| o1.get()) {
@@ -97,8 +124,8 @@ impl Words {
                 }
                 o1.get()
             },
-            move |d, _| {
-                if !on.get() {
+            move |d, whole| {
+                if c.takes(d, Step::Up(whole)) || !on.get() {
                     return;
                 }
                 if d.dy > 90.0 || d.vy > 0.5 {
@@ -108,7 +135,38 @@ impl Words {
                 }
             },
         );
+        w.0.finger.replace(Some(finger));
         w
+    }
+
+    fn takes(&self, d: &Drag, step: Step) -> bool {
+        let f = self.0.taker.borrow().clone();
+        f.is_some_and(|f| f(d, step))
+    }
+
+    /// Something in the question that's there can be taken out of it.
+    pub fn set_taker(&self, f: impl Fn(&Drag, Step) -> bool + 'static) {
+        self.0.taker.replace(Some(Rc::new(f)));
+    }
+
+    /// The finger that's on the question is its own from here on: no button's, no list's.
+    pub fn claim(&self) {
+        if let Some(g) = self.0.finger.borrow().as_ref() {
+            g.set_state(gtk::EventSequenceState::Claimed);
+        }
+    }
+
+    /// The question makes room for what a finger took out of it. It's still
+    /// there, unseen, as the finger is its own until it's let go: then it closes.
+    pub fn aside(&self) {
+        if let Some(r) = self.root() {
+            r.glide(&self.0.scrim, Pos::GONE.fade(0.0), 200.0);
+            r.glide(&self.0.sheet, Pos { y: f64::from(self.0.sheet.height()), ..Pos::FULL }, 220.0);
+        }
+    }
+
+    pub fn question(&self) -> &gtk::Box {
+        &self.0.sheet
     }
 
     /// The menus and questions go on `root`; the toasts go over them, with [`Self::add_toast`].
@@ -179,7 +237,16 @@ impl Words {
         let wide = f64::from(self.0.menu.measure(gtk::Orientation::Horizontal, -1).1);
         let x = (at.x + at.w / 2.0 - wide / 2.0).clamp(12.0, (w - wide - 12.0).max(12.0));
         let above = at.y + at.h + tall + 16.0 > h - 20.0;
-        let y = if above { (at.y - tall - 10.0).max(40.0) } else { at.y + at.h + 10.0 };
+        let (x, y) = match above {
+            false => (x, at.y + at.h + 10.0),
+            true if at.y - tall - 10.0 >= 40.0 => (x, at.y - tall - 10.0),
+            // No room over it, nor under: at its side, as far as there's room.
+            true => {
+                let left = at.x + at.w / 2.0 < w / 2.0;
+                let x = if left { (at.x + at.w + 8.0).min(w - wide - 12.0) } else { (at.x - wide - 8.0).max(12.0) };
+                (x, (at.y + at.h / 2.0 - tall / 2.0).clamp(40.0, (h - tall - 40.0).max(40.0)))
+            }
+        };
         self.0.scrim.set_css_classes(&[]);
         r.set(&self.0.scrim, Pos::FULL);
         r.set(&self.0.menu, Pos { x, y: y + if above { 8.0 } else { -8.0 }, o: 0.0, ..Pos::FULL });
@@ -196,6 +263,7 @@ impl Words {
     pub fn sheet_with(&self, title: &str, end: Option<&gtk::Widget>, body: &impl IsA<gtk::Widget>) {
         let Some(r) = self.root() else { return };
         self.close();
+        self.0.taker.take();
         let s = &self.0.sheet;
         clear(s);
         let grip = row(0, "handle");

@@ -36,6 +36,11 @@ impl Wadd {
         self.post("/v1/focus", &wad_proto::FocusRequest { ws: ws.into(), minutes }).await
     }
 
+    /// Has something that plays in a wadspace pause, go on, or go to the next (`POST /v1/media`).
+    pub async fn player(&self, req: &wad_proto::PlayerRequest) -> Result<(), Failure> {
+        self.act(reqwest::Method::POST, "/v1/media", Some(req)).await
+    }
+
     /// Keeps a disc on this machine (`POST /v1/discs`): a job.
     pub async fn disc_add(&self, path: &str, push: bool) -> Result<JobInfo, Failure> {
         self.post("/v1/discs", &wad_proto::DiscAdd { path: path.into(), push }).await

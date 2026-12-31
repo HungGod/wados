@@ -1,6 +1,7 @@
 //! Home's own home screen: pages of wadspaces, programs, groups and a clock,
-//! and a dock. A tap opens a thing; held, it has a menu; held and moved, it
-//! comes along, to another place, onto another one (a group), or away.
+//! and a dock. A tap opens a thing; held, it has a menu; and moved from there,
+//! the menu goes and it comes along, to another place, onto another one (a
+//! group), or away.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -17,13 +18,19 @@ use crate::look::{self, col, cover, label, program_tile, row, space_tile};
 use crate::phone::{Phone, Spot};
 use crate::stage::{Pos, Stage};
 use crate::store::{COLUMNS, IN_DOCK, Item, Saved, place};
-use crate::words::Line;
+use crate::words::{Line, Step};
 
 const SIDE: f64 = 14.0;
 const TOP: f64 = 40.0;
 const DOCK: f64 = 76.0;
+/// The least a row is tall: a clock and three rows of wadspaces are on the phone's screen.
+const ROW: f64 = 88.0;
+/// The room at a question's sides (phone.css, `.sheet`).
+const SHEET: f64 = 18.0;
 /// What the dock, the dots and the line take at the bottom.
 const FOOT: f64 = 128.0;
+/// How far a finger that held a thing goes before it takes it along: one that only trembles has its menu.
+const PICK: f64 = 14.0;
 
 /// A thing on the screen: how it was drawn (again only when that changes), and where it is.
 struct Shown {
@@ -48,11 +55,24 @@ struct Held {
     at: (f64, f64),
 }
 
+/// One in the open group's sheet, that a finger holds.
+struct Taken {
+    item: Item,
+    ghost: gtk::Widget,
+    b: gtk::Button,
+    /// Where it was, and where the sheet is.
+    from: Spot,
+    sheet: Spot,
+    moved: bool,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Pull {
     Pages,
     Drawer,
     Shade,
+    /// It was held: its menu is there, and the finger still on it.
+    Menu,
     Held,
     Done,
 }
@@ -71,9 +91,9 @@ pub struct Desk {
     pressed: RefCell<Option<String>>,
     hold: RefCell<Option<glib::SourceId>>,
     held: RefCell<Option<Held>>,
-    /// What's there is being moved about, and the way out of that.
-    arranging: Cell<bool>,
-    done: gtk::Box,
+    taken: RefCell<Option<Taken>>,
+    /// The finger on a group's sheet has taken one out of it, and carries it: where that sheet was.
+    out: Cell<Option<(f64, f64)>>,
 }
 
 fn time(me: &Phone) -> String {
@@ -83,10 +103,6 @@ fn time(me: &Phone) -> String {
 /// The day, as the clock says it: "Tuesday 29 December".
 fn day() -> String {
     clock::say("%A %-d %B")
-}
-
-fn point(x: f64, y: f64) -> gtk::graphene::Point {
-    gtk::graphene::Point::new(x as f32, y as f32)
 }
 
 impl Desk {
@@ -116,25 +132,6 @@ impl Desk {
         ] {
             all.add_overlay(w);
         }
-        let done = row(10, "arranging");
-        done.set_valign(gtk::Align::Start);
-        done.set_margin_top(38);
-        done.set_margin_start(14);
-        done.set_margin_end(14);
-        done.set_visible(false);
-        let hint = label("Drag things to move them", "");
-        hint.set_hexpand(true);
-        hint.set_xalign(0.0);
-        done.append(&hint);
-        let b = gtk::Button::builder().label("Done").css_classes(["pill", "go"]).valign(gtk::Align::Center).build();
-        let m = me.clone();
-        b.connect_clicked(move |_| {
-            if let Some(me) = m.upgrade() {
-                me.desk.arrange(false);
-            }
-        });
-        done.append(&b);
-        all.add_overlay(&done);
         let d = Self {
             phone: me.clone(),
             all,
@@ -149,8 +146,8 @@ impl Desk {
             pressed: RefCell::default(),
             hold: RefCell::default(),
             held: RefCell::default(),
-            arranging: Cell::new(false),
-            done,
+            taken: RefCell::default(),
+            out: Cell::default(),
         };
         d.gestures();
         d
@@ -184,7 +181,7 @@ impl Desk {
         let (w, h) = me.size();
         let cw = (w - 2.0 * SIDE) / COLUMNS as f64;
         let room = h - TOP - FOOT;
-        let rows = (room / (cw + 10.0).clamp(88.0, 104.0)).floor().max(3.0);
+        let rows = (room / ROW).floor().max(3.0);
         (cw, (room / rows).floor().min(112.0), rows as usize)
     }
 
@@ -237,7 +234,7 @@ impl Desk {
                     w
                 }
                 None => {
-                    let w = draw(&me, i, dock);
+                    let w = draw(&me, i, if dock { As::Dock } else { As::Page });
                     w.set_halign(gtk::Align::Start);
                     w.set_valign(gtk::Align::Start);
                     w.set_size_request(at.w as i32, at.h as i32);
@@ -334,10 +331,7 @@ impl Desk {
         self.unhold();
         let key = self.under(x, y);
         self.pressed.replace(key.clone());
-        // Done is a button of its own. And what begins at the top is quick settings'.
-        if self.arranging.get() {
-            return !self.done.compute_bounds(&self.all).is_some_and(|b| b.contains_point(&point(x, y)));
-        }
+        // What begins at the top is quick settings'.
         if y < TOP {
             return true;
         }
@@ -347,7 +341,7 @@ impl Desk {
             me.desk.hold.borrow_mut().take();
             match key {
                 Some(k) => {
-                    me.desk.pull.set(Some(Pull::Done));
+                    me.desk.pull.set(Some(Pull::Menu));
                     me.desk.menu(&me, &k);
                 }
                 None => {
@@ -372,15 +366,6 @@ impl Desk {
                 if far < 9.0 {
                     return false;
                 }
-                if self.arranging.get() {
-                    if self.pressed.borrow().is_none() {
-                        self.pull.set(Some(Pull::Pages));
-                    } else {
-                        self.pull.set(Some(Pull::Held));
-                        self.lift(me, d);
-                    }
-                    return self.moved(me, d);
-                }
                 self.pull.set(Some(if d.dx.abs() > d.dy.abs() {
                     Pull::Pages
                 } else if d.dy < 0.0 {
@@ -397,8 +382,14 @@ impl Desk {
             }
             Some(Pull::Drawer) => me.drawer.pull(me, d.dy),
             Some(Pull::Shade) => me.shade.pull(me, d.dy),
+            Some(Pull::Menu) if d.dx.hypot(d.dy) > PICK => {
+                me.words.close();
+                self.pull.set(Some(Pull::Held));
+                self.lift(me, d);
+                self.carry(me, d.x, d.y);
+            }
             Some(Pull::Held) => self.carry(me, d.x, d.y),
-            Some(Pull::Done) => {}
+            Some(Pull::Menu | Pull::Done) => {}
         }
         true
     }
@@ -409,9 +400,8 @@ impl Desk {
         match self.pull.take() {
             None => {
                 let k = self.pressed.take();
-                match k.filter(|_| whole) {
-                    Some(k) if !self.arranging.get() => self.tap(me, &k),
-                    _ => {}
+                if let Some(k) = k.filter(|_| whole) {
+                    self.tap(me, &k);
                 }
             }
             Some(Pull::Pages) => {
@@ -427,24 +417,8 @@ impl Desk {
             Some(Pull::Drawer) => me.drawer.let_go(me, d.dy < -80.0 || d.vy < -0.3),
             Some(Pull::Shade) => me.shade.let_go(me, d.dy > 70.0 || d.vy > 0.3),
             Some(Pull::Held) => self.drop(me),
-            Some(Pull::Done) => {}
+            Some(Pull::Menu | Pull::Done) => {}
         }
-    }
-
-    pub fn arranging(&self) -> bool {
-        self.arranging.get()
-    }
-
-    /// Whether a finger moves what's on Home, instead of opening it: from a
-    /// menu, until Done. Holding never picks anything up, so pulling down for
-    /// quick settings can't be taken for it. Whether it was so.
-    pub fn arrange(&self, on: bool) -> bool {
-        let was = self.arranging.replace(on);
-        if was != on {
-            self.done.set_visible(on);
-            if on { self.all.add_css_class("arrange") } else { self.all.remove_css_class("arrange") }
-        }
-        was
     }
 
     fn tap(&self, me: &Rc<Phone>, k: &str) {
@@ -519,19 +493,17 @@ impl Desk {
             }
         };
         let gone = || me.home_line(&item, true);
-        let shift = || me.arrange_line();
         let lines = match &item {
-            Item::Clock => vec![shift(), gone()],
+            Item::Clock => vec![gone()],
             Item::App { .. } => {
-                vec![Line::new("external-link", "Open", act(|me, k| me.desk.tap(me, k))), shift(), gone()]
+                vec![Line::new("external-link", "Open", act(|me, k| me.desk.tap(me, k))), gone()]
             }
             Item::Group { .. } => vec![
                 Line::new("layers", "Open", act(|me, k| me.desk.open_group(me, k))),
                 Line::new("pencil", "Rename", act(Self::rename)),
-                shift(),
                 Line::new("layout-grid", "Ungroup", act(Self::ungroup)),
             ],
-            Item::Wadspace { id, big } => return me.space_sheet(id, true, Some(*big)),
+            Item::Wadspace { id } => me.space_menu(id, true),
         };
         me.words.menu(lines, at);
     }
@@ -569,29 +541,6 @@ impl Desk {
         me.desk.draw();
     }
 
-    pub fn resize(me: &Rc<Phone>, k: &str) {
-        let page = me.desk.page.get();
-        me.store.save(|s| {
-            // One in the dock or a group comes out to be large.
-            let there = s.pages.iter_mut().flatten().find(|i| i.key() == k);
-            if let Some(Item::Wadspace { big, .. }) = there {
-                *big = !*big;
-                return;
-            }
-            let id = k.trim_start_matches("ws:").to_owned();
-            s.dock.retain(|i| i.key() != k);
-            for g in s.pages.iter_mut().flatten() {
-                if let Item::Group { items, .. } = g {
-                    items.retain(|i| i.key() != k);
-                }
-            }
-            if let Some(p) = s.pages.get_mut(page) {
-                p.push(Item::Wadspace { id, big: true });
-            }
-        });
-        me.desk.draw();
-    }
-
     fn ungroup(me: &Rc<Phone>, k: &str) {
         Self::change(me, k, |l, i| {
             if let Item::Group { items, .. } = l.remove(i) {
@@ -618,21 +567,19 @@ impl Desk {
         };
         let new = Line::new("plus", "New wadspace", act(|me| me.new_space()));
         let wall = Line::new("image", "Wallpaper", act(|me| me.wallpaper_sheet()));
-        me.words.menu(vec![me.arrange_line(), wall, new, all], Spot { x: x - 10.0, y: y - 10.0, w: 20.0, h: 20.0 });
+        me.words.menu(vec![wall, new, all], Spot { x: x - 10.0, y: y - 10.0, w: 20.0, h: 20.0 });
     }
 
-    /// What's in a group, in a sheet.
+    /// What's in a group, in a sheet: as large as on a page. Held, one comes
+    /// along, and out of the sheet it's on Home.
     fn open_group(&self, me: &Rc<Phone>, k: &str) {
         let Some(Item::Group { name, items, .. }) = me.store.saved(|s| Self::find(s, k)) else { return };
-        let grid =
-            gtk::Grid::builder().column_homogeneous(true).row_spacing(14).margin_top(14).margin_bottom(10).build();
-        for (i, x) in (0..).zip(&items) {
-            let small = match x {
-                Item::Wadspace { id, .. } => Item::Wadspace { id: id.clone(), big: false },
-                x => x.clone(),
-            };
+        let grid = gtk::Grid::builder().column_homogeneous(true).margin_top(6).margin_bottom(6).build();
+        let mut all = Vec::new();
+        let (cw, ch) = ((me.size().0 - 2.0 * SHEET) / COLUMNS as f64, self.cell(me).1);
+        for (x, (c, r)) in items.iter().zip(place(&items)) {
             let (weak, key) = (me.weak(), x.key());
-            let b = look::plain(&draw(me, &small, false), &title(me, x), move |b| {
+            let b = look::plain(&draw(me, x, As::Page), &title(me, x), move |b| {
                 if let Some(me) = weak.upgrade() {
                     let from = me.spot(b);
                     me.words.close();
@@ -643,27 +590,140 @@ impl Desk {
                     }
                 }
             });
-            let (weak, key) = (me.weak(), x.key());
-            look::held(&b, move |b| {
-                let Some((me, at)) = weak.upgrade().and_then(|me| me.spot(b).map(|at| (me, at))) else { return };
-                let (weak, key) = (me.weak(), key.clone());
-                let out = move || weak.upgrade().iter().for_each(|me| Self::ungroup_one(me, &key));
-                me.words.menu(vec![Line::new("house", "Put it back on Home", out)], at);
-            });
-            grid.attach(&b, i % 4, i / 4, 1, 1);
+            let (iw, ih) = x.cells();
+            b.set_size_request((cw * iw as f64) as i32, (ch * ih as f64) as i32);
+            grid.attach(&b, c as i32, r as i32, iw as i32, ih as i32);
+            all.push((x.clone(), b));
         }
         let body = col(0, "");
         body.append(&grid);
-        let hint = label("Hold one to put it back on Home.", "mut");
+        let hint = label("Hold one and drag it out to put it on Home.", "mut small");
         hint.set_xalign(0.0);
         body.append(&hint);
         let pen = gtk::CenterBox::builder().center_widget(&Icon::new("pencil", 20)).css_classes(["ib"]).build();
         let (weak, key) = (me.weak(), k.to_owned());
         let pen = look::plain(&pen, "Rename", move |_| weak.upgrade().iter().for_each(|me| Self::rename(me, &key)));
         me.words.sheet_with(&name, Some(pen.upcast_ref()), &body);
+        let weak = me.weak();
+        me.words.set_taker(move |d, step| {
+            let Some(me) = weak.upgrade() else { return false };
+            match step {
+                Step::Down => me.desk.press_in(&me, &all, d),
+                Step::Along => me.desk.pull_out(&me, d),
+                Step::Up(whole) => me.desk.put_down(&me, whole),
+            }
+        });
     }
 
     // ------------------------------------------------------------ carrying one
+
+    /// The picture that comes along with the finger.
+    fn ghost(me: &Phone, item: &Item, to: As, at: Spot) -> gtk::Widget {
+        let ghost = draw(me, item, to);
+        ghost.set_halign(gtk::Align::Start);
+        ghost.set_valign(gtk::Align::Start);
+        ghost.set_size_request(at.w as i32, at.h as i32);
+        ghost.set_can_target(false);
+        me.root.add(&ghost, Pos { x: at.x, y: at.y, ..Pos::FULL });
+        ghost
+    }
+
+    /// A finger is down in the group's sheet: one that stays on something has it.
+    fn press_in(&self, me: &Rc<Phone>, all: &[(Item, gtk::Button)], d: &Drag) -> bool {
+        self.unhold();
+        let Some(sheet) = me.spot(me.words.question()) else { return false };
+        let (x, y) = (sheet.x + d.x, sheet.y + d.y);
+        let on = |b: &gtk::Button| me.spot(b).is_some_and(|s| x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h);
+        let Some((item, b)) = all.iter().find(|(_, b)| on(b)).cloned() else { return false };
+        let weak = me.weak();
+        let id = glib::timeout_add_local_once(Duration::from_millis(400), move || {
+            let Some(me) = weak.upgrade() else { return };
+            me.desk.hold.borrow_mut().take();
+            me.words.claim();
+            me.desk.take_hold(&me, &item, &b);
+        });
+        self.hold.replace(Some(id));
+        false
+    }
+
+    /// One in the open group is held.
+    fn take_hold(&self, me: &Rc<Phone>, item: &Item, b: &gtk::Button) {
+        let (Some(from), Some(sheet)) = (me.spot(b), me.spot(me.words.question())) else { return };
+        let ghost = Self::ghost(me, item, As::Page, from);
+        me.root.glide(&ghost, Pos { x: from.x, y: from.y - 8.0, o: 0.92, ..Pos::FULL }, 120.0);
+        b.set_opacity(0.0);
+        let at = Taken { item: item.clone(), ghost, b: b.clone(), from, sheet, moved: false };
+        self.taken.replace(Some(at));
+    }
+
+    /// A finger goes along in the group's sheet. Whether it has one of what's in there.
+    fn pull_out(&self, me: &Rc<Phone>, d: &Drag) -> bool {
+        let mut taken = self.taken.borrow_mut();
+        let Some(t) = taken.as_mut() else {
+            drop(taken);
+            if d.dx.hypot(d.dy) > 5.0 {
+                self.unhold();
+            }
+            let out = self.out.get();
+            if let Some((x, y)) = out {
+                self.carry(me, d.x + x, d.y + y);
+            }
+            return out.is_some();
+        };
+        t.moved |= d.dx.hypot(d.dy) > PICK;
+        let (x, y) = (t.sheet.x + d.x, t.sheet.y + d.y);
+        me.root.set(&t.ghost, Pos { x: t.from.x + d.dx, y: t.from.y + d.dy - 8.0, o: 0.92, ..Pos::FULL });
+        if y >= t.sheet.y {
+            return true;
+        }
+        // Over the sheet's edge: it's on Home from here on.
+        let Some(t) = taken.take() else { return true };
+        drop(taken);
+        self.out.set(Some((t.sheet.x, t.sheet.y)));
+        me.words.aside();
+        let before = me.store.saved(Clone::clone);
+        let (page, key) = (self.page.get(), t.item.key());
+        me.store.save(|s| {
+            for i in s.pages.iter_mut().chain([&mut s.dock]).flatten() {
+                if let Item::Group { items, .. } = i {
+                    items.retain(|x| x.key() != key);
+                }
+            }
+            if let Some(p) = s.pages.get_mut(page) {
+                p.push(t.item.clone());
+            }
+        });
+        // As large as it's going to be.
+        let ((cw, ch, _), (iw, ih)) = (self.cell(me), t.item.cells());
+        t.ghost.set_size_request((cw * iw as f64) as i32, (ch * ih as f64) as i32);
+        let off = (x - t.from.x - d.dx, y - t.from.y - d.dy + 8.0);
+        self.carries(me, t.item, t.ghost, off, before, (x, y));
+        self.carry(me, x, y);
+        true
+    }
+
+    /// The finger in the group's sheet is gone. Whether it had something.
+    fn put_down(&self, me: &Rc<Phone>, whole: bool) -> bool {
+        self.unhold();
+        if self.out.take().is_some() {
+            me.words.close();
+            self.drop(me);
+            return true;
+        }
+        let Some(t) = self.taken.take() else { return false };
+        let (root, ghost, b) = (me.root.clone(), t.ghost, t.b);
+        root.glide(&ghost, Pos { x: t.from.x, y: t.from.y, ..Pos::FULL }, 180.0);
+        glib::timeout_add_local_once(Duration::from_millis(190), move || {
+            root.remove(&ghost);
+            b.set_opacity(1.0);
+        });
+        if whole && !t.moved {
+            let (weak, key) = (me.weak(), t.item.key());
+            let out = move || weak.upgrade().iter().for_each(|me| Self::ungroup_one(me, &key));
+            me.words.menu(vec![Line::new("house", "Put it back on Home", out)], t.from);
+        }
+        true
+    }
 
     fn lift(&self, me: &Rc<Phone>, d: &Drag) {
         let Some(k) = self.pressed.borrow().clone() else { return };
@@ -674,11 +734,13 @@ impl Desk {
             (s.at, s.dock)
         };
         let x = if dock { at.x } else { at.x - self.page.get() as f64 * me.size().0 };
-        let ghost = draw(me, &item, dock);
-        ghost.set_halign(gtk::Align::Start);
-        ghost.set_valign(gtk::Align::Start);
-        ghost.set_size_request(at.w as i32, at.h as i32);
-        ghost.set_can_target(false);
+        let ghost = Self::ghost(me, &item, if dock { As::Dock } else { As::Page }, Spot { x, ..at });
+        let off = (d.x - d.dx - x, d.y - d.dy - at.y);
+        self.carries(me, item, ghost, off, me.store.saved(Clone::clone), (d.x, d.y));
+    }
+
+    /// `ghost` is `item`, and goes where the finger goes, that's `off` from its corner; `before`: how it all was.
+    fn carries(&self, me: &Phone, item: Item, ghost: gtk::Widget, off: (f64, f64), before: Saved, at: (f64, f64)) {
         let zones = row(10, "zones");
         zones.set_valign(gtk::Align::Start);
         zones.set_homogeneous(true);
@@ -703,30 +765,17 @@ impl Desk {
             b.append(&inner);
             zones.append(&b);
         }
-        // Where the way out of moving is, until it's let go.
-        self.done.set_visible(false);
         me.root.add(&zones, Pos { y: -20.0, o: 0.0, ..Pos::FULL });
         me.root.glide(&zones, Pos::FULL, 200.0);
-        me.root.add(&ghost, Pos { x, y: at.y, ..Pos::FULL });
-        let before = me.store.saved(Clone::clone);
-        let off = (d.x - d.dx - x, d.y - d.dy - at.y);
+        me.root.raise(&ghost);
         // A page more, to put it on.
         me.store.save(|s| {
             if s.pages.last().is_none_or(|p| !p.is_empty()) {
                 s.pages.push(vec![]);
             }
         });
-        self.held.replace(Some(Held {
-            item,
-            ghost,
-            off,
-            before,
-            aim: None,
-            zone: None,
-            zones,
-            turning: None,
-            at: (d.x, d.y),
-        }));
+        let held = Held { item, ghost, off, before, aim: None, zone: None, zones, turning: None, at };
+        self.held.replace(Some(held));
         self.draw();
     }
 
@@ -863,7 +912,6 @@ impl Desk {
             id.remove();
         }
         me.root.remove(&g.zones);
-        self.done.set_visible(self.arranging.get());
         let k = g.item.key();
         let back = || me.store.save(|s| (s.pages, s.dock) = (g.before.pages.clone(), g.before.dock.clone()));
         let away = |to: Option<Spot>| {
@@ -887,7 +935,7 @@ impl Desk {
                 Self::take(me, &k);
                 return away(None);
             }
-            (Some(_), Item::Wadspace { id, .. }) => {
+            (Some(_), Item::Wadspace { id }) => {
                 back();
                 self.draw();
                 me.trash(id);
@@ -935,7 +983,7 @@ pub fn title(me: &Phone, i: &Item) -> String {
     match i {
         Item::Clock => String::new(),
         Item::App { key } => look::program(key).map_or(String::new(), |p| p.name.into()),
-        Item::Wadspace { id, .. } => me.store.wadspace(id).map_or(String::new(), |w| w.name),
+        Item::Wadspace { id } => me.store.wadspace(id).map_or(String::new(), |w| w.name),
         Item::Group { name, .. } => name.clone(),
     }
 }
@@ -945,20 +993,28 @@ pub fn how(me: &Phone, i: &Item) -> String {
     match i {
         Item::Clock => format!("{} {}", time(me), day()),
         Item::App { key } => key.clone(),
-        Item::Wadspace { id, big } => match me.store.wadspace(id) {
+        Item::Wadspace { id } => match me.store.wadspace(id) {
             Some(w) => {
                 let apps: Vec<_> = w.chosen_apps().take(4).collect();
-                format!("{big} {} {:?} {apps:?} {}", w.name, w.look.wallpaper, me.space(id).is_some())
+                format!("{} {:?} {apps:?} {}", w.name, w.look.wallpaper, me.space(id).is_some())
             }
             None => "gone".into(),
         },
-        Item::Group { name, items, .. } => {
-            items.iter().take(4).fold(name.clone(), |s, i| format!("{s}|{}|{}", i.key(), how(me, i)))
-        }
+        Item::Group { name, items, .. } => items
+            .iter()
+            .take(4)
+            .fold(format!("{name} {}", items.len()), |s, i| format!("{s}|{}|{}", i.key(), how(me, i))),
     }
 }
 
-fn draw(me: &Phone, i: &Item, dock: bool) -> gtk::Widget {
+/// Where a thing is drawn: on a page or in a group (a wadspace is its cover there), or at the bottom.
+#[derive(Clone, Copy, PartialEq)]
+enum As {
+    Page,
+    Dock,
+}
+
+fn draw(me: &Phone, i: &Item, to: As) -> gtk::Widget {
     if *i == Item::Clock {
         let b = col(2, "over");
         b.set_margin_start(10);
@@ -974,11 +1030,11 @@ fn draw(me: &Phone, i: &Item, dock: bool) -> gtk::Widget {
         b.append(&d);
         return b.upcast();
     }
-    if let Item::Wadspace { id, big: true } = i
-        && !dock
+    if let Item::Wadspace { id } = i
+        && to == As::Page
         && let Some(w) = me.store.wadspace(id)
     {
-        let c = cover(&w, me.space(id).is_some(), false);
+        let c = cover(&w, me.space(id).is_some());
         c.set_margin_start(6);
         c.set_margin_end(6);
         c.set_margin_top(6);
@@ -989,6 +1045,13 @@ fn draw(me: &Phone, i: &Item, dock: bool) -> gtk::Widget {
         b.append(&c);
         return b.upcast();
     }
+    if let Item::Group { name, items, .. } = i
+        && to == As::Page
+        && i.cells().0 == 2
+    {
+        return folder(me, name, items);
+    }
+    let dock = to == As::Dock;
     let b = col(6, "it over");
     let o = picture(me, i, 58);
     o.set_valign(if dock { gtk::Align::Center } else { gtk::Align::End });
@@ -1009,13 +1072,13 @@ fn draw(me: &Phone, i: &Item, dock: bool) -> gtk::Widget {
 pub fn picture(me: &Phone, i: &Item, side: i32) -> gtk::Widget {
     let pic = match i {
         Item::App { key } => look::program(key).map(|p| program_tile(p, side)),
-        Item::Wadspace { id, .. } => me.store.wadspace(id).map(|w| space_tile(&w, side)),
+        Item::Wadspace { id } => me.store.wadspace(id).map(|w| space_tile(&w, side)),
         Item::Group { items, .. } => Some(group_tile(me, items)),
         Item::Clock => None,
     };
     let pic = pic.unwrap_or_else(|| look::tile(&Icon::new("app-window", side / 2), "c-plain", side));
     let o = gtk::Overlay::builder().child(&pic).halign(gtk::Align::Center).build();
-    if matches!(i, Item::Wadspace { id, .. } if me.space(id).is_some()) {
+    if matches!(i, Item::Wadspace { id } if me.space(id).is_some()) {
         let d = row(0, "run");
         d.set_halign(gtk::Align::End);
         d.set_valign(gtk::Align::Start);
@@ -1024,11 +1087,41 @@ pub fn picture(me: &Phone, i: &Item, side: i32) -> gtk::Widget {
     o.upcast()
 }
 
+/// A group with a wadspace in it, on a page: as large as one, with the first of what it has.
+fn folder(me: &Phone, name: &str, items: &[Item]) -> gtk::Widget {
+    let grid = gtk::Grid::builder().row_spacing(8).column_spacing(10).build();
+    grid.set_halign(gtk::Align::Center);
+    grid.set_valign(gtk::Align::Center);
+    grid.set_vexpand(true);
+    let shown = if items.len() > 4 { 3 } else { 4 };
+    for (i, x) in (0..).zip(items.iter().take(shown)) {
+        grid.attach(&picture(me, x, 54), i % 2, i / 2, 1, 1);
+    }
+    if items.len() > 4 {
+        grid.attach(&look::tile(&label(&format!("+{}", items.len() - 3), "strong"), "group", 54), 1, 1, 1, 1);
+    }
+    let l = label(name, "display name");
+    l.set_xalign(0.0);
+    let c = col(6, "folder");
+    for m in [gtk::Widget::set_margin_start, gtk::Widget::set_margin_end] {
+        m(c.upcast_ref(), 6);
+    }
+    c.set_margin_top(6);
+    c.set_margin_bottom(6);
+    c.set_hexpand(true);
+    c.set_vexpand(true);
+    c.append(&grid);
+    c.append(&l);
+    let b = col(0, "it");
+    b.append(&c);
+    b.upcast()
+}
+
 fn group_tile(me: &Phone, items: &[Item]) -> gtk::Widget {
     let g = gtk::Grid::builder().row_spacing(4).column_spacing(4).build();
     for (i, x) in (0..).zip(items.iter().take(4)) {
         let p = match x {
-            Item::Wadspace { id, .. } => {
+            Item::Wadspace { id } => {
                 let p = Picture::new(&me.store.wadspace(id).map(|w| w.look.wallpaper).unwrap_or_default(), 5.0);
                 p.set_size_request(18, 18);
                 p.upcast()

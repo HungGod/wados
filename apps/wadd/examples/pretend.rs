@@ -8,9 +8,10 @@
 //! for its sandbox as a real one's is (mobile/scripts/try.sh).
 //!
 //!   cargo run -p wadd --example pretend -- <wadd.toml> <socket> <state dir>
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use wad_config::{Config, Profile};
@@ -18,7 +19,8 @@ use wad_gen::{BASE_IMAGE, labels};
 use wadd::fake::{Fake, FakeHands};
 use wadd::screen::{Compositor, Guard, Hands, Running};
 
-struct Windows(FakeHands);
+/// The second: the processes whose session bus was asked for.
+struct Windows(FakeHands, Mutex<Vec<u32>>);
 
 /// A wadspace's windows (one per display, as its own labwc draws), gone with its socket.
 struct Window(Vec<Child>);
@@ -98,6 +100,19 @@ impl Hands for Windows {
     fn bridge(&self, comp: &Compositor, id: &str, pid: u32) -> Result<Box<dyn Running>, String> {
         self.0.bridge(comp, id, pid)
     }
+
+    /// `PRETEND_BUSES=<socket>:<socket>`: the session buses of the wadspaces, as they open.
+    fn session_bus(&self, pid: u32) -> Result<(UnixStream, u32), String> {
+        let all = std::env::var("PRETEND_BUSES").unwrap_or_default();
+        let mut seen = self.1.lock().unwrap();
+        let n = seen.iter().position(|p| *p == pid).unwrap_or_else(|| {
+            seen.push(pid);
+            seen.len() - 1
+        });
+        let bus = all.split(':').filter(|s| !s.is_empty()).nth(n).ok_or("no session bus here")?;
+        // SAFETY: getuid can't fail.
+        Ok((UnixStream::connect(bus).map_err(|e| e.to_string())?, unsafe { libc::getuid() }))
+    }
 }
 
 fn main() {
@@ -116,7 +131,7 @@ fn main() {
     }
     let parts = wadd::Parts {
         backend: Arc::new(fake),
-        hands: Arc::new(Windows(FakeHands::default())),
+        hands: Arc::new(Windows(FakeHands::default(), Mutex::default())),
         poll: Duration::from_millis(50),
         sample: Some(Duration::from_millis(100)),
     };

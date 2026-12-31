@@ -20,6 +20,7 @@ If those turn out badly on the phone, `src/server` can move to a compositor of i
 | `switch.rs` | Cards, the bar on top and the whole menu |
 | `desk.rs`, `drawer.rs`, `shade.rs` | Home; every wadspace and app of the phone in one grid, with search; quick settings |
 | `lock.rs` | The lock screen: PIN or password, checked by PAM (`wados-lock`) |
+| `playing.rs` | What plays in the wadspaces: its controls, on the lock screen and in quick settings |
 | `sheets.rs` | What comes up from the bottom: a name, focus, wallpaper, access, power |
 | `notes.rs` | Notifications (`org.freedesktop.Notifications`) |
 | `system.rs` | Battery, brightness, flashlight, volume, the panel, restart and off |
@@ -41,10 +42,22 @@ The Builder (`apps/wados-builder`) and Settings (`apps/wados-phone-settings`) ar
 - **Gestures** measure the finger over the screen (`drag.rs`), never over the widget: that may be moving with it
   - *The cards:* up from the line and rest, for 110 ms within 10 points: a real finger always trembles. Or let go slowly well up the screen. The app glides from under the finger to its card, Home fades from behind it and comes back beside it, and the names and the bar come last (`Phone::show_ov`)
   - *Going away:* all wadspaces is pushed down and quick settings up, from anywhere. A list scrolls first, and at its end the sheet goes on with the finger
-  - *Over the cards,* a pull from the top or the bar is quick settings, as everywhere. The arrow hides the bar and brings it back; the bar's handle, or a pull down on the cards, is the whole menu
+  - *Over the cards,* a pull down is quick settings, as everywhere. The arrow hides the bar and brings it back. Under the cards is only Clear all, for the apps of that space
+  - *Closing wadspaces:* one held in the bar is chosen, a tap chooses more, and the rest goes dark. In Home's place, which can't be closed, is a red bin with their number. A tap on the dark, or taking the last one back, is the way out
+  - *Holding a thing on Home* has a short list beside it; any finger outside closes it. A finger that holds and then moves picks the thing up instead: its list goes, and it comes along. One that moves before the hold (0.4 s) scrolls or pulls, so a pull down for quick settings isn't taken for it; nor does a hold begin on the top 40 points
+- **What plays** in a wadspace (a page's video, a music program) has controls on the lock screen and in quick settings: back, pause, next, stop. The one before it is a row under it. Headphones' keys go to it, too. On the lock screen it's right under the time, with what has come in under it: the thumb that unlocks is at the bottom
+  - *YouTube's page for phones* has no working next and previous of its own, so WadBrowser presses the page's buttons (`wadbrowser-webkit/src/next.js`)
+  - *How it's known:* a program says so on its wadspace's own session bus (MPRIS; WebKit does for a page with sound). `wadd` joins each bus as its user, only listens, and has `/v1/media` and the `media` event for any shell; the computer's doesn't use it yet. Sandboxes are let alone
+  - *One thing plays at a time:* the last that began has the others pause. Between wadspaces the shell does it (`wad_proto::media::over`); between WadBrowser's tabs WadBrowser does (`sound.js`), as WebKit announces only the last of a page and the popups it opened. Only on a phone. What's muted, or 5 s or shorter, doesn't count
+  - *WebKit's answers can be another page's:* asked, it said "Paused" for a popup that played. So wadd goes by what each player says by itself
+  - With notifications hidden on the lock screen (Settings), it names only the wadspace
+- **A wadspace opens on its home screen,** unless its design says what it starts with: a computer's with one app opens that, and here it came up over and over. WadBrowser's icon shows the window there is (`one_window` in `crates/wadbrowser-core/src/modes.rs`); its menu makes more
+- **Home:** a wadspace on a page is always its cover, two across and three down under the clock; at the bottom and in all wadspaces it's an icon
+  - *A group* with a wadspace in it is as large as one, and in its sheet they're covers too. One held there comes along with the finger, and over the sheet's edge it's on Home; let go inside, it goes back
 - **Clock:** on one line ("1:15 pm"), 12-hour unless Settings says otherwise. Settings also has the time zone, by region and city, set through timedated (`os/usr/share/polkit-1/rules.d`)
 - **WadBrowser** has one bar, at the bottom: back (when there's somewhere to go back to), the address with the shield in it, the tabs and the menu, which also has forward, reload and find. It slides away as a page is read and comes back when it's scrolled up, at the top, or for another page. `bar.js` watches the scrolling in a world of its own, so a page can't see or call it; the page is laid out again once each time, not at every step
   - On the phone the processor paints its pages and the GPU only puts them together (`apps/wadbrowser/src/main.rs`). With several threads painting, Mesa 26.3.2's freedreno looped for ever in `fd_batch_from_fb` and the page stood still: 3 of 5 tries without this, 0 of 6 with it, at the same frames a second (2026-12-30)
+  - A video that went on in a wadspace that wasn't shown left the page standing still: another endless loop of freedreno's, read from the frozen page (2026-12-31). A program's contexts share 32 places for unfinished drawing, and one that asks only makes room among its own. `mobile/wadspace/jam.py` does it on purpose: stuck 2 of 2 times without `FD_MESA_DEBUG=inorder`, 0 of 2 with it, which phones' wadspaces now have
 - **The screen stays on** while a wadspace you opened is being built or started, for up to 15 min
 - **Battery saver:** nothing glides, and the screen goes off after 30 s
 - **Power button:** pressed, the screen goes off and locks, or comes on; held, a menu
@@ -55,8 +68,8 @@ The Builder (`apps/wados-builder`) and Settings (`apps/wados-phone-settings`) ar
 - **Access only shows** what a wadspace can use. wadd has no switches for one wadspace's internet, microphone or camera
 - Notifications from programs inside a wadspace don't reach the phone
 - "Starts with" isn't in the Builder
-- **Stream**, in the menu of a held wadspace, only says it isn't there yet
-- Phone, Messages and Camera, so no camera button or emergency call on the lock screen; media controls; turning with the phone
+- **Streaming** a wadspace to another screen
+- Phone, Messages and Camera, so no camera button or emergency call on the lock screen; turning with the phone
 - Settings has no accounts to sign in to: that needs a browser outside a wadspace
 - A Bluetooth device that asks to pair is answered only while Settings is open
 

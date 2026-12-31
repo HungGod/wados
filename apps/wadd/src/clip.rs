@@ -54,9 +54,8 @@ fn owned(r: libc::c_long, what: &str) -> Result<OwnedFd, String> {
     Ok(unsafe { OwnedFd::from_raw_fd(r as i32) })
 }
 
-/// Connects to the newest `wayland-<n>` socket in the wadspace's runtime
-/// dir: its labwc's. `pid`: the container's first process, on the machine.
-pub fn connect_inside(pid: u32) -> Result<UnixStream, String> {
+/// The wadspace's runtime dir. `pid`: the container's first process, on the machine.
+fn runtime_dir(pid: u32) -> Result<OwnedFd, String> {
     let root_path = cstr(&format!("/proc/{pid}/root"))?;
     // SAFETY: open(2) with a valid C string.
     let root = owned(
@@ -70,7 +69,7 @@ pub fn connect_inside(pid: u32) -> Result<UnixStream, String> {
     };
     let xdg_name = cstr(XDG)?;
     // SAFETY: openat2(2) with a valid dir fd, path and open_how of its size.
-    let xdg = owned(
+    owned(
         unsafe {
             libc::syscall(
                 libc::SYS_openat2,
@@ -81,7 +80,34 @@ pub fn connect_inside(pid: u32) -> Result<UnixStream, String> {
             )
         },
         "its runtime dir",
+    )
+}
+
+/// The socket called `name` in it, not following a link, and whose it is.
+fn socket_in(xdg: &OwnedFd, name: &str) -> Result<(OwnedFd, u32), String> {
+    let n = cstr(name)?;
+    // SAFETY: openat(2) of one name in a dir fd, not following a link.
+    let sock = owned(
+        unsafe { libc::openat(xdg.as_raw_fd(), n.as_ptr(), libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC) }
+            as libc::c_long,
+        name,
     )?;
+    let st = nix::sys::stat::fstat(&sock).map_err(|e| e.to_string())?;
+    if st.st_mode & libc::S_IFMT != libc::S_IFSOCK {
+        return Err(format!("{name} isn't a socket"));
+    }
+    Ok((sock, st.st_uid))
+}
+
+/// The socket itself, as opened: its fd's link resolves to it alone.
+fn connect_to(sock: &OwnedFd) -> std::io::Result<UnixStream> {
+    UnixStream::connect(format!("/proc/self/fd/{}", sock.as_raw_fd()))
+}
+
+/// Connects to the newest `wayland-<n>` socket in the wadspace's runtime
+/// dir: its labwc's. `pid`: the container's first process, on the machine.
+pub fn connect_inside(pid: u32) -> Result<UnixStream, String> {
+    let xdg = runtime_dir(pid)?;
     let listing = Path::new("/proc/self/fd").join(xdg.as_raw_fd().to_string());
     let mut newest: Option<(i64, String)> = None;
     for e in std::fs::read_dir(&listing).map_err(|e| format!("its runtime dir: {e}"))?.flatten() {
@@ -100,19 +126,41 @@ pub fn connect_inside(pid: u32) -> Result<UnixStream, String> {
         }
     }
     let (_, name) = newest.ok_or("its labwc has no socket yet")?;
-    let n = cstr(&name)?;
-    // SAFETY: openat(2) of one name in a dir fd, not following a link.
-    let sock = owned(
-        unsafe { libc::openat(xdg.as_raw_fd(), n.as_ptr(), libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC) }
-            as libc::c_long,
-        "its labwc's socket",
-    )?;
-    let st = nix::sys::stat::fstat(&sock).map_err(|e| e.to_string())?;
-    if st.st_mode & libc::S_IFMT != libc::S_IFSOCK {
-        return Err(format!("{name} isn't a socket"));
-    }
-    // The socket itself, as opened: its fd's link resolves to it alone.
-    UnixStream::connect(format!("/proc/self/fd/{}", sock.as_raw_fd())).map_err(|e| format!("its labwc ({name}): {e}"))
+    let (sock, _) = socket_in(&xdg, &name)?;
+    connect_to(&sock).map_err(|e| format!("its labwc ({name}): {e}"))
+}
+
+/// Connects to the wadspace's session bus (media.rs), and says who it takes
+/// this for: a bus lets in only the user it runs as, so this connects as
+/// them (one thread, for that long).
+pub fn connect_bus(pid: u32) -> Result<(UnixStream, u32), String> {
+    let (sock, uid) = socket_in(&runtime_dir(pid)?, "bus")?;
+    // What it's called inside, where the bus is.
+    let map = std::fs::read_to_string(format!("/proc/{pid}/uid_map")).map_err(|e| format!("its users: {e}"))?;
+    let within = inside_id(&map, uid).ok_or_else(|| format!("its bus is uid {uid}'s, nobody's inside"))?;
+    let stream = std::thread::spawn(move || {
+        if uid != nix::unistd::geteuid().as_raw() {
+            // SAFETY: the bare setresuid(2) is this short-lived thread's alone
+            // (libc's would be every thread's); the thread ends right after.
+            let r = unsafe { libc::syscall(libc::SYS_setresuid, -1, uid as libc::c_long, -1) };
+            if r < 0 {
+                return Err(format!("as uid {uid}: {}", std::io::Error::last_os_error()));
+            }
+        }
+        connect_to(&sock).map_err(|e| format!("its session bus: {e}"))
+    })
+    .join()
+    .map_err(|_| "the connecting thread panicked".to_string())??;
+    Ok((stream, within))
+}
+
+/// What the machine's `uid` is in a namespace, by its uid_map ("inside outside how-many" a line).
+fn inside_id(map: &str, uid: u32) -> Option<u32> {
+    map.lines().find_map(|l| {
+        let mut n = l.split_whitespace().map(|n| n.parse::<u32>().ok());
+        let (inside, outside, many) = (n.next()??, n.next()??, n.next()??);
+        uid.checked_sub(outside).filter(|by| *by < many).map(|by| inside + by)
+    })
 }
 
 /// A clipboard bridge running.
@@ -172,4 +220,19 @@ pub fn spawn(program: &Path, id: &str, here: UnixStream, host: UnixStream) -> Re
     let child = cmd.spawn().map_err(|e| format!("{}: {e}", program.display()))?;
     drop((here, host));
     Ok(Bridge(child))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_user_has_another_number_inside() {
+        // units.rs's rootful_maps: the person's own is itself, the rest are far off.
+        let map =
+            "         0    1000000       1000\n      1000       1000          1\n      1001    1001001      64535\n";
+        assert_eq!([1000, 1_000_000, 1_000_999, 1_001_005].map(|u| inside_id(map, u)), [1000, 0, 999, 1005].map(Some));
+        assert_eq!([0, 999, 1001].map(|u| inside_id(map, u)), [None; 3]);
+        assert_eq!(inside_id("0 0 4294967295", 1000), Some(1000));
+    }
 }

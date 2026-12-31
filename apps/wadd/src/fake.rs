@@ -755,4 +755,8 @@ impl crate::screen::Hands for FakeHands {
         }
         Ok(Box::new(FakeBridge))
     }
+
+    fn session_bus(&self, _pid: u32) -> Res<(std::os::unix::net::UnixStream, u32)> {
+        Err("no session bus here".into())
+    }
 }

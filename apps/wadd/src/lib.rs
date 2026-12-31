@@ -51,6 +51,7 @@ pub mod jobs;
 pub mod keys;
 pub mod library;
 pub mod logbuf;
+pub mod media;
 pub mod mounts;
 pub mod network;
 pub mod packages;
@@ -78,6 +79,7 @@ pub mod turn;
 pub mod updates;
 pub mod usb;
 
+use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -223,6 +225,7 @@ impl Server {
             builds::Settings { min_free_gb: d.build_min_free_gb, copy_max_bytes: d.copy_max_mb << 20 },
             home,
         );
+        let media = media::Media::new(parts.hands.clone(), parts.backend.clone(), bus.clone());
         let screen = screen::Screen::new(
             parts.hands,
             parts.backend.clone(),
@@ -443,6 +446,7 @@ impl Server {
             builds,
             runs,
             screen,
+            media,
             net,
             accounts,
             keys,
@@ -693,8 +697,11 @@ fn person_of(screen: Arc<screen::Screen>, profile: Profile, projects_uid: u32) -
 async fn watch_screen(app: Arc<AppState>) {
     loop {
         let lib = app.docs.snapshot();
-        app.screen.seal(lib.wadspaces.iter().filter(|w| w.sealed).map(|w| w.id.clone()).collect());
-        app.screen.tick(app.runs.on_screen()).await;
+        let sealed: HashSet<String> = lib.wadspaces.iter().filter(|w| w.sealed).map(|w| w.id.clone()).collect();
+        let on = app.runs.on_screen();
+        app.media.tick(&on, &sealed).await;
+        app.screen.seal(sealed);
+        app.screen.tick(on).await;
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(3)) => {}
             _ = app.screen.poked() => {}

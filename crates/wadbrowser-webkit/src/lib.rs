@@ -18,6 +18,7 @@ pub mod scheme;
 mod session;
 pub mod shield;
 pub mod sleep;
+mod sound;
 pub mod testlog;
 mod view;
 pub mod wadd;

@@ -1320,6 +1320,7 @@ impl Phone {
             }
             Change::Toast(text) => self.words.toast(text, None),
             Change::Focus => self.focused(),
+            Change::Players => self.plays(),
             Change::Notice(n) => {
                 let said = n.toast && !self.lock.is_on() && !self.store.saved(|s| s.quiet);
                 self.notes.add(&n.icon, &n.title, &n.body, n.act.clone(), true);
@@ -1354,7 +1355,7 @@ impl Phone {
 
     /// What lies over the spaces goes: a menu, the shade, the drawer. Whether there was anything.
     pub fn put_away(&self) -> bool {
-        self.words.close() || self.shade.close() || self.drawer.close() || self.desk.arrange(false)
+        self.words.close() || self.shade.close() || self.drawer.close() || self.unchoose()
     }
 
     fn cancel_hold(&self) {
@@ -1370,31 +1371,22 @@ impl Phone {
             Y,
         }
         let axis: Rc<Cell<Option<Axis>>> = Rc::default();
-        // How far the switcher was pulled down as the finger came, if it was there.
-        let f0: Rc<Cell<Option<f64>>> = Rc::default();
+        // The switcher was there as the finger came.
+        let was: Rc<Cell<bool>> = Rc::default();
         let rest: Rc<Rest> = Rc::default();
-        let (me, ax, f, r) = (self.me.clone(), axis.clone(), f0.clone(), rest.clone());
+        let (me, ax, w, r) = (self.me.clone(), axis.clone(), was.clone(), rest.clone());
         let start = move |_: f64, _: f64| {
             let Some(me) = me.upgrade() else { return false };
             ax.set(None);
             r.clear();
             me.cancel_hold();
-            f.set(me.ov.is_on().then(|| me.ov.f()));
+            w.set(me.ov.is_on());
             !me.put_away()
         };
-        let (me, ax, f) = (self.me.clone(), axis.clone(), f0.clone());
+        let (me, ax, ov) = (self.me.clone(), axis.clone(), was.clone());
         let mv = move |d: &crate::drag::Drag| {
             let Some(me) = me.upgrade() else { return false };
-            let (_, h) = me.size();
-            if let Some(from) = f.get() {
-                if from == 1.0 && me.ov.is_on() && d.dy < -7.0 {
-                    ax.set(Some(Axis::Y));
-                    me.ov.set_f((1.0 + d.dy / (h * 0.5)).clamp(0.0, 1.0));
-                    me.track(&me.at(), 0.0, 0.0, false);
-                }
-                return true;
-            }
-            if me.ov.is_on() {
+            if ov.get() || me.ov.is_on() {
                 return true;
             }
             let t = me.at();
@@ -1446,14 +1438,8 @@ impl Phone {
             me.moving.set(false);
             let (w, _) = me.size();
             let t = me.at();
-            if let Some(from) = f0.get() {
-                if !me.ov.is_on() {
-                    return;
-                }
-                if from == 1.0 {
-                    let up = axis.get().is_none() || d.dy < -60.0 || d.vy < -0.3;
-                    me.settle(if up { me.ov_base() } else { 1.0 });
-                } else if d.dy < -30.0 || d.dx.hypot(d.dy) < 8.0 {
+            if was.get() {
+                if me.ov.is_on() && (d.dy < -30.0 || d.dx.hypot(d.dy) < 8.0) {
                     me.go_inner(&t, 0);
                 }
                 return;
@@ -1570,7 +1556,7 @@ impl Phone {
             return self.shade.is_on();
         }
         let t = self.at();
-        let over = self.ov.is_on() || self.drawer.is_on() || self.shade.is_on() || self.desk.arranging();
+        let over = self.ov.is_on() || self.drawer.is_on() || self.shade.is_on();
         over || t.id().is_some() || t.cur.get() > 0
     }
 
@@ -1582,11 +1568,11 @@ impl Phone {
         if self.keys.is_on() {
             return self.keys_down();
         }
-        if self.shade.close() || self.drawer.close() || self.desk.arrange(false) {
+        if self.shade.close() || self.drawer.close() || self.unchoose() {
             return self.changed();
         }
         if self.ov.is_on() {
-            return if self.ov.f() == 1.0 { self.settle(self.ov_base()) } else { self.close_ov() };
+            return self.close_ov();
         }
         let t = self.at();
         if t.cur.get() > 0 {

@@ -36,7 +36,7 @@ use webkit6::{
 };
 
 /// The shield's counter's world, and its message handler.
-const SHIELD_WORLD: &str = "wadbrowser";
+pub(crate) const SHIELD_WORLD: &str = "wadbrowser";
 const SHIELD_HANDLER: &str = "wadbrowserBlocked";
 const BAR_HANDLER: &str = "wadbrowserBar";
 /// `wadbrowser://` pages' message handler (wadbrowser-core's `internal::PageAction`).
@@ -179,6 +179,22 @@ fn phone_agent(ua: &str) -> String {
     ua.replacen(" Safari/", " Mobile Safari/", 1)
 }
 
+/// To these WebKit says it's a computer's browser, whatever ours is set to:
+/// for a computer's page that's what works, but they have one for phones.
+/// (To Google's sign-in and WhatsApp it says so too, and there it has to.)
+const PHONE_PAGES: [&str; 4] = ["soundcloud.com", "paypal.com", "chase.com", "bankofamerica.com"];
+
+fn has_phone_page(host: &str) -> bool {
+    PHONE_PAGES.iter().any(|s| host.strip_suffix(s).is_some_and(|sub| sub.is_empty() || sub.ends_with('.')))
+}
+
+/// Whether WebKit may say so (its `site-specific quirks`) for what `view` shows.
+fn may_pretend(view: &WebView, yes: bool) {
+    if let Some(s) = WebViewExt::settings(view).filter(|s| s.enables_site_specific_quirks() != yes) {
+        s.set_enable_site_specific_quirks(yes);
+    }
+}
+
 /// GTK's font DPI, if it has none: without a settings portal (GDK's
 /// `no-portals`, a wadspace with no portal) `gtk-xft-dpi` is -1, and
 /// WebKitGTK then gives every view made after the first a zoom level of NaN:
@@ -248,6 +264,13 @@ fn setup(view: &WebView, st: ViewState, prefs: &Preferences) {
             &[],
             &[],
         ));
+        st.ucm.add_script(&UserScript::new(
+            include_str!("next.js"),
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::Start,
+            &["https://m.youtube.com/*"],
+            &[],
+        ));
         st.ucm.add_script(&UserScript::for_world(
             include_str!("bar.js"),
             UserContentInjectedFrames::TopFrame,
@@ -262,6 +285,7 @@ fn setup(view: &WebView, st: ViewState, prefs: &Preferences) {
             let (Some(view), on) = (weak.upgrade(), value.to_boolean()) else { return };
             later(move |h| (h.bar)(&view, on));
         });
+        crate::sound::setup(&st);
     }
     let shield = UserScript::for_world(
         SHIELD_JS,
@@ -508,6 +532,10 @@ fn decide_policy(view: &WebView, decision: &webkit6::PolicyDecision, kind: Polic
                 }
                 return true;
             }
+            // Before it's asked for: the page that comes is by what the browser says it is.
+            if on_phone() && has_phone_page(&wadbrowser_core::site::host_of(&uri)) {
+                may_pretend(view, false);
+            }
             // A frame the lists block is stopped by WebKit's filter after this:
             // counted here, as nothing else sees it. (A top-level page is never
             // the lists' to block, so a match here is a frame's.)
@@ -559,6 +587,9 @@ fn load_changed(view: &WebView, event: LoadEvent) {
             crate::shield::changed(Some(view));
         }
         LoadEvent::Committed => {
+            if on_phone() {
+                may_pretend(view, !has_phone_page(&wadbrowser_core::site::host_of(&uri)));
+            }
             st.new_page(&uri);
             prepare_for(view, &st, &uri);
             let css = engine().map(|e| e.privacy.cosmetic_styles(&uri)).unwrap_or_default();
@@ -626,7 +657,13 @@ pub fn webkit_version_string() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::phone_agent;
+    use super::{has_phone_page, phone_agent};
+
+    #[test]
+    fn sites_with_a_phone_page_are_told_its_a_phone() {
+        assert!(["soundcloud.com", "m.soundcloud.com", "www.paypal.com"].iter().all(|h| has_phone_page(h)));
+        assert!(!["notsoundcloud.com", "accounts.google.com", ""].iter().any(|h| has_phone_page(h)));
+    }
 
     #[test]
     fn a_phone_says_it_is_one() {

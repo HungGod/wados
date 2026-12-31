@@ -244,6 +244,7 @@ fn carry_out(app: &adw::Application, state: &Rc<AppState>, req: &Request, first:
         default_mode,
         first,
         signins_only: state.signins_only,
+        one_window: wad_gtk::phone::is(),
         saved_signin: &saved,
     };
     let plan = modes::plan(req, &cx);

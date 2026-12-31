@@ -155,6 +155,8 @@ pub struct Context<'a> {
     pub first: bool,
     /// The machine's browser that only signs in: nothing else opens.
     pub signins_only: bool,
+    /// A phone's: opened again with no page, it shows the window there is.
+    pub one_window: bool,
     /// Where a closed sign-in window was (for `--show`).
     pub saved_signin: &'a dyn Fn(Provider) -> Option<signin::Saved>,
 }
@@ -239,7 +241,7 @@ pub fn plan(req: &Request, cx: &Context) -> Plan {
     // wadbrowser.conf's Full or Focus, unless this launch says Focus.
     let mode = if req.no_urlbar { Mode::Focus } else { cx.default_mode };
     let spec = WindowSpec::browser(mode, req.private, if req.private { None } else { req.profile.clone() });
-    if !urls.is_empty()
+    if (!urls.is_empty() || cx.one_window)
         && !req.new_window
         && let Some(o) = cx.open.iter().find(|o| {
             o.spec.app.is_none()
@@ -276,6 +278,7 @@ mod tests {
             default_mode: Mode::Full,
             first: false,
             signins_only: false,
+            one_window: false,
             saved_signin: &none,
         }
     }
@@ -460,8 +463,7 @@ mod tests {
                 code: Some("X".into()),
             })
         };
-        let c =
-            Context { open: vec![], default_mode: Mode::Full, first: true, signins_only: false, saved_signin: &saved };
+        let c = Context { first: true, saved_signin: &saved, ..cx(&[]) };
         let Plan::New { spec, urls } = plan(&show, &c) else { panic!("opened again") };
         assert_eq!(urls, ["https://github.com/login/device/success"]);
         assert_eq!(spec.signin.unwrap().code.as_deref(), Some("X"));
@@ -469,6 +471,18 @@ mod tests {
         let done = req(&["--signin", "github", "--done"]);
         assert_eq!(plan(&done, &cx(&open)), Plan::Close { windows: vec![9] });
         assert_eq!(plan(&done, &cx(&[])), Plan::Close { windows: vec![] });
+    }
+
+    #[test]
+    fn a_phones_icon_shows_the_window_there_is() {
+        let open = [(4, full())];
+        let one = |open| Context { one_window: true, ..cx(open) };
+        assert!(matches!(plan(&req(&["--default"]), &cx(&open)), Plan::New { .. }), "a computer's opens another");
+        assert_eq!(plan(&req(&["--default"]), &one(&open)), Plan::Tabs { window: 4, urls: vec![] });
+        for args in [&["--default", "--new-window"][..], &["--private"]] {
+            assert!(matches!(plan(&req(args), &one(&open)), Plan::New { .. }), "{args:?}");
+        }
+        assert!(matches!(plan(&req(&["--default"]), &one(&[])), Plan::New { .. }), "none open");
     }
 
     #[test]

@@ -28,10 +28,11 @@ label.over { text-shadow: 0 1px 0 rgb(0 0 0 / 0.55); }
 .dot { min-width: 8px; min-height: 8px; border-radius: 9px; background: var(--accent); }
 .run { min-width: 10px; min-height: 10px; border-radius: 9px; background: var(--accent); box-shadow: 0 0 0 2.5px #0a0614; }
 .cover { border-radius: 26px; }
-.cover.big { border-radius: 30px; }
 .cover .words { padding: 34px 14px 14px; background-image: linear-gradient(to bottom, transparent, rgb(6 3 12 / 0.82) 70%); }
 .cover .name { font-weight: 700; font-size: 19px; }
-.cover .name.big { font-size: 26px; }
+/* A group as large as a wadspace: one look over any picture, with no shadow or blur behind it. */
+.folder { border-radius: 26px; padding: 12px 14px 12px; background: rgb(14 9 25 / 0.62); }
+.folder .name { font-weight: 700; font-size: 17px; }
 
 /* status and the line */
 .status { padding: 4px 20px 0; min-height: 30px; font-size: 14px; font-weight: 600; text-shadow: 0 1px 0 rgb(0 0 0 / 0.45); }
@@ -49,7 +50,9 @@ label.over { text-shadow: 0 1px 0 rgb(0 0 0 / 0.55); }
 
 /* the switcher */
 .lab { font-weight: 600; padding: 0 6px; }
-.curtain { color: var(--fg); }
+.bar { color: var(--fg); background: rgb(20 13 34 / 0.96); border-radius: 0 0 28px 28px; }
+.mark { min-width: 20px; min-height: 20px; border-radius: 99px; background: rgb(10 6 20 / 0.75); border: 2px solid #fff; margin: -3px; }
+.mark.on { background: var(--accent); border-color: var(--accent); color: #0a0614; }
 .handle { min-width: 36px; min-height: 4px; border-radius: 9px; background: #8d84a1; }
 .pill { border-radius: 99px; background: #2a2040; color: var(--fg); font-weight: 600; min-height: 44px; padding: 0 24px; border: none; box-shadow: none; outline: none; }
 .pill:active { background: #4a3f63; }
@@ -58,12 +61,9 @@ label.over { text-shadow: 0 1px 0 rgb(0 0 0 / 0.55); }
 .pill:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .round { min-width: 48px; min-height: 48px; border-radius: 99px; background: #2a2040; }
 .act { font-size: 12px; font-weight: 500; }
-.foot .act { min-width: 82px; }
 .rows .bad { color: #ff6b85; }
-.large .act { font-size: 14px; }
-.large .round { min-width: 60px; min-height: 60px; }
-.bare:disabled .act { opacity: 0.4; }
-.arranging { min-height: 60px; padding: 0 8px 0 18px; border-radius: 22px; background: var(--surface-2); font-weight: 500; }
+.bin { min-width: 48px; min-height: 48px; border-radius: 99px; background: #e5384f; color: #fff; }
+.badge { min-width: 16px; min-height: 24px; padding: 0 4px; border-radius: 99px; background: #fff; color: #0a0614; font-weight: 700; font-size: 14px; margin: -5px; }
 
 /* home */
 .shade-over { background-image: linear-gradient(to bottom, rgb(8 4 16 / 0.35), transparent 22%, transparent 62%, rgb(8 4 16 / 0.55)); }
@@ -145,6 +145,16 @@ wad-icon.filled { color: #0a0614; }
 .round.small { min-width: 36px; min-height: 36px; }
 .lime { color: var(--accent); }
 
+/* what plays */
+.player { padding: 12px 12px 14px; }
+.player.row { padding: 10px 12px; }
+.pb { min-width: 48px; min-height: 48px; border-radius: 99px; }
+.pb.main { background: #fff; color: #0a0614; }
+.pb.less { min-width: 40px; min-height: 40px; color: #b0aabd; }
+.player .bare:active > .pb { background: #4a3f63; }
+.player .bare:active > .pb.main { background: #b0aabd; }
+.player .bare:disabled { opacity: 0.35; }
+
 /* locked, and dark */
 .lock { background: #0a0614; }
 .lock-dim { background-image: linear-gradient(to bottom, rgb(8 4 16 / 0.3), transparent 40%, rgb(8 4 16 / 0.6)); }
@@ -161,7 +171,6 @@ wad-icon.filled { color: #0a0614; }
 .dark { background: #000; }
 
 /* questions */
-.cover.dash { background: rgb(255 255 255 / 0.06); border: 2px dashed rgb(240 234 250 / 0.3); color: var(--fg); }
 .pill.wide { padding: 0; }
 .pick { border-radius: 16px; }
 .pick.on { outline: 4px solid var(--accent); outline-offset: -4px; }

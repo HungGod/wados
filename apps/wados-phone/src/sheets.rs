@@ -331,22 +331,21 @@ impl Phone {
 
     /// Asks wadd to stop one, and takes it off the screen.
     pub fn stop_space(self: &Rc<Self>, id: &str) {
-        let name = self.store.wadspace(id).map(|w| w.name);
-        self.link.stop(id);
-        self.drop_space(id);
-        if let Some(n) = name {
-            self.words.toast(&format!("{n} stopped"), None);
-        }
+        self.stop_spaces(&[id.to_owned()]);
     }
 
-    /// What's on Home can be moved about.
-    pub fn arrange_line(self: &Rc<Self>) -> Line {
-        let weak = self.weak();
-        Line::new("move", "Move things on Home", move || {
-            if let Some(me) = weak.upgrade() {
-                me.desk.arrange(true);
-            }
-        })
+    /// The same, of several.
+    pub fn stop_spaces(self: &Rc<Self>, ids: &[String]) {
+        let name = ids.first().and_then(|id| self.store.wadspace(id)).map(|w| w.name);
+        for id in ids {
+            self.link.stop(id);
+            self.drop_space(id);
+        }
+        match (ids.len(), name) {
+            (1, Some(n)) => self.words.toast(&format!("{n} stopped"), None),
+            (n, _) if n > 1 => self.words.toast(&format!("{n} wadspaces stopped"), None),
+            _ => {}
+        }
     }
 
     /// A thing's way onto Home, or off it.
@@ -360,37 +359,8 @@ impl Phone {
         })
     }
 
-    /// Streaming one to another screen. It needs wadd's streams, which the phone's image doesn't have yet.
-    pub fn stream_space(&self) {
-        self.words.toast("Streaming isn\u{2019}t on the phone yet", None);
-    }
-
-    /// What's done most with a wadspace, as large buttons in a row: it's stopped only when it's open.
-    pub fn space_acts(self: &Rc<Self>, id: &str) -> Vec<gtk::Button> {
-        type Do = fn(&Rc<Phone>, &str);
-        let acts: [(&'static str, &str, Do); 3] = [
-            ("timer", "Focus", |me, id| me.focus_sheet(id)),
-            ("monitor-up", "Stream", |me, _| me.stream_space()),
-            ("circle-stop", "Stop", |me, id| me.stop_space(id)),
-        ];
-        let open = self.space(id).is_some();
-        let one = |(icon, name, f): (&'static str, &str, Do)| {
-            let (weak, id) = (self.weak(), id.to_owned());
-            let b = plain(&look::act(icon, name, 24), name, move |_| {
-                if let Some(me) = weak.upgrade() {
-                    me.words.close();
-                    f(&me, &id);
-                }
-            });
-            b.set_sensitive(name != "Stop" || open);
-            b
-        };
-        acts.into_iter().map(one).collect()
-    }
-
-    /// What can be done with a wadspace, wherever its picture is held. `big`: it's on Home, large or small.
-    pub fn space_sheet(self: &Rc<Self>, id: &str, on_home: bool, big: Option<bool>) {
-        let Some(w) = self.store.wadspace(id) else { return };
+    /// What can be done with a wadspace, beside its picture where it's held. A tap opens it.
+    pub fn space_menu(self: &Rc<Self>, id: &str, on_home: bool) -> Vec<Line> {
         let act = |f: fn(&Rc<Phone>, &str)| {
             let (weak, id) = (self.weak(), id.to_owned());
             move || {
@@ -399,48 +369,16 @@ impl Phone {
                 }
             }
         };
-        let open = self.space(id).is_some();
-        let b = col(0, "");
-        let top = row(14, "");
-        top.append(&look::space_tile(&w, 58));
-        let t = col(2, "");
-        t.set_valign(gtk::Align::Center);
-        t.set_hexpand(true);
-        let name = label(&w.name, "h2");
-        name.set_xalign(0.0);
-        t.append(&name);
-        t.append(&words(if open { "Open" } else { "Not open" }));
-        top.append(&t);
-        b.append(&top);
-
-        let r = row(0, "large");
-        r.set_homogeneous(true);
-        r.set_margin_top(18);
-        r.set_margin_bottom(12);
-        let show = if open { "Show" } else { "Open" };
-        let (weak, i) = (self.weak(), id.to_owned());
-        r.append(&plain(&look::act("external-link", show, 24), show, move |_| {
-            if let Some(me) = weak.upgrade() {
-                me.words.close();
-                me.open_space(&i, None);
-            }
-        }));
-        self.space_acts(id).iter().for_each(|a| r.append(a));
-        b.append(&r);
-
         let mut l = vec![
             Line::new("hammer", "Edit in the Builder", act(|me, id| me.edit_space(id))),
-            Line::new("shield-check", "What it may use", act(|me, id| me.access_sheet(id))),
+            Line::new("timer", "Focus", act(|me, id| me.focus_sheet(id))),
         ];
-        if let Some(big) = big {
-            let (icon, name) = if big { ("layout-grid", "Make small") } else { ("square", "Make large") };
-            l.push(Line::new(icon, name, act(|me, id| Desk::resize(me, &format!("ws:{id}")))));
-            l.push(self.arrange_line());
+        if self.space(id).is_some() {
+            l.push(Line::new("circle-stop", "Stop", act(|me, id| me.stop_space(id))));
         }
-        l.push(self.home_line(&Item::Wadspace { id: id.to_owned(), big: false }, on_home));
+        l.push(self.home_line(&Item::Wadspace { id: id.to_owned() }, on_home));
         l.push(Line::new("trash", "Move to Trash", act(|me, id| me.trash(id))).bad());
-        b.append(&self.words.rows(l.into_iter().map(|l| (l, None, "")).collect()));
-        self.words.sheet("", &b);
+        l
     }
 }
 

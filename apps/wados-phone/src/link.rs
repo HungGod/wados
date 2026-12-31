@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gtk::glib;
 use wad_model::{Focus, Op, SessionDisplay};
-use wad_proto::FocusRequest;
+use wad_proto::{FocusRequest, Player, PlayerAct, PlayerRequest};
 use wad_wadd_client::{Failure, Incoming, Wadd};
 
 use crate::store::{Change, Store};
@@ -151,6 +151,19 @@ impl Link {
         self.call(
             move |w| async move { w.post::<Focus>("/v1/focus", &req).await },
             move |r| done(r.map(drop).map_err(|e| e.message)),
+        );
+    }
+
+    /// For something that plays. When it doesn't answer, what it does is seen.
+    pub fn player(&self, p: &Player, act: PlayerAct) {
+        let req = PlayerRequest { ws: p.ws.clone(), id: p.id.clone(), act };
+        self.call(
+            move |w| async move { w.player(&req).await },
+            |r| {
+                if let Err(e) = r {
+                    tracing::warn!("a player: {}", e.message);
+                }
+            },
         );
     }
 

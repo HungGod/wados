@@ -276,6 +276,8 @@ impl Store {
             Event::BtPrompt { .. } | Event::Storage(_) | Event::Account(_) | Event::SecretFiles(_) => {
                 return;
             }
+            // What plays: the phone's shell has its controls.
+            Event::Media { .. } => return,
         };
         self.tell(change);
     }

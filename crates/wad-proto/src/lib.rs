@@ -10,6 +10,7 @@ pub mod bluetooth;
 mod error;
 pub mod github;
 pub mod install;
+pub mod media;
 pub mod network;
 pub mod notice;
 pub mod peers;
@@ -31,6 +32,7 @@ pub use install::{
     DiscAdd, Install, InstallDisk, InstallRequest, Setup, SetupDesign, SetupStep, SteamAccount, SteamGame, SteamPush,
     SteamSignIn,
 };
+pub use media::{Player, PlayerAct, PlayerRequest};
 pub use network::{
     Ethernet, ExitNode, ExitNodeChoice, Network, Switch, WifiBand, WifiConnect, WifiForget, WifiNetwork,
 };
@@ -259,6 +261,11 @@ pub enum Event {
     Focus {
         focus: Option<wad_model::Focus>,
     },
+    /// What plays inside the wadspaces here, as `GET /v1/media` has it: those
+    /// that play first, the last that began first. Nested, as `peers`.
+    Media {
+        players: Vec<Player>,
+    },
 }
 
 impl Event {
@@ -284,6 +291,7 @@ impl Event {
             Event::Updates(_) => Some("updates".into()),
             Event::Storage(_) => Some("storage".into()),
             Event::Focus { .. } => Some("focus".into()),
+            Event::Media { .. } => Some("media".into()),
             Event::Server { .. } => Some("server".into()),
             Event::Library(_)
             | Event::Wadspace(_)

@@ -10,27 +10,16 @@ use std::time::Duration;
 use gtk::glib;
 use serde::{Deserialize, Serialize};
 use wad_model::{Focus, JobKind, JobStatus, Library, Phase, RunState, Wadspace, Wallpaper};
-use wad_proto::{Event, NoticeAction, WadspaceRun};
+use wad_proto::{Event, NoticeAction, Player, WadspaceRun};
 
 /// Something on a Home screen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "camelCase")]
 pub enum Item {
     Clock,
-    App {
-        key: String,
-    },
-    Wadspace {
-        id: String,
-        /// Its cover, two by two.
-        #[serde(default)]
-        big: bool,
-    },
-    Group {
-        id: String,
-        name: String,
-        items: Vec<Item>,
-    },
+    App { key: String },
+    Wadspace { id: String },
+    Group { id: String, name: String, items: Vec<Item> },
 }
 
 impl Item {
@@ -44,11 +33,13 @@ impl Item {
         }
     }
 
-    /// The columns and rows it takes.
+    /// The columns and rows it takes on a page. A wadspace is its cover there,
+    /// two by two, and a group with one in it is as large.
     pub fn cells(&self) -> (usize, usize) {
         match self {
             Item::Clock => (4, 1),
-            Item::Wadspace { big: true, .. } => (2, 2),
+            Item::Wadspace { .. } => (2, 2),
+            Item::Group { items, .. } if items.iter().any(|i| matches!(i, Item::Wadspace { .. })) => (2, 2),
             _ => (1, 1),
         }
     }
@@ -207,7 +198,7 @@ impl Saved {
         for id in &new {
             let there = self.pages.iter().chain([&self.dock]).flatten().any(|i| i.key() == format!("ws:{id}"));
             if !there && let Some(p) = self.pages.last_mut() {
-                p.push(Item::Wadspace { id: id.clone(), big: true });
+                p.push(Item::Wadspace { id: id.clone() });
             }
             self.met.push(id.clone());
         }
@@ -272,6 +263,8 @@ pub enum Change {
     Notice(Box<Notice>),
     /// A focus began, or is over.
     Focus,
+    /// What plays in the wadspaces.
+    Players,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -294,6 +287,7 @@ pub struct Store {
     ready: RefCell<HashSet<String>>,
     radios: RefCell<Radios>,
     focus: RefCell<Option<Focus>>,
+    players: RefCell<Vec<Player>>,
     saved: RefCell<Saved>,
     path: PathBuf,
     writing: Cell<bool>,
@@ -324,6 +318,7 @@ impl Store {
             ready: RefCell::default(),
             radios: RefCell::default(),
             focus: RefCell::default(),
+            players: RefCell::default(),
             saved: RefCell::new(saved),
             path,
             writing: Cell::new(false),
@@ -381,6 +376,11 @@ impl Store {
     /// The wadspace that isn't left until its time is up.
     pub fn focus(&self) -> Option<Focus> {
         self.focus.borrow().clone().filter(|f| f.until > glib::real_time() / 1000)
+    }
+
+    /// What plays in the wadspaces, or has paused: the last that began first.
+    pub fn players(&self) -> Vec<Player> {
+        self.players.borrow().clone()
     }
 
     pub fn home_wallpaper(&self) -> Wallpaper {
@@ -481,6 +481,11 @@ impl Store {
                     self.tell(&Change::Focus);
                 }
             }
+            Event::Media { players } => {
+                if self.players.replace(players.clone()) != players {
+                    self.tell(&Change::Players);
+                }
+            }
             Event::Notice { level, title, undo, body, icon, action, toast } => {
                 let icon = icon.unwrap_or_else(|| {
                     match level {
@@ -501,25 +506,32 @@ impl Store {
 mod tests {
     use super::*;
 
-    fn ws(id: &str, big: bool) -> Item {
-        Item::Wadspace { id: id.into(), big }
+    fn ws(id: &str) -> Item {
+        Item::Wadspace { id: id.into() }
+    }
+
+    fn app(key: &str) -> Item {
+        Item::App { key: key.into() }
     }
 
     #[test]
     fn things_go_in_the_first_room_there_is() {
-        let p = [Item::Clock, ws("a", true), ws("b", false), ws("c", true), ws("d", false)];
+        let p = [Item::Clock, ws("a"), app("b"), ws("c"), app("d")];
         assert_eq!(place(&p), [(0, 0), (0, 1), (2, 1), (2, 2), (3, 1)]);
         assert_eq!(rows(&p), 4);
+        // Six wadspaces under the clock, two by three.
+        let p: Vec<_> = std::iter::once(Item::Clock).chain((0..6).map(|i| ws(&i.to_string()))).collect();
+        assert_eq!(place(&p)[1..], [(0, 1), (2, 1), (0, 3), (2, 3), (0, 5), (2, 5)]);
+        assert_eq!(rows(&p), 7);
         assert_eq!(rows(&[]), 0);
     }
 
     #[test]
     fn a_page_thats_full_goes_on_to_the_next() {
         let live: Vec<String> = ["a", "b", "c"].map(String::from).into();
-        let mut s =
-            Saved { pages: vec![vec![Item::Clock, ws("a", true), ws("b", true), ws("c", true)]], ..Saved::default() };
+        let mut s = Saved { pages: vec![vec![Item::Clock, ws("a"), ws("b"), ws("c")]], ..Saved::default() };
         s.tidy(&live, 3);
-        assert_eq!(s.pages, [vec![Item::Clock, ws("a", true), ws("b", true)], vec![ws("c", true)]]);
+        assert_eq!(s.pages, [vec![Item::Clock, ws("a"), ws("b")], vec![ws("c")]]);
         // A wadspace that's gone goes, and an empty page with it.
         s.tidy(&live[..2], 3);
         assert_eq!(s.pages.len(), 1);
@@ -535,24 +547,31 @@ mod tests {
         s.greet();
         assert!(!s.dock.contains(&k()), "taken off, it stays off");
         // No room at the bottom: on the page.
-        let mut s = Saved { dock: (0..IN_DOCK).map(|i| ws(&i.to_string(), false)).collect(), ..Saved::default() };
+        let mut s = Saved { dock: (0..IN_DOCK).map(|i| ws(&i.to_string())).collect(), ..Saved::default() };
         s.greet();
         assert_eq!(s.pages[0].last(), Some(&k()));
     }
 
     #[test]
     fn a_group_of_one_is_that_one() {
-        let g = Item::Group { id: "g".into(), name: "Work".into(), items: vec![ws("a", false), ws("gone", false)] };
-        let mut s = Saved { pages: vec![vec![g, ws("a", false)]], ..Saved::default() };
+        let g = Item::Group { id: "g".into(), name: "Work".into(), items: vec![ws("a"), ws("gone")] };
+        let mut s = Saved { pages: vec![vec![g, ws("a")]], ..Saved::default() };
         s.tidy(&["a".into()], 6);
-        assert_eq!(s.pages, [[ws("a", false)]]);
+        assert_eq!(s.pages, [[ws("a")]]);
+    }
+
+    #[test]
+    fn a_group_with_a_wadspace_is_as_large_as_one() {
+        let g = |items| Item::Group { id: "g".into(), name: "Work".into(), items };
+        assert_eq!(g(vec![app("files"), ws("a")]).cells(), ws("a").cells());
+        assert_eq!(g(vec![app("files"), app("settings")]).cells(), app("files").cells());
     }
 
     #[test]
     fn a_wadspace_taken_off_home_stays_off() {
         let mut s = Saved::default();
         assert!(s.meet(&["a".into()]));
-        assert_eq!(s.pages[0].last(), Some(&ws("a", true)));
+        assert_eq!(s.pages[0].last(), Some(&ws("a")));
         s.pages[0].pop();
         assert!(!s.meet(&["a".into()]));
         assert_eq!(s.pages[0], [Item::Clock]);
@@ -560,9 +579,11 @@ mod tests {
 
     #[test]
     fn its_file_reads_back() {
-        let s = Saved { pages: vec![vec![Item::Clock, ws("a", true)]], ..Saved::default() };
+        let s = Saved { pages: vec![vec![Item::Clock, ws("a")]], ..Saved::default() };
         let t = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Saved>(&t).unwrap(), s);
         assert_eq!(serde_json::from_str::<Saved>("{}").unwrap(), Saved::default(), "one from before");
+        let small = r#"{"t":"wadspace","id":"a","big":false}"#;
+        assert_eq!(serde_json::from_str::<Item>(small).unwrap(), ws("a"), "one that was small");
     }
 }

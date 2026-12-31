@@ -94,6 +94,7 @@ pub struct AppState {
     pub install: Arc<dyn crate::api_phase9::Installer>,
     pub setup: Arc<crate::setup::SetupState>,
     pub focus: Arc<crate::focus::MachineFocus>,
+    pub media: Arc<crate::media::Media>,
     pub server: Arc<crate::server::ServerMode>,
     pub discs: Arc<crate::discs::MachineDiscs>,
     pub usb: Arc<crate::usb::MachineUsb>,
@@ -175,6 +176,7 @@ pub fn router(app: Arc<AppState>) -> Router {
         .route("/v1/events", get(events))
         .route("/v1/logs", get(logs))
         .route("/v1/focus", get(focus).post(focus_start))
+        .route("/v1/media", get(media).post(media_act))
         .route("/v1/server", get(server).post(server_set))
         .route("/v1/discs", post(disc_add))
         .route("/v1/discs/{id}", delete(disc_remove))
@@ -387,6 +389,18 @@ async fn focus_start(
     Json(req): Json<wad_proto::FocusRequest>,
 ) -> Result<Json<wad_model::Focus>, Failure> {
     Ok(Json(app.focus.start(&req.ws, req.minutes)?))
+}
+
+async fn media(State(app): State<Arc<AppState>>) -> Json<Vec<wad_proto::Player>> {
+    Json(app.media.players())
+}
+
+async fn media_act(
+    State(app): State<Arc<AppState>>,
+    Json(req): Json<wad_proto::PlayerRequest>,
+) -> Result<StatusCode, Failure> {
+    app.media.act(&req.ws, &req.id, req.act).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn builds(State(app): State<Arc<AppState>>) -> Json<Vec<WadspaceBuild>> {

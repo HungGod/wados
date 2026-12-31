@@ -72,6 +72,9 @@ pub trait Hands: Send + Sync {
     fn unbind_pulse(&self, dst: &Path);
     /// The clipboard bridge for `id`, whose container's first process is `pid`.
     fn bridge(&self, comp: &Compositor, id: &str, pid: u32) -> Res<Box<dyn Running>>;
+    /// A connection to the session bus of a container whose first process is
+    /// `pid`, and the user it's for there (media.rs).
+    fn session_bus(&self, pid: u32) -> Res<(std::os::unix::net::UnixStream, u32)>;
 }
 
 pub struct Settings {
@@ -92,7 +95,7 @@ struct Served {
 /// How long after so many failures a clipboard bridge is tried again. A
 /// desktop that's coming up has its socket within the first few; one that
 /// has none (on a phone the apps are the shell's own) is hardly asked.
-fn again_in(failed: u32) -> Duration {
+pub(crate) fn again_in(failed: u32) -> Duration {
     Duration::from_secs(if failed < 10 { 2 } else { (5 << (failed - 10).min(6)).min(300) })
 }
 
@@ -534,5 +537,9 @@ impl Hands for HostHands {
             .map_err(|e| format!("the compositor ({}): {e}", comp.socket.display()))?;
         let here = crate::clip::connect_inside(pid)?;
         Ok(Box::new(crate::clip::spawn(&program, id, here, host)?))
+    }
+
+    fn session_bus(&self, pid: u32) -> Res<(std::os::unix::net::UnixStream, u32)> {
+        crate::clip::connect_bus(pid)
     }
 }

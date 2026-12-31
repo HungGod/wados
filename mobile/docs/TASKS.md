@@ -70,9 +70,10 @@
   - [x] Touch after a start: its driver was in the initramfs, before its firmware could be read, and gave up (`os/usr/libexec/wados-phone/touch-start`)
   - [x] Two updates on the phone over Wi-Fi (2026-12-31): touch and wadspaces' screens; then the new Home, the terminal, RFCOMM and a quieter wadd. PIN, files and wadspaces kept. Each from a folder of its own name: from the same path `bootc switch` sees no change
   - [x] The first restarted once more by itself: `started` went by the clock, which jumps by months when the network sets it. By uptime now; the second started once
+  - [x] A third, with a new base for wadspaces, tried first on the virtual phone (2026-12-31): one restart, touch and wadd up, nothing failed
   - [ ] Going back on the phone itself (only tried in the virtual machine)
   - [ ] An update doesn't bring the wadspaces' base: `load-base` only loads it when there's none. Loaded by hand for now
-  - [ ] YouTube stood still once after another wadspace was used, until the page was loaded again. Not reproduced, nothing in the logs; the browser now logs its player's errors
+  - [x] YouTube stood still after its wadspace was left for a while. The cause is Mesa's ([SHELL](SHELL.md)), made to happen and avoided on the phone with a test, and YouTube goes on by the person's word (2026-12-31). Not reported to Mesa
   - [ ] **The start takes about 100 s**, of which 47 s are WadOS's: udev in the initramfs waits 7 s, leaving it 6 s, and the rest is before its kernel
   - [ ] Pictures in GTK's theme in a wadspace: their loader (`glycin`) can't make its sandbox (`bwrap`) in a container
   - [ ] Its Wi-Fi address is another after each install (a MAC of its own for each network and machine): show it in Settings, for `ssh`
@@ -97,7 +98,10 @@
     - [x] All of those, on the phone from RAM (2026-12-30): a wadspace opens in 5 s, the fade, the clock and Settings are right. Still asked for: as many dots as the PIN has digits, and four will do; the cards sooner from inside an app; an arrow to hide the bar, which kept quick settings from being reached; no Settings in the cards' menu; closing quick settings and all wadspaces with one swipe
     - [x] Those, done and tried on the computer and with sent touches on the phone (2026-12-30), and nearly twice as many frames a second ([SHELL](SHELL.md))
     - [x] The person's verdict (2026-12-30): PIN, arrow, gear and one-swipe closing are right, and the cards come at once, but abruptly. Still asked for: a softer way into the cards; the time on one line; a slimmer browser bar that hides while a page is scrolled
+    - [x] The person's verdict on the second update (2026-12-31): Bluetooth works, the keyboard is much better. Asked for, and tried on the computer: no whole menu under the bar, only Clear all under the cards, several wadspaces closed at once from the bar, a list beside a held thing instead of a sheet, and wadspaces always large, two by three
     - [x] Those, and WadBrowser no longer stands still on the phone ([SHELL](SHELL.md)). The person's verdict (2026-12-30): it all works
+    - [x] Their verdict on the third (2026-12-31): YouTube, the browser, Home and the switcher are right. Asked for, and tried on the computer: hold and drag on Home without a mode for it, one red bin with a number in the bar, controls for what plays on the lock screen, and one thing playing at a time. Installed 2026-12-31 as the fourth update: nothing failed, and wadd joins a wadspace's session bus with SELinux enforcing
+    - [ ] Their verdict on the fourth (2026-12-31): moving things on Home, one thing playing at a time and headphones' play and pause are right. Asked for, and tried on the computer: groups as large as a wadspace, dragged out of without a button; the bin in Home's place in the bar; the lock screen's cards under the time; next and previous on YouTube; SoundCloud's page for phones
     - [ ] WadBrowser fetches a long video before it is played (Wikipedia's front page, 2026-12-30: 14 MB a second), though the page says not to
     - [ ] The wadspace image has no Chinese, Japanese or Korean letters: they are boxes
     - Why the computer's Settings failed isn't known: it didn't here, and that start's log is gone (now `ram.sh log`). It never took the phone's back

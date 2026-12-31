@@ -14,6 +14,11 @@ LABEL build_version="WadOS phone base version:- ${VERSION}" \
       maintainer="dwadsworth" \
       org.opencontainers.image.source="https://github.com/HungGod/wados"
 
+# FD_MESA_DEBUG: Mesa's driver for the phone's Adreno keeps 32 unfinished
+# pieces of drawing for a whole program, and only makes room among the asking
+# context's own. A page's video, going on while its wadspace isn't shown, takes
+# all 32, and the page then waits for ever (mobile/wadspace/jam.py shows it, in
+# Mesa 26.3.3 and its main of December 2026). In order, nothing piles up.
 ENV LSIO_FIRST_PARTY=false \
     HOME="/config" \
     LANG="en_US.UTF-8" \
@@ -26,6 +31,7 @@ ENV LSIO_FIRST_PARTY=false \
     ADW_DEBUG_COLOR_SCHEME=prefer-dark \
     GDK_BACKEND=wayland \
     WADOS_PHONE=1 \
+    FD_MESA_DEBUG=inorder \
     BROWSER=/usr/local/bin/wadbrowser-link
 
 # One layer: a phone unpacks each. As images/base's packages, less the

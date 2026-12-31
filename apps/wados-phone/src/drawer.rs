@@ -199,7 +199,7 @@ impl Drawer {
             (tag.is_none() || w.tag == tag)
                 && (has(&w.name) || w.chosen_apps().any(|a| has(wad_model::catalog::app_name(a))))
         });
-        let spaces: Vec<_> = spaces.into_iter().map(|w| Item::Wadspace { id: w.id, big: false }).collect();
+        let spaces: Vec<_> = spaces.into_iter().map(|w| Item::Wadspace { id: w.id }).collect();
         let programs: Vec<_> =
             PROGRAMS.iter().filter(|p| tag.is_none() && has(p.name)).map(|p| Item::App { key: p.key.into() }).collect();
         let all = || spaces.iter().chain(&programs);
@@ -306,7 +306,7 @@ fn one(me: &Rc<Phone>, i: &Item) -> gtk::Widget {
         let Some(at) = b.first_child().and_then(|c| c.first_child()).and_then(|p| me.spot(&p)) else { return };
         let on_home = me.store.saved(|s| desk::Desk::find(s, &to.key())).is_some();
         let lines = match &to {
-            Item::Wadspace { id, .. } => return me.space_sheet(id, on_home, None),
+            Item::Wadspace { id } => me.space_menu(id, on_home),
             i => {
                 let (weak, i2) = (me.weak(), i.clone());
                 let open = Line::new("external-link", "Open", move || {
@@ -324,7 +324,7 @@ fn one(me: &Rc<Phone>, i: &Item) -> gtk::Widget {
 
 fn open(me: &Rc<Phone>, i: &Item, from: Option<crate::phone::Spot>) {
     match i {
-        Item::Wadspace { id, .. } => me.open_space(id, from),
+        Item::Wadspace { id } => me.open_space(id, from),
         Item::App { key } => {
             if let Some(p) = look::program(key) {
                 me.open_program(p, &[], from);

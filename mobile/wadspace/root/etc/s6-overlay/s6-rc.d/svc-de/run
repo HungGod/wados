@@ -41,15 +41,13 @@ s6-setuidgid abc dbus-update-activation-environment WAYLAND_DISPLAY XDG_RUNTIME_
 
 cd "${HOME}" || exit 1
 ulimit -c 0
-# With what it opens as it starts (wadspaces-layout's hook), else its only app:
-# wadspaces-home runs this once it's on the screen, to be behind it.
+# With what it was told to open as it starts (wadspaces-layout's hook):
+# wadspaces-home runs this once it's on the screen, to be behind it. With
+# nothing, it's its home screen, though it has only one app (a computer's opens that).
 s6-setuidgid abc wadspaces-home sh -c '
-    started=
     for hook in /etc/wadspaces/autostart.d/*.sh; do
-        [ -f "${hook}" ] && . "${hook}" && started=1
-    done
-    set -- "${DESKTOP_DIR:-${HOME}/Desktop}"/*.desktop
-    [ -z "${started}" ] && [ $# -eq 1 ] && [ -f "$1" ] && gio launch "$1"' &
+        [ -f "${hook}" ] && . "${hook}"
+    done' &
 HOME_PID=$!
 echo "${HOME_PID}" > "${PID_FILE}"
 trap 'kill -TERM "${HOME_PID}" 2> /dev/null' TERM

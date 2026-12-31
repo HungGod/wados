@@ -12,6 +12,7 @@ use wad_gtk::{Icon, clock};
 use crate::drag::{drag, sheet};
 use crate::look::{col, label, plain, row};
 use crate::phone::Phone;
+use crate::playing::Playing;
 use crate::stage::Pos;
 
 /// What a tap on a tile does; whether it's on.
@@ -227,6 +228,7 @@ pub struct Shade {
     tiles: Vec<Tile>,
     light: Slider,
     loud: Slider,
+    playing: Playing,
     head: gtk::Box,
     none: gtk::Label,
     notes: gtk::Box,
@@ -307,6 +309,7 @@ impl Shade {
                 me.sys.set_volume(v);
             }
         });
+        let playing = Playing::new();
         let head = row(0, "");
         head.set_margin_top(12);
         let l = label("Notifications", "mut strong");
@@ -347,6 +350,7 @@ impl Shade {
             grid.upcast_ref(),
             light.widget.upcast_ref(),
             loud.widget.upcast_ref(),
+            playing.widget.upcast_ref(),
             head.upcast_ref(),
             none.upcast_ref(),
             scroll.upcast_ref(),
@@ -380,6 +384,7 @@ impl Shade {
             tiles,
             light,
             loud,
+            playing,
             head,
             none,
             notes,
@@ -446,6 +451,19 @@ impl Shade {
         }
     }
 
+    /// What plays, alone.
+    pub fn draw_players(&self) {
+        if let Some(me) = self.phone.upgrade() {
+            self.fill_players(&me);
+            me.root.warm(&self.widget);
+        }
+    }
+
+    fn fill_players(&self, me: &Rc<Phone>) {
+        // Over the lock screen it says no more than that does.
+        self.playing.draw(me, !shut(me) || crate::lock::tells());
+    }
+
     pub fn say_loud(&self, me: &Phone) {
         self.loud.say(me.sys.volume().map(|(v, muted)| if muted { 0.0 } else { v }));
     }
@@ -474,6 +492,7 @@ impl Shade {
         t[SAVER].say(true, saver, word(saver));
         self.light.say(me.sys.screen().map(|l| l.level()));
         self.say_loud(me);
+        self.fill_players(me);
         self.fill_notes(me);
     }
 
